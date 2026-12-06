@@ -28,3 +28,5 @@ td.n{text-align:left;direction:ltr;font-variant-numeric:tabular-nums}.neg{color:
 .hint{color:#68728c;font-size:12.5px;line-height:1.7}pre{background:#10192f;color:#e6edff;padding:12px;border-radius:8px;overflow:auto;direction:ltr;text-align:left;font-size:12px;max-height:340px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:800px){.grid2{grid-template-columns:1fr}}
 #toast{position:fixed;bottom:18px;left:18px;background:#10192f;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.3s;pointer-events:none;z-index:9}#toast.on{opacity:1}
+
+header{position:sticky}.langbtn{position:absolute;top:12px;left:16px;background:#d4a72c;border:0;border-radius:99px;padding:6px 14px;font:inherit;cursor:pointer;font-weight:bold}[dir=ltr] .langbtn{left:auto;right:16px}[dir=ltr] th,[dir=ltr] .tbl{text-align:left}[dir=ltr] th{text-align:left}ol.hint{padding-inline-start:22px}
