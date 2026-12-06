@@ -190,7 +190,7 @@
   function acctVals(d, j) { const set = [...new Set(d.rows.map(r => String(r[j])).filter(Boolean))].sort(); const bank = set.filter(x => /بنك|bank|راجحي|أهلي|الاهلي|الأهلي|الإنماء|inma/i.test(x)); return bank.concat(set.filter(x => !bank.includes(x))); }
   const TYPES = { bank: ['البنك', 'كشف حساب البنك', 'حساب البنك في Daftra', /^1201/, /بنك|bank|راجحي|أهلي|الاهلي|الأهلي|الإنماء|inma/i], supp: ['مورد', 'كشف حساب المورد', 'حساب المورد في Daftra', /^2211/, null], cust: ['عميل', 'كشف حساب العميل', 'حساب العميل في Daftra', /^12041/, null] };
   function acctByType(d, j, ty) { const cj = d.headers.findIndex(h => /^(كود الحساب|code|account code)$/i.test(String(h))); const T0 = TYPES[ty]; const m = new Map(); d.rows.forEach(r => { const nm = String(r[j] === undefined ? '' : r[j]); if (!nm) return; const cd = cj >= 0 ? String(r[cj]) : ''; if (!m.has(nm)) m.set(nm, cd); });
-    let out = [...m.entries()].filter(([nm, cd]) => cj >= 0 ? T0[3].test(cd) : (T0[4] ? T0[4].test(nm) : true)).map(x => x[0]).sort(); if (!out.length) out = [...m.keys()].sort(); return out; }
+    let out = [...m.entries()].filter(([nm, cd]) => cj >= 0 ? T0[3].test(cd) : (T0[4] ? T0[4].test(nm) : true)).map(x => x[0]).sort(); if (!out.length) out = [...m.keys()].sort(); if (ty === 'bank') { const rk = n => /بنك|مصرف|bank|راجحي|أهلي|الاهلي|الأهلي|إنماء|الانماء|الرياض|inma|riyad|snb|samba|alinma/i.test(n) ? 0 : /صندوق|نقد|خزين|cash/i.test(n) ? 2 : 1; out.sort((a, b) => rk(a) - rk(b) || a.localeCompare(b)); } return out; }
   function mapUI2(prefix, d, bank) {
     const m = d ? C.autoMap(d.headers) : {};
     return FIELDS.filter(f => !(bank && (f[0] === 'supplier' || f[0] === 'cc'))).map(f => { const key = prefix + f[0]; const cur = S.f[key] !== undefined ? S.f[key] : (m[f[0]] !== undefined ? m[f[0]] : ''); return '<label>' + f[1] + sel(key, colOptsRec(d, true), cur) + '</label>'; }).join('');
@@ -218,14 +218,14 @@
   function reconResult() {
     const R = S.recon, s = R.res.summary;
     const rate = s.bankCount ? Math.round(100 * R.res.matches.reduce((a, m) => a + m.bank.length, 0) / s.bankCount) : 0;
-    let h = '<div class="kpis">' +
+    let h = (S.rsub === 'daily' ? '<div class="kpis" style="display:none">' : '<div class="kpis">') +
       '<div class="kpi ok"><small>نسبة مطابقة سطور البنك</small><div>' + rate + '%</div></div>' +
       '<div class="kpi"><small>سطور مطابقة</small><div>' + s.matched + '</div></div>' +
       '<div class="kpi bad"><small>في البنك فقط</small><div>' + s.bankOnlyCount + ' (' + fmt(s.bankOnlyTotal) + ')</div></div>' +
       '<div class="kpi bad"><small>في الدفاتر فقط</small><div>' + s.ledOnlyCount + ' (' + fmt(s.ledOnlyTotal) + ')</div></div>' +
       '<div class="kpi"><small>الفرق بين الإجماليين</small><div>' + fmt(s.diff) + '</div></div>' +
       '<div class="kpi ' + (Math.abs(s.unexplained) < 0.01 ? 'ok' : 'bad') + '"><small>فرق غير مفسر</small><div>' + fmt(s.unexplained) + '</div></div></div>';
-    const subs = [['matched', 'المطابق'], ['bank', 'في البنك فقط'], ['led', 'في الدفاتر فقط'], ['dup', 'مكرر مشبوه'], ['sug', 'اقتراحات (فرق مبلغ)'], ['daily', 'مقارنة يومية (إجمالي كل تاريخ)']];
+    const subs = [['daily', 'مقارنة الإجماليات يوميًا'], ['matched', 'تفاصيل: المطابق'], ['bank', 'تفاصيل: في البنك فقط'], ['led', 'تفاصيل: في الدفاتر فقط'], ['dup', 'مكرر مشبوه'], ['sug', 'اقتراحات (فرق مبلغ)']];
     h += '<div class="card"><div class="sub2">' + subs.map(x => '<button data-s="' + x[0] + '" class="' + (S.rsub === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>';
     const B = R.bank, L = R.led;
     const bRow = b => [b.date, b.desc, b.ref, b.amt], lRow = l => [l.date, l.desc, l.ref, l.amt, l.supplier, l.cc];
@@ -237,9 +237,15 @@
       const sg = []; R.res.bankOnly.forEach(i => { R.res.ledOnly.forEach(j => { const d = Math.abs(B[i].amt - L[j].amt), dd = Math.abs((Date.parse(B[i].date) - Date.parse(L[j].date)) / 86400000); if (B[i].amt * L[j].amt > 0 && d <= Math.max(1, Math.abs(B[i].amt) * 0.05) && dd <= 10) sg.push([B[i].date, B[i].desc, B[i].amt, L[j].date, L[j].desc, L[j].amt, C.r2(B[i].amt - L[j].amt)]); }); });
       h += '<div class="hint">أسطر غير مطابقة لكنها قريبة جدًا (غالبًا خطأ إدخال في المبلغ أو تاريخ بعيد). الفرق في آخر عمود.</div>' + tbl(['تاريخ البنك', 'بيان البنك', 'مبلغ البنك', 'تاريخ الدفتر', 'بيان الدفتر', 'مبلغ الدفتر', 'الفرق'], sg);
     }
-    if (S.rsub === 'daily') { const D = dailyAgg(); const bad = D.filter(r => r[9] !== 'متطابق').length;
-      h += '<div class="hint">إجمالي حركات البنك لكل تاريخ مقابل إجمالي قيود البرنامج لنفس التاريخ، والفرق بينهما. هذا مستوى تجميعي بجانب مطابقة الحركات. تواريخ فيها فرق: <b>' + bad + '</b> من ' + D.length + '.</div>' +
-        tbl(['التاريخ', 'داخل بنك', 'خارج بنك', 'صافي البنك', 'داخل برنامج', 'خارج برنامج', 'صافي البرنامج', 'الفرق (بنك - برنامج)', 'عدد حركات (بنك/برنامج)', 'الحالة'], D, { num: [1, 2, 3, 4, 5, 6, 7], limit: 400, rowCls: r => r[9] === 'متطابق' ? '' : 'neg' }); }
+    if (S.rsub === 'daily') { const D = dailyAgg(), bad = D.filter(r => r[9] !== 'متطابق'), nd = D.length;
+      h += '<div class="kpis"><div class="kpi"><small>عدد الأيام</small><div>' + nd + '</div></div><div class="kpi ok"><small>أيام متطابقة</small><div>' + (nd - bad.length) + '</div></div><div class="kpi bad"><small>أيام فيها فرق</small><div>' + bad.length + '</div></div><div class="kpi"><small>الفرق الكلي (بنك - دفتر)</small><div>' + fmt(R.res.summary.diff) + '</div></div></div>';
+      h += '<div class="hint">الحساب: <b>' + esc(R.acct || '') + '</b> | تاريخ الكشف: ' + R.brange[0] + ' إلى ' + R.brange[1] + ' | تاريخ القيود: ' + R.lrange[0] + ' إلى ' + R.lrange[1] + ' | أيام مشتركة: ' + R.overlap + (R.flip ? ' | تم عكس اتجاه المدين/الدائن تلقائيًا لأنه أعطى تطابقًا أفضل' : '') + '</div>';
+      if (R.brange[0] < R.lrange[0] || R.brange[1] > R.lrange[1]) h += '<div class="hint" style="color:#b45309">⚠ فترة الكشف أوسع من فترة القيود المسحوبة. زد نطاق التاريخ عند السحب من دفترة.</div>';
+      if (R.dayScore < 0.2) h += '<div class="hint" style="color:#b45309;font-size:15px">⚠ نسبة الأيام المتطابقة ' + Math.round(R.dayScore * 100) + '% فقط. غالبًا الحساب المختار غير صحيح.' + (R.alt && R.alt.length ? ' أقرب الحسابات للكشف: ' + R.alt.map(a => '<b>' + esc(a[0]) + '</b> (' + Math.round(a[1] * 100) + '% أيام متطابقة، ' + a[3] + ' قيد)').join(' ، ') : '') + '</div>';
+      h += '<h3>الأيام التي فيها فرق</h3>' + tbl(['التاريخ', 'داخل بنك', 'خارج بنك', 'صافي البنك', 'داخل دفتر', 'خارج دفتر', 'صافي الدفتر', 'الفرق (بنك - دفتر)', 'عدد حركات (بنك/دفتر)', 'الحالة'], bad, { num: [1, 2, 3, 4, 5, 6, 7], limit: 500, rowCls: () => 'neg' });
+      h += '<div class="row"><label>تفاصيل يوم معيّن' + sel('dayq', [['', '— اختر يومًا —']].concat(bad.map(r => [r[0], r[0] + ' (' + fmt(r[7]) + ')'])), R.day || '') + '</label></div>';
+      if (R.day) { const bl = B.filter(b => b.date === R.day).map(bRow), ll = L.filter(l => l.date === R.day).map(lRow); h += '<h3>كشف البنك في ' + R.day + '</h3>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ'], bl, { num: [3] }) + '<h3>قيود الدفتر في ' + R.day + '</h3>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'المورد', 'مركز التكلفة'], ll, { num: [3] }); }
+      h += '<div class="row"><button class="b g" id="xlp">تحميل ملف المشاكل (Excel: كل يوم فيه فرق)</button></div>'; }
     h += '</div><div class="row"><button class="b g" id="xl">تحميل تقرير الفروقات (Excel كامل: مطابق، فروقات، موردين، مراكز تكلفة، شهري)</button></div>';
     return h;
   }
@@ -256,18 +262,35 @@
       if (bm.date === undefined || lm.date === undefined || (bm.debit === undefined && bm.credit === undefined && bm.amount === undefined) || (lm.debit === undefined && lm.credit === undefined && lm.amount === undefined)) return toast('حدد عمود التاريخ وأعمدة المبلغ في الملفين');
       const bank = C.normalize(bd, bm, { debitIsIn: false }), led = C.normalize(ld, lm, { debitIsIn: $('dir').value === 'in' });
       if (!bank.length || !led.length) return toast('ما لقيت حركات صالحة. راجع الأعمدة وصف العناوين.');
+      const dm = (arr, sg) => { const m = {}; arr.forEach(x => { m[x.date] = (m[x.date] || 0) + sg * x.amt; }); return m; };
+      const score = (bm, lmp) => { const ks = Object.keys(bm); let ok = 0; ks.forEach(k => { if (Math.abs(bm[k] - (lmp[k] || 0)) < 0.01) ok++; }); return ks.length ? ok / ks.length : 0; };
+      const bmap = dm(bank, 1); let flip = false; const s1 = score(bmap, dm(led, 1)), s2 = score(bmap, dm(led, -1));
+      if (s2 > s1) { flip = true; led.forEach(x => { x.amt = -x.amt; }); }
       const res = C.reconcile(bank, led, { tolDays: S.f.td, tolAmt: S.f.ta });
-      S.recon = { bank, led, res, hasSup: lm.supplier !== undefined, hasCc: lm.cc !== undefined }; S.rsub = 'matched'; render(); toast('تمت المطابقة');
+      const lmap = dm(led, 1), bd0 = Object.keys(bmap).sort(), ld0 = Object.keys(lmap).sort();
+      const overlap = bd0.filter(k => k in lmap).length, dayScore = score(bmap, lmap);
+      let alt = null;
+      if (dayScore < 0.2 && lj2 >= 0 && $('la')) { const full = S.ds[+$('li').value]; alt = []; acctByType(full, lj2, 'bank').concat(acctByType(full, lj2, ty2()).filter(x => !acctByType(full, lj2, 'bank').includes(x))).slice(0, 80).forEach(nm => { const sub = Object.assign({}, full, { rows: full.rows.filter(r => String(r[lj2]) === nm) }); let a; try { a = C.normalize(sub, lm, { debitIsIn: $('dir').value === 'in' }); } catch (e) { return; } if (!a.length) return; const sc = Math.max(score(bmap, dm(a, 1)), score(bmap, dm(a, -1))); const ov = bd0.filter(k => dm(a, 1)[k] !== undefined).length; alt.push([nm, sc, ov, a.length]); }); alt.sort((x, y) => y[1] - x[1] || y[2] - x[2]); alt = alt.slice(0, 4); }
+      S.recon = { bank, led, res, hasSup: lm.supplier !== undefined, hasCc: lm.cc !== undefined, flip, overlap, dayScore, brange: [bd0[0], bd0[bd0.length - 1]], lrange: [ld0[0], ld0[ld0.length - 1]], alt, acct: S.f.la, day: null }; S.rsub = 'daily'; render(); toast('تمت المطابقة');
     };
     document.querySelectorAll('.sub2 button').forEach(b => b.onclick = () => { S.rsub = b.dataset.s; render(); });
     const xl = $('xl'); if (xl) xl.onclick = exportRecon;
+    const dq = $('dayq'); if (dq) dq.onchange = e => { S.recon.day = e.target.value; render(); };
+    const xp = $('xlp'); if (xp) xp.onclick = exportProblems;
   }
+  function ty2() { return S.f.rtype || 'bank'; }
   function dailyAgg() {
     const R = S.recon, m = {}; const get = d => m[d] || (m[d] = { bi: 0, bo: 0, li: 0, lo: 0, bn: 0, ln: 0 });
     R.bank.forEach(b => { const o = get(b.date); if (b.amt >= 0) o.bi += b.amt; else o.bo += b.amt; o.bn++; });
     R.led.forEach(l => { const o = get(l.date); if (l.amt >= 0) o.li += l.amt; else o.lo += l.amt; o.ln++; });
     const r2 = x => Math.round(x * 100) / 100;
     return Object.keys(m).sort().map(d => { const o = m[d]; const bn = o.bi + o.bo, ln = o.li + o.lo, df = r2(bn - ln); return [d, r2(o.bi), r2(o.bo), r2(bn), r2(o.li), r2(o.lo), r2(ln), df, o.bn + ' / ' + o.ln, !o.bn ? 'في البرنامج فقط' : !o.ln ? 'في البنك فقط' : Math.abs(df) < 0.01 ? 'متطابق' : 'فرق']; });
+  }
+  function exportProblems() {
+    const R = S.recon, D = dailyAgg().filter(r => r[9] !== 'متطابق'); const dd = [['التاريخ', 'صافي البنك', 'صافي الدفتر', 'الفرق', 'الحالة', 'عدد حركات (بنك/دفتر)']].concat(D.map(r => [r[0], r[3], r[6], r[7], r[9], r[8]]));
+    const lines = [['التاريخ', 'المصدر', 'البيان', 'المرجع', 'المبلغ']]; const set = new Set(D.map(r => r[0]));
+    R.bank.filter(b => set.has(b.date)).forEach(b => lines.push([b.date, 'البنك', b.desc, b.ref, b.amt])); R.led.filter(l => set.has(l.date)).forEach(l => lines.push([l.date, 'الدفتر', l.desc, l.ref, l.amt]));
+    download([['الأيام التي فيها فرق', dd, [14, 16, 16, 16, 18, 20]], ['تفاصيل الحركات لهذه الأيام', lines.sort((a, b) => String(a[0]).localeCompare(String(b[0]))), [14, 10, 40, 16, 14]], ['الملخص', [['البند', 'القيمة'], ['الحساب', R.acct || ''], ['أيام فيها فرق', D.length], ['إجمالي الفرق', R.res.summary.diff]], [24, 24]]], 'ملف-مشاكل-مطابقة-الحسابات.xlsx');
   }
   function exportRecon() {
     const R = S.recon, B = R.bank, L = R.led, s = R.res.summary;
