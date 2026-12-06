@@ -518,6 +518,7 @@
   }
   window.__S = S; window.__render = render; window.__H = { esc, fmt, tbl, download, toast, sel, S, loadFiles };
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  (window.EXT.tabs || []).forEach(t => { if (!TABS.some(x => x[0] === t[0])) TABS.push(t); });
+  (window.EXT.tabs || []).forEach(t => { if (!TABS.some(x => x[0] === t[0])) { if (/^pin/.test(t[0])) TABS.unshift(t); else TABS.push(t); } });
+  const pinOrder = ['pinc', 'pins', 'pincc']; TABS.sort((x, y) => { const a = pinOrder.indexOf(x[0]), b = pinOrder.indexOf(y[0]); return (a < 0 ? 99 : a) - (b < 0 ? 99 : b); });
   render();
 })();
