@@ -3,8 +3,7 @@
   'use strict';
   const H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()); const T = (a, e) => en() ? e : a;
   const R = [
-    ['acct', 'bs', '📊', 'المركز المالي', 'Financial position'],
-    ['acct', 'is', '📈', 'قائمة الدخل (الأرباح والخسائر)', 'Income statement'],
+    ['acct', 'cls', '📊', 'المركز المالي وقائمة الدخل المصنفين', 'Classified balance sheet & income statement'],
     ['acct', 'ratios', '🧮', 'النسب والتحليل المالي', 'Ratios & analysis'],
     ['acct', 'notes', '📝', 'الإيضاحات وجدول الإهلاك', 'Notes & depreciation'],
     ['acct', 'cust', '👥', 'كشف العملاء', 'Customer statements'],
