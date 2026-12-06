@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const H = () => window.__H, esc = s => H().esc(s), en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
-  const ST = { prog: 'daftra', sub: '', host: 'daftra.com', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, journals: 1, cost: 1 }, log: [], busy: false, cors: false };
+  const ST = { diag: [], maps: { acc: {}, tre: {} }, prog: 'daftra', sub: '', host: 'daftra.com', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, journals: 1, cost: 1 }, log: [], busy: false, cors: false };
   const DAFTRA = [
     { id: 'tb', ar: 'ميزان المراجعة (الأهم)', en: 'Trial balance (most important)', path: '/reports/trial_balance_nets', special: 'tb' },
     { id: 'coa', ar: 'دليل الحسابات', en: 'Chart of accounts', path: '/journal_accounts.json', paged: 'limit' },
@@ -34,23 +34,32 @@
   async function pull() {
     const key = document.getElementById('ckey').value.trim(), sub = ST.sub.trim().replace(/^https?:\/\//, '').replace(/\..*$/, '');
     if (!sub || !key) return H().toast(T('اكتب النطاق الفرعي ومفتاح الـ API', 'Enter the subdomain and API key'));
-    ST.busy = true; ST.log = []; ST.cors = false; window.__render();
+    ST.busy = true; ST.log = []; ST.cors = false; ST.diag = []; ST.payRows = null; ST.maps = { acc: {}, tre: {} }; window.__render();
     const base = 'https://' + sub + '.' + ST.host + '/api2'; let okAny = false;
     try {
       for (const t of DAFTRA.filter(x => ST.sel[x.id])) {
         if (t.special === 'tb') { try { const rows = await pullTB(base, key); if (rows) { okAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-trial-balance.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + rows.length + ' ' + T('حساب (رئيسي وفرعي)', 'accounts (main and sub)')); } } catch (e) { ST.cors = true; log(t.en + ': ' + T('المتصفح منع الطلب (CORS أو الشبكة).', 'Blocked by the browser (CORS or network).')); break; } continue; }
-        let all = [], page = 1;
+        let all = [], raw = [], page = 1, lastKeys = '', httpErr = '';
         try {
           for (; page <= 60; page++) {
             const u = base + t.path + '?page=' + page + '&' + (t.paged === 'limit' ? 'limit=100' : 'per_page=100');
             const r = await fetch(u, { headers: { apikey: key, Accept: 'application/json' } });
-            if (!r.ok) { log(t.en + ': HTTP ' + r.status + (r.status === 401 || r.status === 403 ? ' (key or permission)' : '')); break; }
-            const rows = items(await r.json()).map(x => flat(x)); if (!rows.length) break; all = all.concat(rows); log(t.en + ' page ' + page + ': ' + rows.length); if (rows.length < 20) break;
+            if (!r.ok) { httpErr = 'HTTP ' + r.status; log(t.en + ': HTTP ' + r.status + (r.status === 401 || r.status === 403 ? ' (key or permission)' : r.status === 404 ? ' (path not found: ' + t.path + ')' : '')); break; }
+            const jj = await r.json(); lastKeys = isObj(jj) ? Object.keys(jj).join(',') : 'array'; const its = items(jj); if (page === 1 && !its.length) log(t.en + ': ' + T('رد فارغ. مفاتيح الرد: ', 'empty response. Response keys: ') + lastKeys); const rows = its.map(x => flat(x)); if (!rows.length) break; raw = raw.concat(its); all = all.concat(rows); log(t.en + ' page ' + page + ': ' + rows.length); if (rows.length < 20) break;
             await new Promise(r => setTimeout(r, 250));
           }
         } catch (e) { ST.cors = true; log(t.en + ': ' + T('المتصفح منع الطلب (CORS أو الشبكة).', 'Blocked by the browser (CORS or network).')); break; }
-        if (all.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(all)], 'daftra-' + t.id + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + all.length + ' ' + T('صف في المخزن المشترك', 'rows added to the shared store')); }
+        const pick = (o, re) => { const k = Object.keys(o).find(x => re.test(x)); return k ? o[k] : ''; };
+        if (t.id === 'coa') all.forEach(r => { const id = pick(r, /(^|\.)id$/), nm = pick(r, /(^|\.)name$/), cd = pick(r, /(^|\.)code$/); if (id !== '') ST.maps.acc[id] = { name: nm, code: cd }; });
+        if (t.id === 'treasuries') all.forEach(r => { const id = pick(r, /(^|\.)id$/), nm = pick(r, /(^|\.)name$/); if (id !== '') ST.maps.tre[id] = nm; });
+        let outRows = all;
+        if (t.id === 'journals' && raw.length) { outRows = []; raw.forEach(j => { const J = j.Journal || j; (J.JournalTransaction || j.JournalTransaction || []).forEach(tx => { const a = ST.maps.acc[tx.journal_account_id] || {}; outRows.push({ 'التاريخ': J.date, 'رقم القيد': J.number, 'بيان القيد': J.description, 'معرف الحساب': tx.journal_account_id, 'الحساب': a.name || tx.journal_account_id, 'كود الحساب': a.code || '', 'مدين': +tx.debit || 0, 'دائن': +tx.credit || 0, 'بيان السطر': tx.description || '' }); }); }); if (!outRows.length) outRows = all; }
+        if (t.id === 'payments' && all.length) { ST.payRows = all; }
+        ST.diag.push({ table: t.id, status: httpErr || (all.length ? 'OK' : 'EMPTY'), rows: all.length, outRows: outRows.length, columns: Object.keys(outRows[0] || {}).slice(0, 40), keys: lastKeys });
+        if (t.id === 'journals' && !outRows.length) log(T('القيود فشلت أو فارغة: سأحاول بناء حركات البنك من المدفوعات والخزائن.', 'Journals failed or empty: deriving bank lines from payments and treasuries.'));
+        if (outRows.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(outRows)], 'daftra-' + t.id + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + outRows.length + ' ' + T('صف في المخزن المشترك', 'rows added to the shared store')); }
       }
+      if (ST.sel.journals && !ST.diag.some(d => d.table === 'journals' && d.outRows) && ST.payRows && ST.payRows.length) { const pk = (o, re) => { const k = Object.keys(o).find(x => re.test(x)); return k ? o[k] : ''; }; const bl = ST.payRows.map(r => ({ 'التاريخ': pk(r, /(^|\.)(date|payment_date)$/i), 'البيان': 'دفعة فاتورة ' + pk(r, /invoice_id$/i), 'المرجع': pk(r, /(^|\.)(no|code|id)$/i), 'مدين': +pk(r, /(^|\.)amount$/i) || 0, 'دائن': 0, 'الحساب': ST.maps.tre[pk(r, /treasury_id$/i)] || pk(r, /treasury_id$/i) || pk(r, /payment_method$/i) })); await window.__INTAKE.intake([new File([toCsv(bl)], 'daftra-bank-lines-from-payments.csv', { type: 'text/csv' })]); log('✓ ' + T('حركات بنك مشتقة من المدفوعات (قبض العملاء فقط، بدون مدفوعات الموردين): ', 'Bank lines derived from payments (customer receipts only, no supplier payments): ') + bl.length); }
     } finally { document.getElementById('ckey') && (document.getElementById('ckey').value = ''); ST.busy = false; }
     if (okAny) H().toast(T('تم السحب. افتح أي تبويب.', 'Pulled. Open any tab.')); window.__render();
   }
@@ -65,6 +74,7 @@
     h += '<div class="hint">' + DAFTRA.map(t => '<label style="margin-inline-end:12px"><input type="checkbox" data-t="' + t.id + '"' + (ST.sel[t.id] ? ' checked' : '') + '> ' + esc(t[en() ? 'en' : 'ar']) + '</label>').join('') + '</div>';
     h += '<button class="btn" id="cgo"' + (ST.busy ? ' disabled' : '') + '>' + (ST.busy ? T('جارٍ السحب...', 'Pulling...') : T('اسحب الكل', 'Pull all')) + '</button>';
     if (ST.log.length) h += '<pre id="clog" style="direction:ltr;text-align:left;background:#0f1b3d;color:#e8ecf7;padding:10px;border-radius:8px;white-space:pre-wrap">' + esc(ST.log.join('\n')) + '</pre>';
+    if (ST.diag.length) h += '<div class="hint">' + T('تقرير تشخيصي (أسماء الأعمدة وأعداد الصفوف فقط، بدون أي قيم بيانات ولا المفتاح):', 'Diagnostic (column names and row counts only; no data values, no key):') + '</div><button class="btn" id="cdiag">' + T('نسخ التقرير التشخيصي', 'Copy diagnostic') + '</button>';
     h += '</div>';
     if (ST.cors) h += '<div class="card" style="border-color:#b45309"><h3>' + T('المتصفح منع الاتصال المباشر', 'The browser blocked the direct call') + '</h3><div class="hint">' + T('هذا متوقع: كثير من البرامج لا تسمح بنداء الـ API من صفحة ويب (CORS). حلان مجانيان: (1) شغّل السكربت أدناه على جهازك وسيكتب ملفات CSV، ثم اسحبها في شريط الملفات أعلى الصفحة. (2) أعطِ المفتاح عبر رابط خزنة آمن (يرسله لك المساعد) ويسحب المساعد الجداول من الخادم ويضعها في Drive. لا تلصق المفتاح في الدردشة.', 'This is expected: many programs do not allow API calls from a web page (CORS). Two free options: (1) run the script below on your PC; it writes CSV files you then drop in the files bar at the top. (2) Give the key through a secure vault link (your assistant sends it) and the assistant pulls the tables server-side into Drive. Never paste the key in a chat.') + '</div><pre style="direction:ltr;text-align:left;background:#0f1b3d;color:#e8ecf7;padding:10px;border-radius:8px;overflow:auto;font-size:12px">' + esc(script()) + '</pre><button class="btn" id="ccopy">' + T('نسخ السكربت', 'Copy script') + '</button></div>';
     h += '<div class="card"><div class="hint">' + T('كل المسارات من وثائق Daftra الرسمية (ميزان المراجعة: /reports/trial_balance_nets، يحتاج إضافة المحاسبة وصلاحية عرض كل القيود ومفتاحًا مفعّلًا للوصول الآلي). لم تُجرَّب على حسابك بعد: شكل الرد لبعض الجداول مفترض، وأي جدول يفشل يظهر خطؤه برقمه في السجل.', 'All paths come from the official Daftra docs (trial balance: /reports/trial_balance_nets, needs the Accounting plugin, the View all journals permission and a key enabled for machine access). Not yet tested on your account: some response shapes are assumed, and any failing table shows its own HTTP error in the log.') + '</div></div>';
@@ -74,7 +84,7 @@
     const g = id => document.getElementById(id);
     g('csub').oninput = e => { ST.sub = e.target.value; }; g('chost').onchange = e => { ST.host = e.target.value; };
     document.querySelectorAll('[data-t]').forEach(c => c.onchange = () => { ST.sel[c.dataset.t] = c.checked ? 1 : 0; });
-    g('cgo').onclick = pull; const cp = g('ccopy'); if (cp) cp.onclick = () => navigator.clipboard.writeText(script()).then(() => H().toast(T('تم النسخ', 'Copied')));
+    g('cgo').onclick = pull; const cd = g('cdiag'); if (cd) cd.onclick = () => navigator.clipboard.writeText(JSON.stringify(ST.diag, null, 1)).then(() => H().toast(T('تم النسخ', 'Copied'))); const cp = g('ccopy'); if (cp) cp.onclick = () => navigator.clipboard.writeText(script()).then(() => H().toast(T('تم النسخ', 'Copied')));
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['conn', '★ ربط مباشر بالبرنامج (API)']); EXT.views.conn = view; EXT.binds.conn = bind;
