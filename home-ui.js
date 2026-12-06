@@ -10,7 +10,7 @@
     ['acct', 'cust', '👥', 'كشف العملاء', 'Customer statements'],
     ['acct', 'sup', '🏭', 'كشف الموردين', 'Supplier statements'],
     ['acct', 'proj', '🏗️', 'ربحية المشاريع', 'Project profitability'],
-    ['recon', null, '🏦', 'مطابقة البنك', 'Bank reconciliation'],
+    ['recon', null, '🏦', 'مطابقة الحسابات', 'Account reconciliation'],
     ['acct', 'tb', '🔎', 'تحليل ميزان المراجعة وفحص البيانات', 'Trial balance & data checks'],
     ['acct', 'exp', '⬇️', 'تصدير Excel / PDF', 'Export Excel / PDF'],
     ['pbi3', null, '🔌', 'Power BI (دليل واحد)', 'Power BI (one guide)']
@@ -34,5 +34,5 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.menu = [['home', '🏠 التقارير', '🏠 Reports'], ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'], ['recon', '🏦 مطابقة البنك', '🏦 Bank reconciliation'], ['acct', '📒 المحاسبة والتقارير', '📒 Accounting & reports'], ['pbi3', '🔌 Power BI', '🔌 Power BI']];
+  EXT.menu = [['home', '🏠 التقارير', '🏠 Reports'], ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'], ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'], ['acct', '📒 المحاسبة والتقارير', '📒 Accounting & reports'], ['pbi3', '🔌 Power BI', '🔌 Power BI']];
 })();
