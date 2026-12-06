@@ -3,7 +3,7 @@
   'use strict';
   const H = () => window.__H, $ = id => document.getElementById(id), esc = s => H().esc(s), fmt = n => H().fmt(n), tbl = (a, b, c) => H().tbl(a, b, c);
   const R2 = x => Math.round(x * 100) / 100;
-  const ST = { kind: 'cust', from: '', to: '', pc: '1204', ps: '2211', sel: '' };
+  const ST = { kind: 'cust', from: '', to: '', pc: '1204', ps: '2211', sel: '' }; window.__STMTST = ST;
   const num = x => parseFloat(String(x).replace(/,/g, '')) || 0;
   const dt = x => { if (typeof x === 'number' || /^\d{5}(\.\d+)?$/.test(String(x))) return new Date(Math.round((+x - 25569) * 86400000)).toISOString().slice(0, 10); const s = String(x || '').trim(); const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : s.slice(0, 10); };
   // ---- classify from the chart of accounts hierarchy (parent / sub-account), not from fixed code guesses
@@ -63,7 +63,12 @@
       h += tbl(['التاريخ', 'رقم القيد', 'البيان', 'مركز التكلفة', 'مدين', 'دائن', 'الرصيد'], r.lines.slice().sort((a, b) => a.date.localeCompare(b.date)).map(l => { run += D.cust ? l.dr - l.cr : l.cr - l.dr; return [l.date, l.no, l.ds, D.effCc(l), R2(l.dr), R2(l.cr), R2(run)]; }), { num: [4, 5, 6], limit: 1500 });
       h += '<h4>أعمار الرصيد</h4>' + tbl(AGH, [r.ag], { num: [0, 1, 2, 3] });
     } else {
-      h += tbl([label, 'مراكز التكلفة', 'رصيد أول المدة', 'مدين', 'دائن', 'الرصيد الختامي', 'متأخر > 60 يوم', 'آخر حركة'], Rw.map(r => [r.key, r.ccs.join('، '), r.open, r.dr, r.cr, r.close, r.over60, r.last]), { num: [2, 3, 4, 5, 6], limit: 1000, rowCls: r => r[6] > 0 ? 'stO' : '' });
+      const AC = window.__ACCT, tbm = {}; if (AC && AC.built && AC.built.merged) AC.built.merged.t.rows.forEach(x => tbm[String(x['كود الحساب'])] = x);
+      const hasTb = Object.keys(tbm).length > 0, tbOf = r => { const x = tbm[String(r.key.split(' - ')[0]).trim()]; return x ? R2(D.cust ? x.net : -x.net) : null; };
+      const bad = hasTb ? Rw.filter(r => { const t = tbOf(r); return t === null || Math.abs(r.close - t) >= 1; }) : [];
+      if (hasTb) h += '<div class="hint" style="font-weight:700;color:' + (bad.length ? '#b91c1c' : '#15803d') + '">مطابقة كشف الحساب مع ميزان المراجعة: ' + (bad.length ? bad.length + ' من ' + Rw.length + ' حسابًا فيها فرق (باللون الأحمر في الجدول). اختر الحساب من القائمة أعلاه لترى حركاته.' : 'كل الأرصدة مطابقة ✓') + '</div>';
+      else h += '<div class="hint">ارفع ميزان المراجعة (أو اسحبه من Daftra) لتظهر مطابقة رصيد كل ' + label + ' مع الميزان.</div>';
+      h += tbl([label, 'مراكز التكلفة', 'رصيد أول المدة', 'مدين', 'دائن', 'الرصيد الختامي (من القيود)', 'رصيد الميزان', 'الفرق', 'متأخر > 60 يوم', 'آخر حركة'], Rw.map(r => { const t = hasTb ? tbOf(r) : null; return [r.key, r.ccs.join('، '), r.open, r.dr, r.cr, r.close, t === null ? '' : t, t === null ? '' : R2(r.close - t), r.over60, r.last]; }), { num: [2, 3, 4, 5, 6, 7, 8], limit: 1000, rowCls: r => (r[7] !== '' && Math.abs(r[7]) >= 1) ? 'stR' : (r[8] > 0 ? 'stO' : '') });
     }
     return h + '<div class="hint">المصدر: سطور قيود اليومية. الرصيد الموجب = ' + (D.cust ? 'مستحق لنا على العميل' : 'مستحق علينا للمورد') + '. لم يُختبر على قيود دفترة الحقيقية بعد.</div></div>';
   }
@@ -368,4 +373,14 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['acs', 'كشوف الحسابات (بنك، نقدية، عهد...)']); EXT.views.acs = view; EXT.binds.acs = bind;
+})();
+
+// ---- pinned shortcuts (top of the menu and home): customer statement, supplier statement, cost centers
+(function () {
+  const E = window.EXT; if (!E || !E.views.jst || !E.views.cclink) return;
+  const ST0 = () => window.__STMTST;
+  const setKind = k => { const s = ST0(); if (s) { if (s.kind !== k) s.sel = ''; s.kind = k; } };
+  E.tabs.push(['pinc', '⭐ كشف حساب العميل']); E.views.pinc = function () { setKind('cust'); return E.views.jst.apply(this, arguments); }; E.binds.pinc = function () { return E.binds.jst.apply(this, arguments); };
+  E.tabs.push(['pins', '⭐ كشف حساب المورد']); E.views.pins = function () { setKind('sup'); return E.views.jst.apply(this, arguments); }; E.binds.pins = function () { return E.binds.jst.apply(this, arguments); };
+  E.tabs.push(['pincc', '⭐ مراكز التكلفة (مربوطة بالعملاء)']); E.views.pincc = E.views.cclink; E.binds.pincc = E.binds.cclink;
 })();
