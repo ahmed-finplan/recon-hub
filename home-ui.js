@@ -8,6 +8,7 @@
     ['acct', 'notes', '📝', 'الإيضاحات وجدول الإهلاك', 'Notes & depreciation'],
     ['acct', 'cust', '👥', 'كشف العملاء', 'Customer statements'],
     ['acct', 'sup', '🏭', 'كشف الموردين', 'Supplier statements'],
+    ['acs', null, '🏦', 'كشوف الحسابات: بنوك، نقدية، عهد، عملاء، موردون', 'Account statements: banks, cash, custody, customers, suppliers'],
     ['flat', null, '🧹', 'تنظيف وتسطيح كشف العميل ومراكز التكلفة + محوري (الأسهل)', 'Clean, flatten and pivot customer statement + cost centers'],
     ['cclink', null, '🔗', 'ربط كشف العميل/المورد بمراكز التكلفة (جاهز)', 'Customer/supplier statement + cost centers (ready-made)'],
     ['merge', null, '🔗', 'ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)'],
