@@ -258,7 +258,7 @@
       '<div class="kpi bad"><small>في الدفاتر فقط</small><div>' + s.ledOnlyCount + ' (' + fmt(s.ledOnlyTotal) + ')</div></div>' +
       '<div class="kpi"><small>الفرق بين الإجماليين</small><div>' + fmt(s.diff) + '</div></div>' +
       '<div class="kpi ' + (Math.abs(s.unexplained) < 0.01 ? 'ok' : 'bad') + '"><small>فرق غير مفسر</small><div>' + fmt(s.unexplained) + '</div></div></div>';
-    const subs = [['daily', 'مقارنة الإجماليات يوميًا'], ['matched', 'تفاصيل: المطابق'], ['bank', 'تفاصيل: في البنك فقط'], ['led', 'تفاصيل: في الدفاتر فقط'], ['dup', 'مكرر مشبوه'], ['sug', 'اقتراحات (فرق مبلغ)']];
+    const subs = [['full', 'الكشف كاملًا بالألوان'], ['daily', 'مقارنة الإجماليات يوميًا'], ['matched', 'تفاصيل: المطابق'], ['bank', 'تفاصيل: في البنك فقط'], ['led', 'تفاصيل: في الدفاتر فقط'], ['dup', 'مكرر مشبوه'], ['sug', 'اقتراحات (فرق مبلغ)']];
     h += '<div class="card"><div class="sub2">' + subs.map(x => '<button data-s="' + x[0] + '" class="' + (S.rsub === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>';
     const B = R.bank, L = R.led;
     const bRow = b => [b.date, b.desc, b.ref, b.amt], lRow = l => [l.date, l.desc, l.ref, l.amt, l.supplier, l.cc];
@@ -270,6 +270,17 @@
       const sg = []; R.res.bankOnly.forEach(i => { R.res.ledOnly.forEach(j => { const d = Math.abs(B[i].amt - L[j].amt), dd = Math.abs((Date.parse(B[i].date) - Date.parse(L[j].date)) / 86400000); if (B[i].amt * L[j].amt > 0 && d <= Math.max(1, Math.abs(B[i].amt) * 0.05) && dd <= 10) sg.push([B[i].date, B[i].desc, B[i].amt, L[j].date, L[j].desc, L[j].amt, C.r2(B[i].amt - L[j].amt)]); }); });
       h += '<div class="hint">أسطر غير مطابقة لكنها قريبة جدًا (غالبًا خطأ إدخال في المبلغ أو تاريخ بعيد). الفرق في آخر عمود.</div>' + tbl(['تاريخ البنك', 'بيان البنك', 'مبلغ البنك', 'تاريخ الدفتر', 'بيان الدفتر', 'مبلغ الدفتر', 'الفرق'], sg);
     }
+    if (S.rsub === 'full') {
+      const mB = new Set(), mL = new Set(); R.res.matches.forEach(m => { m.bank.forEach(i => mB.add(i)); m.led.forEach(i => mL.add(i)); });
+      const kk = x => x.date + '|' + x.amt + '|' + (x.desc || '').slice(0, 30), cB = {}, cL = {}; B.forEach(x => { cB[kk(x)] = (cB[kk(x)] || 0) + 1; }); L.forEach(x => { cL[kk(x)] = (cL[kk(x)] || 0) + 1; });
+      const stB = (x, i) => mB.has(i) ? 'مطابق' : cB[kk(x)] > 1 ? 'مكرر مشبوه' : 'في البنك فقط (غير موجود في الدفاتر)', stL = (x, i) => mL.has(i) ? 'مطابق' : cL[kk(x)] > 1 ? 'مكرر مشبوه' : 'في الدفاتر فقط (غير موجود في البنك)';
+      const fl = S.f.chip || 'all', keep = st => fl === 'all' || (fl === 'm' && st === 'مطابق') || (fl === 'x' && st.startsWith('في ')) || (fl === 'd' && st === 'مكرر مشبوه');
+      const rb = B.map((x, i) => [x.date, x.desc, x.ref, x.amt, stB(x, i)]).filter(r => keep(r[4])), rl = L.map((x, i) => [x.date, x.desc, x.ref, x.amt, stL(x, i)]).filter(r => keep(r[4]));
+      const cls = r => r[4] === 'مطابق' ? 'stG' : r[4] === 'مكرر مشبوه' ? 'stO' : 'stR', cnt = f => B.filter((x, i) => keep2(f, stB(x, i))).length; const keep2 = (f, st) => f === 'all' || (f === 'm' && st === 'مطابق') || (f === 'x' && st.startsWith('في ')) || (f === 'd' && st === 'مكرر مشبوه');
+      h += '<div class="legend"><span class="lg stG">■ أخضر: مطابق</span> <span class="lg stR">■ أحمر: غير مطابق (موجود في طرف واحد فقط)</span> <span class="lg stO">■ برتقالي: مكرر مشبوه</span></div>';
+      h += '<div class="row">' + [['all', 'الكل'], ['m', 'المطابق'], ['x', 'غير المطابق'], ['d', 'مكرر مشبوه']].map(x => '<button class="b' + (fl === x[0] ? ' g' : '') + '" data-chip="' + x[0] + '">' + x[1] + ' (' + cnt(x[0]) + ' بنك)</button>').join(' ') + '</div>';
+      h += '<h3>كشف البنك (كل الحركات: ' + B.length + ')</h3>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'الحالة'], rb, { num: [3], limit: 1000, rowCls: cls });
+      h += '<h3>قيود الدفتر للحساب (كل الحركات: ' + L.length + ')</h3>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'الحالة'], rl, { num: [3], limit: 1000, rowCls: cls }); }
     if (S.rsub === 'daily') { const D = dailyAgg(), bad = D.filter(r => r[9] !== 'متطابق'), nd = D.length;
       h += '<div class="kpis"><div class="kpi"><small>عدد الأيام</small><div>' + nd + '</div></div><div class="kpi ok"><small>أيام متطابقة</small><div>' + (nd - bad.length) + '</div></div><div class="kpi bad"><small>أيام فيها فرق</small><div>' + bad.length + '</div></div><div class="kpi"><small>الفرق الكلي (بنك - دفتر)</small><div>' + fmt(R.res.summary.diff) + '</div></div></div>';
       h += '<div class="hint">الحساب: <b>' + esc(R.acct || '') + '</b> | تاريخ الكشف: ' + R.brange[0] + ' إلى ' + R.brange[1] + ' | تاريخ القيود: ' + R.lrange[0] + ' إلى ' + R.lrange[1] + ' | أيام مشتركة: ' + R.overlap + (R.flip ? ' | تم عكس اتجاه المدين/الدائن تلقائيًا لأنه أعطى تطابقًا أفضل' : '') + '</div>';
@@ -305,10 +316,11 @@
       const overlap = bd0.filter(k => k in lmap).length, dayScore = score(bmap, lmap);
       let alt = null;
       if (dayScore < 0.2 && lj2 >= 0 && $('la')) { const full = S.ds[+$('li').value]; alt = []; acctByType(full, lj2, 'bank').concat(acctByType(full, lj2, ty2()).filter(x => !acctByType(full, lj2, 'bank').includes(x))).slice(0, 80).forEach(nm => { const sub = Object.assign({}, full, { rows: full.rows.filter(r => String(r[lj2]) === nm) }); let a; try { a = C.normalize(sub, lm, { debitIsIn: $('dir').value === 'in' }); } catch (e) { return; } if (!a.length) return; const sc = Math.max(score(bmap, dm(a, 1)), score(bmap, dm(a, -1))); const ov = bd0.filter(k => dm(a, 1)[k] !== undefined).length; alt.push([nm, sc, ov, a.length]); }); alt.sort((x, y) => y[1] - x[1] || y[2] - x[2]); alt = alt.slice(0, 4); }
-      S.recon = { bank, led, res, hasSup: lm.supplier !== undefined, hasCc: lm.cc !== undefined, flip, overlap, dayScore, brange: [bd0[0], bd0[bd0.length - 1]], lrange: [ld0[0], ld0[ld0.length - 1]], alt, acct: S.f.la, day: null }; S.rsub = 'daily'; render(); toast('تمت المطابقة');
+      S.recon = { bank, led, res, hasSup: lm.supplier !== undefined, hasCc: lm.cc !== undefined, flip, overlap, dayScore, brange: [bd0[0], bd0[bd0.length - 1]], lrange: [ld0[0], ld0[ld0.length - 1]], alt, acct: S.f.la, day: null }; S.rsub = 'full'; render(); toast('تمت المطابقة');
     };
     document.querySelectorAll('.sub2 button').forEach(b => b.onclick = () => { S.rsub = b.dataset.s; render(); });
     const xl = $('xl'); if (xl) xl.onclick = exportRecon;
+    document.querySelectorAll('[data-chip]').forEach(b => b.onclick = () => { S.f.chip = b.dataset.chip; render(); });
     const dq = $('dayq'); if (dq) dq.onchange = e => { S.recon.day = e.target.value; render(); };
     const xp = $('xlp'); if (xp) xp.onclick = exportProblems;
   }
