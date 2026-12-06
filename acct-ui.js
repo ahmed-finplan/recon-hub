@@ -76,6 +76,7 @@
     return h + f();
   }
   function drop() {
+    if (ST.files.length && !(window.__dropForce)) return '<div class="card"><b>✓ ' + ST.files.length + ' ملف محمّل (من الرفع أو من دفترة).</b> <span class="hint">أي تقرير ينقصه جزء من البيانات يوضح ذلك أدناه. للمزيد: ارفع ملفات من شريط البيانات بالأعلى أو اسحب من دفترة.</span></div>';
     return '<div class="card"><h3>ارفع تقارير برنامجك المحاسبي (كلها مرة واحدة)</h3><div class="drop" id="adrop">اسحب هنا ملفات CSV / XLS التي صدّرتها من البرنامج: دليل الحسابات، ميزان المراجعة، العملاء، الموردين، كشف حساب العميل، مراكز التكلفة، مبيعات البنود.<br>ولو عندك ملف Excel فيه Power Query ارفعه أيضًا، وسأقرأ خطواتك وأعرضها.<input type="file" id="afi" multiple accept=".csv,.xls,.xlsx,.xlsm,.txt" style="display:none"></div><div class="hint">كل شيء يُعالج داخل المتصفح. لا يُرفع أي ملف لأي مكان. الأداة تتعرف على نوع كل تقرير من عناوين أعمدته، ويمكنك تغيير النوع يدويًا.</div></div>';
   }
   function overview() {
