@@ -51,8 +51,30 @@
   }
   const sel = (id, ds, v) => '<select id="' + id + '">' + ds.map((d, i) => '<option value="' + i + '"' + (i === v ? ' selected' : '') + '>' + esc(d.name) + ' (' + d.rows.length + ')</option>').join('') + '</select>';
   const cols = (id, d, vals, n) => [0, 1, 2].slice(0, n).map(k => '<select data-c="' + id + k + '"><option value="">' + (k ? '(عمود إضافي اختياري)' : '') + '</option>' + d.heads.map((h, i) => '<option value="' + i + '"' + (vals[k] === i ? ' selected' : '') + '>' + esc(h) + '</option>').join('') + '</select>').join(' ');
+
+  // ---- append (stack files with the same structure) and suggested join pairs
+  const sig = d => d.heads.map(h => String(h).trim().toLowerCase()).join('|');
+  function groups() { const g = {}; M.ds.forEach((d, i) => { (g[sig(d)] = g[sig(d)] || []).push(i); }); return Object.values(g).filter(a => a.length > 1); }
+  let sgCache = { n: -1, v: [] };
+  function suggest() {
+    const n = M.ds.map(d => d.rows.length).join(','); if (sgCache.n === n) return sgCache.v; const sets = M.ds.slice(0, 14).map(d => d.heads.slice(0, 14).map((h, c) => { const s = new Set(); d.rows.slice(0, 3000).forEach(r => { const v = norm(r[c]); if (v) s.add(v); }); return s; }));
+    const out = []; for (let a = 0; a < sets.length; a++) for (let b = a + 1; b < sets.length; b++) sets[a].forEach((sa, ca) => sets[b].forEach((sb, cb) => { if (sa.size < 3 || sb.size < 3) return; let m = 0; sa.forEach(v => { if (sb.has(v)) m++; }); const r = m / Math.min(sa.size, sb.size); if (m >= 3 && r >= 0.4) out.push({ a, b, ca, cb, m, r }); }));
+    out.sort((x, y) => y.r * Math.log(y.m + 1) - x.r * Math.log(x.m + 1)); const seen = new Set(), v = []; out.forEach(o => { const k = o.a + '-' + o.b; if (!seen.has(k) || v.filter(x => x.a === o.a && x.b === o.b).length < 2) { seen.add(k); v.push(o); } }); sgCache = { n, v: v.slice(0, 10) }; return sgCache.v;
+  }
+  function appendCard() {
+    const G = groups(); let h = '<div class="card"><h3>١. إلحاق (ملفات بنفس الهيكل، واحد تحت الآخر)</h3>';
+    if (!G.length) return h + '<div class="hint">لا توجد ملفات محمّلة بنفس الأعمدة بالضبط. الملفات المختلفة الهيكل تبقى منفصلة ولا تُلحق. إن كانت أعمدتها متشابهة لكن بأسماء مختلفة عدّل صف العناوين أدناه.</div></div>';
+    h += '<div class="hint">الملفات التالية لها نفس الأعمدة تمامًا ويمكن إلحاقها. تُضاف عمود «المصدر» باسم الملف.</div>' + G.map((g, k) => '<div class="qs"><b>' + g.map(i => esc(M.ds[i].name)).join(' + ') + '</b> <span>' + g.reduce((t, i) => t + M.ds[i].rows.length, 0) + ' صف <button class="btn sm" data-ap="' + k + '">إلحاق وإضافة كجدول جديد</button></span></div>').join('') + '</div>';
+    return h;
+  }
+  function suggestCard() {
+    if (M.ds.length < 2) return ''; const S = suggest(); let h = '<div class="card"><h3>٢. روابط مقترحة (أعمدة متشابهة القيم بين ملفاتك)</h3>';
+    if (!S.length) return h + '<div class="hint">لم أجد أعمدة مشتركة القيم بوضوح. اختر الملفين والأعمدة يدويًا بالأسفل.</div></div>';
+    return h + '<div class="hint">اضغط رابطًا لضبط الدمج تلقائيًا ثم راجع النتيجة. لربط 3 أو 4 جداول: ادمج اثنين، اضغط «إضافة النتيجة كجدول جديد»، ثم اربط الناتج بالثالث.</div>' + S.map((o, k) => '<div class="qs"><b>' + esc(M.ds[o.a].name) + ' [' + esc(M.ds[o.a].heads[o.ca]) + '] ↔ ' + esc(M.ds[o.b].name) + ' [' + esc(M.ds[o.b].heads[o.cb]) + ']</b> <span>' + o.m + ' قيمة مشتركة (' + Math.round(o.r * 100) + '%) <button class="btn sm" data-sp="' + k + '">استخدم هذا الربط</button></span></div>').join('') + '</div>';
+  }
   function view() {
     let h = '<div class="card"><h3>دمج وربط الملفات (مثل Merge Queries في Power Query)</h3><div class="hint">ارفع أي ملفات CSV أو Excel (كل ورقة تظهر كجدول مستقل). اختر الملفين وعمود الربط (حتى 3 أعمدة)، ونوع الدمج، وشاهد النتيجة ثم حمّلها. النتيجة يمكن إضافتها كجدول جديد لدمجها مع ملف ثالث. كل شيء داخل المتصفح.</div><div class="drop" id="mdrop">اسحب الملفات هنا أو اضغط للاختيار</div><input type="file" id="mfi" multiple accept=".csv,.txt,.xls,.xlsx" hidden></div>';
+    h += appendCard() + suggestCard();
     if (M.ds.length < 2) return h + '<div class="card">' + (M.ds.length ? 'ملف واحد محمّل: ' + esc(M.ds[0].name) + '. ارفع ملفًا ثانيًا للدمج.' : 'لم يتم رفع ملفات بعد.') + '</div>';
     const A = M.ds[M.L], B = M.ds[M.R];
     h += '<div class="card"><h3>الجداول المحمّلة</h3>' + M.ds.map((d, i) => '<div class="qs"><i>' + (i + 1) + '</i><b>' + esc(d.name) + '</b><span>' + d.rows.length + ' صف، ' + d.heads.length + ' عمود. صف العناوين رقم <input type="number" min="1" data-hr="' + i + '" value="' + (d.hr + 1) + '" style="width:60px"> <button class="btn sm" data-rm="' + i + '">حذف</button></span></div>').join('') + '</div>';
@@ -74,11 +96,13 @@
     document.querySelectorAll('select[data-c]').forEach(s => s.onchange = () => { const side = s.dataset.c[0], k = +s.dataset.c[1]; const arr = side === 'l' ? M.lk : M.rk; if (s.value === '') arr.splice(k, 1); else arr[k] = +s.value; window.__render(); });
     document.querySelectorAll('input[data-hr]').forEach(i => i.onchange = () => { const d = M.ds[+i.dataset.hr]; M.ds[+i.dataset.hr] = Object.assign(mk(d.name, d.aoa, Math.max(0, (+i.value || 1) - 1))); window.__render(); });
     document.querySelectorAll('button[data-rm]').forEach(b => b.onclick = () => { M.ds.splice(+b.dataset.rm, 1); M.L = 0; M.R = Math.min(1, M.ds.length - 1); M.lk = [0]; M.rk = [0]; window.__render(); });
+    document.querySelectorAll('button[data-ap]').forEach(b => b.onclick = async () => { const g = groups()[+b.dataset.ap]; if (!g) return; const heads = M.ds[g[0]].heads.concat(['المصدر']); const rows = []; g.forEach(i => M.ds[i].rows.forEach(r => rows.push(r.concat([M.ds[i].name])))); const esc2 = v => { const s = String(v === null || v === undefined ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }; const csv = '\ufeff' + [heads].concat(rows).map(r => r.map(esc2).join(',')).join('\n'); await window.__INTAKE.intake([new File([csv], 'ملحق-' + g.length + '-ملفات-' + Date.now().toString(36) + '.csv', { type: 'text/csv' })]); H().toast('تم الإلحاق وأضيف الجدول لكل التقارير'); });
+    document.querySelectorAll('button[data-sp]').forEach(b => b.onclick = () => { const o = suggest()[+b.dataset.sp]; if (!o) return; M.L = o.a; M.R = o.b; M.lk = [o.ca]; M.rk = [o.cb]; M.type = 'left'; window.__render(); window.scrollTo(0, 400); });
     const aoa = () => [M.res.heads].concat(M.res.rows);
     const x = $('mx'); if (x) x.onclick = () => H().download([['النتيجة', aoa()]], 'merge-result.xlsx');
     const c = $('mc'); if (c) c.onclick = () => { const csv = '\ufeff' + aoa().map(r => r.map(v => { const s = String(v === null || v === undefined ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'merge-result.csv'; a.click(); };
     const ad = $('ma'); if (ad) ad.onclick = () => { M.ds.push(mk('نتيجة دمج ' + (M.ds.length + 1), aoa())); M.L = M.ds.length - 1; M.R = 0; M.lk = [0]; M.rk = [0]; H().toast('أضيفت النتيجة كجدول جديد'); window.__render(); };
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  EXT.tabs.push(['merge', '٩. دمج وربط الملفات']); EXT.views.merge = view; EXT.binds.merge = bind; window.__MERGE = M; window.__mergeAdd = add;
+  EXT.tabs.push(['merge', '🔗 ربط بين الملفات (إلحاق / دمج)']); EXT.views.merge = view; EXT.binds.merge = bind; window.__MERGE = M; window.__mergeAdd = add;
 })();
