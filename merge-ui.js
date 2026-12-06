@@ -1,0 +1,73 @@
+/* merge-ui.js - generic merge/join page (Power Query "Merge queries" style) for any files */
+(function () {
+  'use strict';
+  const H = () => window.__H, $ = id => document.getElementById(id), esc = s => H().esc(s);
+  const M = { ds: [], L: 0, R: 1, lk: [0], rk: [0], type: 'left', trim: true, ci: true, zeros: true, num: true, hdr: {}, res: null, name: '' };
+  const TYPES = [['inner', 'Inner: المتطابق فقط'], ['left', 'Left Outer: كل الأول + المتطابق من الثاني'], ['right', 'Right Outer: كل الثاني + المتطابق من الأول'], ['full', 'Full Outer: الكل'], ['leftanti', 'Left Anti: في الأول وليس في الثاني'], ['rightanti', 'Right Anti: في الثاني وليس في الأول']];
+  function mk(name, aoa, hr) {
+    aoa = aoa.filter(r => r.some(c => String(c).trim() !== '')); hr = hr || 0; const hd = (aoa[hr] || []).map((c, i) => String(c).trim() || ('Column' + (i + 1)));
+    const seen = {}; const heads = hd.map(h => { seen[h] = (seen[h] || 0) + 1; return seen[h] > 1 ? h + '.' + seen[h] : h; });
+    return { name, aoa, hr, heads, rows: aoa.slice(hr + 1) };
+  }
+  async function add(files) {
+    for (const f of files) {
+      const buf = await f.arrayBuffer();
+      if (/\.(csv|txt)$/i.test(f.name)) { let t = new TextDecoder('utf-8').decode(buf); if (/\uFFFD/.test(t.slice(0, 4000))) t = new TextDecoder('windows-1256').decode(buf); M.ds.push(mk(f.name, window.Acct.parseCSV(t))); }
+      else { const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: false }); wb.SheetNames.forEach(sn => { const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' }); if (aoa.length > 1) M.ds.push(mk(f.name + ' / ' + sn, aoa)); }); }
+    }
+    if (M.ds.length > 1 && M.R === M.L) M.R = 1; M.res = null; window.__render();
+  }
+  function norm(v) {
+    let s = v === null || v === undefined ? '' : String(v);
+    if (M.trim) s = s.replace(/[\u200E\u200F\u00A0]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (M.ci) s = s.toLowerCase();
+    if (M.zeros && /^0*\d+(\.0+)?$/.test(s)) s = s.replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
+    else if (M.num && /^-?\d+\.\d+$/.test(s)) s = String(+s);
+    return s;
+  }
+  const key = (row, idx) => idx.map(i => norm(row[i])).join('\u0001');
+  function run() {
+    const A = M.ds[M.L], B = M.ds[M.R]; if (!A || !B) return null;
+    const lk = M.lk.slice(0, 3), rk = M.rk.slice(0, 3); const idx = new Map(); B.rows.forEach((r, i) => { const k = key(r, rk); if (!k.replace(/\u0001/g, '')) return; (idx.get(k) || idx.set(k, []).get(k)).push(i); });
+    const usedB = new Set(); const out = []; const nb = B.heads.length, na = A.heads.length; const emptyA = Array(na).fill(''), emptyB = Array(nb).fill('');
+    let matched = 0;
+    A.rows.forEach(r => { const k = key(r, lk); const hit = k.replace(/\u0001/g, '') ? idx.get(k) : null; if (hit) { matched++; hit.forEach(j => usedB.add(j)); if (!/anti/.test(M.type)) hit.forEach(j => out.push(r.concat(B.rows[j]))); } else if (M.type === 'left' || M.type === 'full') out.push(r.concat(emptyB)); else if (M.type === 'leftanti') out.push(r); });
+    if (M.type === 'right' || M.type === 'full') B.rows.forEach((r, j) => { if (!usedB.has(j)) out.push(emptyA.concat(r)); });
+    if (M.type === 'right') { /* matched rows already added; keep */ }
+    let heads = M.type === 'leftanti' ? A.heads.slice() : M.type === 'rightanti' ? B.heads.slice() : A.heads.concat(B.heads.map(h => A.heads.includes(h) ? h + '.2' : h));
+    let rows = out; if (M.type === 'rightanti') rows = B.rows.filter((r, j) => !usedB.has(j));
+    return { heads, rows, matched, total: A.rows.length, unmatchedA: A.rows.length - matched, unmatchedB: B.rows.length - usedB.size, dupB: [...idx.values()].filter(x => x.length > 1).length };
+  }
+  const sel = (id, ds, v) => '<select id="' + id + '">' + ds.map((d, i) => '<option value="' + i + '"' + (i === v ? ' selected' : '') + '>' + esc(d.name) + ' (' + d.rows.length + ')</option>').join('') + '</select>';
+  const cols = (id, d, vals, n) => [0, 1, 2].slice(0, n).map(k => '<select data-c="' + id + k + '"><option value="">' + (k ? '(عمود إضافي اختياري)' : '') + '</option>' + d.heads.map((h, i) => '<option value="' + i + '"' + (vals[k] === i ? ' selected' : '') + '>' + esc(h) + '</option>').join('') + '</select>').join(' ');
+  function view() {
+    let h = '<div class="card"><h3>دمج وربط الملفات (مثل Merge Queries في Power Query)</h3><div class="hint">ارفع أي ملفات CSV أو Excel (كل ورقة تظهر كجدول مستقل). اختر الملفين وعمود الربط (حتى 3 أعمدة)، ونوع الدمج، وشاهد النتيجة ثم حمّلها. النتيجة يمكن إضافتها كجدول جديد لدمجها مع ملف ثالث. كل شيء داخل المتصفح.</div><div class="drop" id="mdrop">اسحب الملفات هنا أو اضغط للاختيار</div><input type="file" id="mfi" multiple accept=".csv,.txt,.xls,.xlsx" hidden></div>';
+    if (M.ds.length < 2) return h + '<div class="card">' + (M.ds.length ? 'ملف واحد محمّل: ' + esc(M.ds[0].name) + '. ارفع ملفًا ثانيًا للدمج.' : 'لم يتم رفع ملفات بعد.') + '</div>';
+    const A = M.ds[M.L], B = M.ds[M.R];
+    h += '<div class="card"><h3>الجداول المحمّلة</h3>' + M.ds.map((d, i) => '<div class="qs"><i>' + (i + 1) + '</i><b>' + esc(d.name) + '</b><span>' + d.rows.length + ' صف، ' + d.heads.length + ' عمود. صف العناوين رقم <input type="number" min="1" data-hr="' + i + '" value="' + (d.hr + 1) + '" style="width:60px"> <button class="btn sm" data-rm="' + i + '">حذف</button></span></div>').join('') + '</div>';
+    h += '<div class="card"><div class="grid2"><div><label>الجدول الأول (الأساس)</label>' + sel('mL', M.ds, M.L) + '<br><label>عمود الربط</label><br>' + cols('l', A, M.lk, 3) + '</div><div><label>الجدول الثاني</label>' + sel('mR', M.ds, M.R) + '<br><label>عمود الربط</label><br>' + cols('r', B, M.rk, 3) + '</div></div>';
+    h += '<div style="margin-top:8px"><label>نوع الدمج</label> <select id="mT">' + TYPES.map(t => '<option value="' + t[0] + '"' + (M.type === t[0] ? ' selected' : '') + '>' + t[1] + '</option>').join('') + '</select></div>';
+    h += '<div style="margin-top:8px">تنظيف قيمة الربط قبل المقارنة: <label><input type="checkbox" id="mtr"' + (M.trim ? ' checked' : '') + '> حذف المسافات</label> <label><input type="checkbox" id="mci"' + (M.ci ? ' checked' : '') + '> تجاهل حالة الأحرف</label> <label><input type="checkbox" id="mz"' + (M.zeros ? ' checked' : '') + '> تجاهل الأصفار البادئة (0004 = 4)</label> <label><input type="checkbox" id="mn"' + (M.num ? ' checked' : '') + '> توحيد الأرقام العشرية</label></div></div>';
+    const R = run(); M.res = R;
+    if (R) {
+      h += '<div class="kpis"><div class="kpi"><small>صفوف النتيجة</small><div>' + R.rows.length + '</div></div><div class="kpi ok"><small>صفوف الأول لها مطابق</small><div>' + R.matched + ' / ' + R.total + '</div></div><div class="kpi ' + (R.unmatchedA ? 'bad' : '') + '"><small>الأول بلا مطابق</small><div>' + R.unmatchedA + '</div></div><div class="kpi ' + (R.unmatchedB ? 'bad' : '') + '"><small>الثاني بلا مطابق</small><div>' + R.unmatchedB + '</div></div><div class="kpi"><small>مفاتيح مكررة في الثاني</small><div>' + R.dupB + '</div></div></div>';
+      h += '<div class="card"><h3>معاينة النتيجة</h3><div class="tbl"><table><thead><tr>' + R.heads.map(x => '<th>' + esc(x) + '</th>').join('') + '</tr></thead><tbody>' + R.rows.slice(0, 50).map(r => '<tr>' + r.map(v => '<td>' + esc(typeof v === 'number' ? Math.round(v * 100) / 100 : v) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div><div class="hint">تظهر أول 50 صفًا من ' + R.rows.length + '. التحميل يحتوي كل الصفوف.</div><div style="margin-top:8px"><button class="btn" id="mx">تحميل Excel</button> <button class="btn" id="mc">تحميل CSV</button> <button class="btn" id="ma">إضافة النتيجة كجدول جديد</button></div></div>';
+    }
+    return h;
+  }
+  function bind() {
+    const dz = $('mdrop'), fi = $('mfi'); if (dz) { dz.onclick = () => fi.click(); fi.onchange = () => add([...fi.files]); dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); add([...e.dataTransfer.files]); }; }
+    const on = (id, fn) => { const e = $(id); if (e) e.onchange = () => { fn(e); window.__render(); }; };
+    on('mL', e => { M.L = +e.value; M.lk = [0]; }); on('mR', e => { M.R = +e.value; M.rk = [0]; }); on('mT', e => M.type = e.value);
+    on('mtr', e => M.trim = e.checked); on('mci', e => M.ci = e.checked); on('mz', e => M.zeros = e.checked); on('mn', e => M.num = e.checked);
+    document.querySelectorAll('select[data-c]').forEach(s => s.onchange = () => { const side = s.dataset.c[0], k = +s.dataset.c[1]; const arr = side === 'l' ? M.lk : M.rk; if (s.value === '') arr.splice(k, 1); else arr[k] = +s.value; window.__render(); });
+    document.querySelectorAll('input[data-hr]').forEach(i => i.onchange = () => { const d = M.ds[+i.dataset.hr]; M.ds[+i.dataset.hr] = Object.assign(mk(d.name, d.aoa, Math.max(0, (+i.value || 1) - 1))); window.__render(); });
+    document.querySelectorAll('button[data-rm]').forEach(b => b.onclick = () => { M.ds.splice(+b.dataset.rm, 1); M.L = 0; M.R = Math.min(1, M.ds.length - 1); M.lk = [0]; M.rk = [0]; window.__render(); });
+    const aoa = () => [M.res.heads].concat(M.res.rows);
+    const x = $('mx'); if (x) x.onclick = () => H().download([['النتيجة', aoa()]], 'merge-result.xlsx');
+    const c = $('mc'); if (c) c.onclick = () => { const csv = '\ufeff' + aoa().map(r => r.map(v => { const s = String(v === null || v === undefined ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(',')).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'merge-result.csv'; a.click(); };
+    const ad = $('ma'); if (ad) ad.onclick = () => { M.ds.push(mk('نتيجة دمج ' + (M.ds.length + 1), aoa())); M.L = M.ds.length - 1; M.R = 0; M.lk = [0]; M.rk = [0]; H().toast('أضيفت النتيجة كجدول جديد'); window.__render(); };
+  }
+  window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
+  EXT.tabs.push(['merge', '٩. دمج وربط الملفات']); EXT.views.merge = view; EXT.binds.merge = bind; window.__MERGE = M; window.__mergeAdd = add;
+})();
