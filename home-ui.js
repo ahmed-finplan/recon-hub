@@ -1,0 +1,38 @@
+/* home-ui.js - Reports home: one screen with big buttons, two-choice entry (upload files / pull from Daftra) */
+(function () {
+  'use strict';
+  const H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()); const T = (a, e) => en() ? e : a;
+  const R = [
+    ['acct', 'bs', '📊', 'المركز المالي', 'Financial position'],
+    ['acct', 'is', '📈', 'قائمة الدخل (الأرباح والخسائر)', 'Income statement'],
+    ['acct', 'ratios', '🧮', 'النسب والتحليل المالي', 'Ratios & analysis'],
+    ['acct', 'notes', '📝', 'الإيضاحات وجدول الإهلاك', 'Notes & depreciation'],
+    ['acct', 'cust', '👥', 'كشف العملاء', 'Customer statements'],
+    ['acct', 'sup', '🏭', 'كشف الموردين', 'Supplier statements'],
+    ['acct', 'proj', '🏗️', 'ربحية المشاريع', 'Project profitability'],
+    ['recon', null, '🏦', 'مطابقة البنك', 'Bank reconciliation'],
+    ['acct', 'tb', '🔎', 'تحليل ميزان المراجعة وفحص البيانات', 'Trial balance & data checks'],
+    ['acct', 'exp', '⬇️', 'تصدير Excel / PDF', 'Export Excel / PDF'],
+    ['pbi3', null, '🔌', 'Power BI (دليل واحد)', 'Power BI (one guide)']
+  ];
+  function view() {
+    const S = H().S, A = window.__ACCT, nds = S.ds ? S.ds.length : 0;
+    const has = A && A.built;
+    let h = '<div class="card"><h3>' + T('التقارير', 'Reports') + '</h3><div class="hint">' + T('اختر مصدر البيانات أولًا، ثم افتح أي تقرير. كل التقارير تُبنى من ميزان المراجعة ودليل الحسابات المحمّلين.', 'Pick the data source first, then open any report. All reports are built from the loaded trial balance and chart of accounts.') + '</div>';
+    h += '<div class="row" style="margin:10px 0"><button class="btn big" id="hm-up">⬆ ' + T('١. ارفع ملفاتي (CSV / Excel / PDF)', '1. Upload my files') + '</button><button class="btn big" id="hm-api">☁ ' + T('٢. اسحب من دفترة (API)', '2. Pull from Daftra (API)') + '</button></div>';
+    h += '<div class="hint">' + (has || nds ? '✓ ' + T('البيانات محمّلة: ', 'Data loaded: ') + nds + ' ' + T('جدول', 'tables') : T('لا توجد بيانات بعد. اختر ١ أو ٢ أعلاه.', 'No data yet. Choose 1 or 2 above.')) + '</div></div>';
+    h += '<div class="homegrid">' + R.map((r, i) => '<button class="homebtn" data-hb="' + i + '"><span>' + r[2] + '</span>' + T(r[3], r[4]) + '</button>').join('') + '</div>';
+    h += '<div class="card"><small class="hint">' + T('أدوات إضافية: ', 'More tools: ') + [['files', 'الملفات', 'Files'], ['cmp', 'فروقات التقارير', 'Report differences'], ['sup', 'الموردين ومراكز التكلفة', 'Suppliers & cost centers'], ['merge', 'دمج الملفات', 'Merge files'], ['alink', 'الربط التلقائي', 'Auto-link'], ['feas', 'دراسات الجدوى', 'Feasibility'], ['guides', 'أدلة الربط', 'Guides']].map(m => '<a href="#" data-mt="' + m[0] + '">' + T(m[1], m[2]) + '</a>').join(' · ') + '</small></div>';
+    return h;
+  }
+  function go(tab, sub) { const S = H().S; if (sub) window.__ACCT.sub = sub; S.tab = tab; window.__render(); window.scrollTo(0, 0); }
+  function bind() {
+    document.querySelectorAll('[data-hb]').forEach(b => b.onclick = () => { const r = R[+b.dataset.hb]; go(r[0], r[1]); });
+    document.querySelectorAll('[data-mt]').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.mt); });
+    document.getElementById('hm-up').onclick = () => { const d = document.querySelector('#databar details'); if (d) d.open = true; const z = document.getElementById('gdrop'); if (z) { z.scrollIntoView({ behavior: 'smooth', block: 'center' }); z.click(); } };
+    document.getElementById('hm-api').onclick = () => go('conn');
+  }
+  window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
+  EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
+  EXT.menu = [['home', '🏠 التقارير', '🏠 Reports'], ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'], ['recon', '🏦 مطابقة البنك', '🏦 Bank reconciliation'], ['acct', '📒 المحاسبة والتقارير', '📒 Accounting & reports'], ['pbi3', '🔌 Power BI', '🔌 Power BI']];
+})();
