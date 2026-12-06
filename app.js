@@ -171,28 +171,47 @@
     }).join('');
   }
   function readMap(prefix, bank) { const m = {}; FIELDS.forEach(f => { const e = $(prefix + f[0]); if (e && e.value !== '') m[f[0]] = +e.value; }); return m; }
-  // tab 2: only transaction-like tables can be a bank statement or ledger; pulled master tables (suppliers, clients...) never qualify
-  const isTxn = d => { try { const m = C.autoMap(d.headers); return m.date !== undefined && (m.debit !== undefined || m.credit !== undefined || m.amount !== undefined) && d.rows.length > 0; } catch (e) { return false; } };
+  // tab 2: simple 3-step flow. Master tables (chart of accounts, TB, clients, suppliers, invoices, payments, treasuries, cost centers) are never a bank statement or a ledger.
+  const MASTER_NAME = /^daftra-(coa|clients|suppliers|invoices|payments|treasuries|trial|cost|bank-lines)/i, MASTER_HDR = /^(JournalAccount|Supplier|Client|Invoice|InvoicePayment|Treasury|CostCenter|Journal)\./;
+  const isMaster = d => MASTER_NAME.test(d.name) || d.headers.some(h => MASTER_HDR.test(String(h)));
+  const isTxn = d => { try { if (isMaster(d)) return false; const m = C.autoMap(d.headers); return m.date !== undefined && (m.debit !== undefined || m.credit !== undefined || m.amount !== undefined) && d.rows.length > 0; } catch (e) { return false; } };
   const txnIdx = () => S.ds.map((d, i) => i).filter(i => isTxn(S.ds[i]));
   const BANKNAME = /account[_ ]?statement|bank|بنك|راجحي|أهلي|الاهلي|الأهلي|inma|الإنماء|riyad|الرياض|كشف حساب بنك|كشف بنك/i, NOTBANK = /عميل|عملاء|customer|client|project|مشروع|مشاريع|cost|تكلفة|sales|مبيعات|pivot|piv|invoice|فاتورة/i, LEDNAME = /journal|ledger|قيود|يومية|دفتر|general/i;
+  const LBL = { date: 'التاريخ', amount: 'المبلغ', debit: 'مدين', credit: 'دائن', description: 'البيان', id: 'المعرّف', number: 'الرقم', name: 'الاسم', code: 'الكود', balance: 'الرصيد' };
+  const cleanLbl = h => { const t = String(h).replace(/^.*\./, ''); return LBL[t.toLowerCase()] || t; };
+  const colOptsRec = (d, none) => (none ? [['', '— بدون —']] : []).concat(d ? d.headers.map((h, j) => [j, cleanLbl(h)]) : []);
   function recDefaults() {
-    const t = txnIdx(); let bi = t.find(i => BANKNAME.test(S.ds[i].name) && !NOTBANK.test(S.ds[i].name)); if (bi === undefined) bi = t.find(i => !NOTBANK.test(S.ds[i].name)); if (bi === undefined) bi = t[0];
-    let li = t.find(i => i !== bi && LEDNAME.test(S.ds[i].name)); if (li === undefined) li = t.find(i => i !== bi && !NOTBANK.test(S.ds[i].name)); if (li === undefined) li = t.find(i => i !== bi);
-    return { t, bi, li };
+    const t = txnIdx(); const bankC = t.filter(i => !NOTBANK.test(S.ds[i].name));
+    let bi = bankC.find(i => BANKNAME.test(S.ds[i].name) && acctCol(S.ds[i]) < 0); if (bi === undefined) bi = bankC.find(i => acctCol(S.ds[i]) < 0); if (bi === undefined) bi = bankC[0];
+    const ledC = t.filter(i => i !== bi).sort((x, y) => (acctCol(S.ds[y]) >= 0) - (acctCol(S.ds[x]) >= 0)); let li = ledC.find(i => LEDNAME.test(S.ds[i].name)); if (li === undefined) li = ledC[0];
+    return { t, bankC, ledC, bi, li };
   }
-  function acctCol(d) { if (!d) return -1; return d.headers.findIndex((h, j) => /account|حساب|treasury|خزينة/i.test(String(h)) && !/code|كود|رقم/i.test(String(h)) && new Set(d.rows.slice(0, 3000).map(r => r[j])).size > 1 && new Set(d.rows.slice(0, 3000).map(r => r[j])).size < 400); }
+  function acctCol(d) { if (!d) return -1; return d.headers.findIndex((h, j) => /account|حساب|treasury|خزينة/i.test(String(h)) && !/code|كود|رقم|معرف|id$/i.test(String(h)) && new Set(d.rows.slice(0, 3000).map(r => r[j])).size > 1 && new Set(d.rows.slice(0, 20000).map(r => r[j])).size < (/^(الحساب|account)$/i.test(String(h)) ? 6000 : 400)); }
   function acctVals(d, j) { const set = [...new Set(d.rows.map(r => String(r[j])).filter(Boolean))].sort(); const bank = set.filter(x => /بنك|bank|راجحي|أهلي|الاهلي|الأهلي|الإنماء|inma/i.test(x)); return bank.concat(set.filter(x => !bank.includes(x))); }
+  const TYPES = { bank: ['البنك', 'كشف حساب البنك', 'حساب البنك في Daftra', /^1201/, /بنك|bank|راجحي|أهلي|الاهلي|الأهلي|الإنماء|inma/i], supp: ['مورد', 'كشف حساب المورد', 'حساب المورد في Daftra', /^2211/, null], cust: ['عميل', 'كشف حساب العميل', 'حساب العميل في Daftra', /^12041/, null] };
+  function acctByType(d, j, ty) { const cj = d.headers.findIndex(h => /^(كود الحساب|code|account code)$/i.test(String(h))); const T0 = TYPES[ty]; const m = new Map(); d.rows.forEach(r => { const nm = String(r[j] === undefined ? '' : r[j]); if (!nm) return; const cd = cj >= 0 ? String(r[cj]) : ''; if (!m.has(nm)) m.set(nm, cd); });
+    let out = [...m.entries()].filter(([nm, cd]) => cj >= 0 ? T0[3].test(cd) : (T0[4] ? T0[4].test(nm) : true)).map(x => x[0]).sort(); if (!out.length) out = [...m.keys()].sort(); return out; }
+  function mapUI2(prefix, d, bank) {
+    const m = d ? C.autoMap(d.headers) : {};
+    return FIELDS.filter(f => !(bank && (f[0] === 'supplier' || f[0] === 'cc'))).map(f => { const key = prefix + f[0]; const cur = S.f[key] !== undefined ? S.f[key] : (m[f[0]] !== undefined ? m[f[0]] : ''); return '<label>' + f[1] + sel(key, colOptsRec(d, true), cur) + '</label>'; }).join('');
+  }
   function viewRecon() {
-    const D = recDefaults(); const guard = (D.t.length < 1 || (D.t.length < 2 && D.li === undefined)) ;
-    if (D.bi === undefined) return '<div class="card"><h3>مطابقة البنك</h3>ارفع كشف البنك (Excel / CSV / PDF نصي) من شريط الملفات أعلى الصفحة. الجداول المسحوبة (موردين، عملاء...) لا تظهر هنا لأنها ليست كشف حساب. <button class="b g" id="demo2">جرّب بيانات تجريبية</button></div>';
-    const bi = S.f.bi !== undefined && D.t.includes(S.f.bi) ? S.f.bi : D.bi, li = S.f.li !== undefined && D.t.includes(S.f.li) ? S.f.li : (D.li !== undefined ? D.li : D.bi); const bList = D.t.map(i => [i, S.ds[i].name]); const bOnly = D.t.filter(i => !NOTBANK.test(S.ds[i].name) || i === bi), bListB = bOnly.map(i => [i, S.ds[i].name]); const lj = acctCol(S.ds[li]); const lv = lj >= 0 ? acctVals(S.ds[li], lj) : []; const laCur = S.f.la !== undefined && lv.includes(S.f.la) ? S.f.la : (lv[0] || '');
-    let h = '<div class="card"><h3>إعداد المطابقة</h3><div class="grid2"><div><b>كشف البنك</b><div class="row"><label>الملف' + sel('bi', bListB, bi) + '</label></div><div class="row" id="bmap">' + mapUI('b_', S.ds[bi], true) + '</div></div>' +
-      '<div><b>دفتر البنك في البرنامج المحاسبي (قيود/دفتر الأستاذ)</b><div class="row"><label>الملف' + sel('li', bList, li) + '</label>' + (lj >= 0 ? '<label>حساب البنك من دليل الحسابات / الأعمدة (' + esc(S.ds[li].headers[lj]) + ')' + sel('la', lv.map(x => [x, x]), laCur) + '</label>' : '') + '</div>' + (li === bi ? '<div class="hint" style="color:#b45309">لا يوجد جدول قيود أو دفتر أستاذ محمّل غير كشف البنك. ارفع تقرير دفتر/كشف حساب البنك من البرنامج، أو اسحب القيود من تبويب الربط المباشر (API).</div>' : '') + '<div class="row" id="lmap">' + mapUI('l_', S.ds[li], false) + '</div></div></div>' +
-      '<div class="row"><label>فرق التاريخ المسموح (أيام)<input type="number" id="td" value="' + (S.f.td !== undefined ? S.f.td : 3) + '" min="0"></label>' +
-      '<label>فرق مبلغ مسموح (ريال)<input type="number" id="ta" value="' + (S.f.ta !== undefined ? S.f.ta : 0) + '" min="0" step="0.01"></label>' +
-      '<label>في الدفتر، المدين يعني<select id="dir"><option value="in">دخول للبنك (دفتر حساب البنك)</option><option value="out">خروج من البنك (عكس)</option></select></label>' +
-      '<button class="b g" id="run">شغّل المطابقة</button></div>' +
-      '<div class="hint">كشف البنك: الدائن = إيداع، المدين = سحب. المطابقة تمر على مراحل: مبلغ + رقم مرجع، ثم مبلغ + تاريخ قريب، ثم فرق مبلغ بسيط (اختياري)، ثم سطر مقابل سطرين.</div></div>';
+    const ty = S.f.rtype || 'bank', TY = TYPES[ty]; const D = recDefaults(); const step = (n, t) => '<div style="display:flex;gap:8px;align-items:center;margin:6px 0"><span style="background:#14285a;color:#fff;border-radius:50%;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center">' + n + '</span><b>' + t + '</b></div>';
+    const candB = ty === 'bank' ? D.bankC : D.t.filter(i => acctCol(S.ds[i]) < 0); const bi = S.f.bi !== undefined && candB.includes(S.f.bi) ? S.f.bi : (ty === 'bank' ? D.bi : candB[0]);
+    let h = '<div class="card"><h3>المطابقة في ٣ خطوات</h3>' + step(1, 'اختر نوع المطابقة') + '<div class="row">' + [['bank', 'كشف بنك'], ['supp', 'كشف مورد'], ['cust', 'كشف عميل']].map(x => '<button class="b' + (ty === x[0] ? ' g' : '') + '" data-rt="' + x[0] + '">' + x[1] + '</button>').join(' ') + '</div>';
+    h += step(2, 'ارفع ' + TY[1] + ' (من الطرف الآخر) واختره');
+    if (bi === undefined) return h + '<div class="hint" style="color:#b45309;font-size:15px">ارفع ' + TY[1] + ' (Excel أو CSV أو PDF نصي) من شريط "البيانات المحمّلة" أعلى الصفحة. لم أجد ملفًا مناسبًا بين الملفات المحمّلة، والجداول المسحوبة من البرنامج (دليل الحسابات، الموردين، المدفوعات...) ليست كشف حساب. <button class="b g" id="demo2">جرّب بيانات تجريبية</button></div></div>';
+    h += '<div class="row"><label>الملف' + sel('bi', candB.map(i => [i, S.ds[i].name]), bi) + '</label></div>';
+    const li = S.f.li !== undefined && D.ledC.includes(S.f.li) ? S.f.li : D.li;
+    h += step(3, 'اختر ' + TY[2] + ' من دليل الحسابات');
+    if (li === undefined) return h + '<div class="hint" style="color:#b45309;font-size:15px">لا توجد قيود يومية محمّلة. افتح تبويب "ربط مباشر بالبرنامج (API)" واسحب القيود (Journals)، أو ارفع تقرير دفتر/كشف حساب البنك من البرنامج. المدفوعات والخزائن وحدها لا تكفي للمطابقة.</div></div>';
+    const lj = acctCol(S.ds[li]), lv = lj >= 0 ? acctByType(S.ds[li], lj, ty) : [], laCur = S.f.la !== undefined && lv.includes(S.f.la) ? S.f.la : lv[0];
+    h += '<div class="row"><label>مصدر القيود (دفتر Daftra)' + sel('li', D.ledC.map(i => [i, S.ds[i].name]), li) + '</label>' + (lj >= 0 ? '<label>' + TY[2] + sel('la', lv.map(x => [x, x]), laCur) + '</label>' : '') + '</div>';
+    h += step(4, 'شغّل المطابقة') + '<div class="row"><button class="b g" id="run">شغّل المطابقة</button></div>';
+    const bm = C.autoMap(S.ds[bi].headers), lm = C.autoMap(S.ds[li].headers); const okm = m => m.date !== undefined && (m.debit !== undefined || m.credit !== undefined || m.amount !== undefined);
+    h += '<details' + (okm(bm) && okm(lm) ? '' : ' open') + '><summary>إعدادات متقدمة (الأعمدة والسماحيات)' + (okm(bm) && okm(lm) ? ' ✓ تم تحديد الأعمدة تلقائيًا' : ' ⚠ راجع الأعمدة') + '</summary><div class="grid2"><div><b>كشف البنك</b><div class="row" id="bmap">' + mapUI2('b_', S.ds[bi], true) + '</div></div><div><b>دفتر البرنامج</b><div class="row" id="lmap">' + mapUI2('l_', S.ds[li], false) + '</div></div></div>' +
+      '<div class="row"><label>فرق التاريخ المسموح (أيام)<input type="number" id="td" value="' + (S.f.td !== undefined ? S.f.td : 3) + '" min="0"></label><label>فرق مبلغ مسموح (ريال)<input type="number" id="ta" value="' + (S.f.ta !== undefined ? S.f.ta : 0) + '" min="0" step="0.01"></label><label>اتجاه الأرصدة<select id="dir"><option value="in"' + (ty === 'supp' ? '' : ' selected') + '>المدين عندي = زيادة في الكشف</option><option value="out"' + (ty === 'supp' ? ' selected' : '') + '>المدين عندي = نقص في الكشف (عكس)</option></select></label></div></details>';
+    h += '<div class="hint">كشف البنك: الدائن = إيداع، المدين = سحب. المطابقة تمر على مراحل: مبلغ + رقم مرجع، ثم مبلغ + تاريخ قريب، ثم فرق مبلغ بسيط (اختياري).</div></div>';
     if (S.recon) h += reconResult();
     return h;
   }
@@ -225,10 +244,12 @@
     return h;
   }
   function bindRecon() {
-    const d2 = $('demo2'); if (d2) { d2.onclick = loadDemo; return; }
+    const d2 = $('demo2'); document.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { S.f.rtype = b.dataset.rt; delete S.f.bi; delete S.f.la; S.recon = null; render(); }); if (d2) { d2.onclick = loadDemo; return; }
+    document.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { S.f.rtype = b.dataset.rt; delete S.f.bi; delete S.f.la; S.recon = null; render(); });
     if (!$('bi')) return;
     if ($('la')) $('la').onchange = e => { S.f.la = e.target.value; };
-    ['bi', 'li'].forEach(id => $(id).onchange = e => { S.f[id] = +e.target.value; FIELDS.forEach(f => { delete S.f['b_' + f[0]]; delete S.f['l_' + f[0]]; }); render(); });
+    ['bi', 'li'].forEach(id => $(id) && ($(id).onchange = e => { S.f[id] = +e.target.value; FIELDS.forEach(f => { delete S.f['b_' + f[0]]; delete S.f['l_' + f[0]]; }); render(); }));
+    if (!$('run')) return;
     $('run').onclick = () => {
       const bd = S.ds[+$('bi').value]; let ld = S.ds[+$('li').value]; if (+$('bi').value === +$('li').value) return toast('اختر دفتر/قيود البرنامج في الجانب الثاني (غير كشف البنك).'); const lj2 = acctCol(ld); if (lj2 >= 0 && $('la')) { S.f.la = $('la').value; ld = Object.assign({}, ld, { rows: ld.rows.filter(r => String(r[lj2]) === S.f.la) }); } S.f.bi = +$('bi').value; S.f.li = +$('li').value;
       const bm = readMap('b_'), lm = readMap('l_'); S.f.td = +$('td').value; S.f.ta = +$('ta').value;
