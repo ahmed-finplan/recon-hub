@@ -8,6 +8,7 @@
     ['acct', 'notes', '📝', 'الإيضاحات وجدول الإهلاك', 'Notes & depreciation'],
     ['acct', 'cust', '👥', 'كشف العملاء', 'Customer statements'],
     ['acct', 'sup', '🏭', 'كشف الموردين', 'Supplier statements'],
+    ['acct', 'cc', '🏷️', 'تقرير مركز التكلفة', 'Cost-center report'],
     ['acct', 'proj', '🏗️', 'ربحية المشاريع', 'Project profitability'],
     ['recon', null, '🏦', 'مطابقة الحسابات', 'Account reconciliation'],
     ['acct', 'tb', '🔎', 'تحليل ميزان المراجعة وفحص البيانات', 'Trial balance & data checks'],
