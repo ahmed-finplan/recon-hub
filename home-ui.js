@@ -28,12 +28,13 @@
     let h = '<div class="card"><h3>' + T('التقارير', 'Reports') + '</h3><div class="hint">' + T('اختر مصدر البيانات أولًا، ثم افتح أي تقرير. كل التقارير تُبنى من ميزان المراجعة ودليل الحسابات المحمّلين.', 'Pick the data source first, then open any report. All reports are built from the loaded trial balance and chart of accounts.') + '</div>';
     h += '<div class="row" style="margin:10px 0"><button class="btn big" id="hm-up">⬆ ' + T('١. ارفع ملفاتي (CSV / Excel / PDF)', '1. Upload my files') + '</button><button class="btn big" id="hm-api">☁ ' + T('٢. اسحب من دفترة (API)', '2. Pull from Daftra (API)') + '</button></div>';
     h += '<div class="hint">' + (has || nds ? '✓ ' + T('البيانات محمّلة: ', 'Data loaded: ') + nds + ' ' + T('جدول', 'tables') : T('لا توجد بيانات بعد. اختر ١ أو ٢ أعلاه.', 'No data yet. Choose 1 or 2 above.')) + '</div></div>';
-    h += '<div class="homegrid">' + R.map((r, i) => '<button class="homebtn" data-hb="' + i + '"><span>' + r[2] + '</span>' + T(r[3], r[4]) + '</button>').join('') + '</div>';
+    h += '<div class="homegrid" style="margin-bottom:12px">' + [['pinc', '👥', 'كشف حساب العميل', 'Customer statement'], ['pins', '🏭', 'كشف حساب المورد', 'Supplier statement'], ['pincc', '🏷️', 'مراكز التكلفة (مربوطة بالعملاء)', 'Cost centers (linked to customers)']].map(p => '<button class="homebtn" data-pin="' + p[0] + '" style="border:3px solid #2563eb;font-weight:700"><span>' + p[1] + '</span>⭐ ' + T(p[2], p[3]) + '</button>').join('') + '</div>' + '<div class="homegrid">' + R.map((r, i) => '<button class="homebtn" data-hb="' + i + '"><span>' + r[2] + '</span>' + T(r[3], r[4]) + '</button>').join('') + '</div>';
     h += '<div class="card"><small class="hint">' + T('أدوات إضافية: ', 'More tools: ') + [['files', 'الملفات', 'Files'], ['cmp', 'فروقات التقارير', 'Report differences'], ['sup', 'الموردين ومراكز التكلفة', 'Suppliers & cost centers'], ['merge', 'دمج الملفات', 'Merge files'], ['alink', 'الربط التلقائي', 'Auto-link'], ['feas', 'دراسات الجدوى', 'Feasibility'], ['guides', 'أدلة الربط', 'Guides']].map(m => '<a href="#" data-mt="' + m[0] + '">' + T(m[1], m[2]) + '</a>').join(' · ') + '</small></div>';
     return h;
   }
   function go(tab, sub) { const S = H().S; if (sub) window.__ACCT.sub = sub; S.tab = tab; window.__render(); window.scrollTo(0, 0); }
   function bind() {
+    document.querySelectorAll('[data-pin]').forEach(b => b.onclick = () => go(b.dataset.pin));
     document.querySelectorAll('[data-hb]').forEach(b => b.onclick = () => { const r = R[+b.dataset.hb]; go(r[0], r[1]); });
     document.querySelectorAll('[data-mt]').forEach(a => a.onclick = e => { e.preventDefault(); go(a.dataset.mt); });
     document.getElementById('hm-up').onclick = () => { const d = document.querySelector('#databar details'); if (d) d.open = true; const z = document.getElementById('gdrop'); if (z) { z.scrollIntoView({ behavior: 'smooth', block: 'center' }); z.click(); } };
@@ -41,5 +42,5 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.menu = [['home', '🏠 التقارير', '🏠 Reports'], ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'], ['merge', '🔗 ربط بين الملفات', '🔗 Link files'], ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'], ['acct', '📒 المحاسبة والتقارير', '📒 Accounting & reports'], ['pbi3', '🔌 Power BI', '🔌 Power BI']];
+  EXT.menu = [['home', '🏠 التقارير', '🏠 Reports'], ['pinc', '⭐ كشف حساب العميل', '⭐ Customer statement'], ['pins', '⭐ كشف حساب المورد', '⭐ Supplier statement'], ['pincc', '⭐ مراكز التكلفة', '⭐ Cost centers'], ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'], ['merge', '🔗 ربط بين الملفات', '🔗 Link files'], ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'], ['acct', '📒 المحاسبة والتقارير', '📒 Accounting & reports'], ['pbi3', '🔌 Power BI', '🔌 Power BI']];
 })();
