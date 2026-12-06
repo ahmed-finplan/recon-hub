@@ -261,10 +261,10 @@
     const subs = [['full', 'الكشف كاملًا بالألوان'], ['daily', 'مقارنة الإجماليات يوميًا'], ['matched', 'تفاصيل: المطابق'], ['bank', 'تفاصيل: في البنك فقط'], ['led', 'تفاصيل: في الدفاتر فقط'], ['dup', 'مكرر مشبوه'], ['sug', 'اقتراحات (فرق مبلغ)']];
     h += '<div class="card"><div class="sub2">' + subs.map(x => '<button data-s="' + x[0] + '" class="' + (S.rsub === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>';
     const B = R.bank, L = R.led;
-    const bRow = b => [b.date, b.desc, b.ref, b.amt], lRow = l => [l.date, l.desc, l.ref, l.amt, l.supplier, l.cc];
-    if (S.rsub === 'matched') h += tbl(['تاريخ البنك', 'بيان البنك', 'مبلغ البنك', 'تاريخ الدفتر', 'بيان الدفتر', 'مبلغ الدفتر', 'المورد', 'مركز التكلفة', 'طريقة المطابقة'], R.res.matches.map(m => [m.bank.map(i => B[i].date).join(' + '), m.bank.map(i => B[i].desc).join(' + '), C.r2(m.bank.reduce((a, i) => a + B[i].amt, 0)), m.led.map(i => L[i].date).join(' + '), m.led.map(i => L[i].desc).join(' + '), C.r2(m.led.reduce((a, i) => a + L[i].amt, 0)), m.led.map(i => L[i].supplier).join(' + '), m.led.map(i => L[i].cc).join(' + '), m.type]));
-    if (S.rsub === 'bank') h += '<div class="hint">حركات ظهرت في كشف البنك ولا يوجد لها قيد في الدفاتر (عمولات، تحويلات لم تُسجل...). تحتاج قيد.</div>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ'], R.res.bankOnly.map(i => bRow(B[i])));
-    if (S.rsub === 'led') h += '<div class="hint">قيود في الدفاتر ولم تظهر في البنك (شيكات لم تُصرف، تحويلات معلقة، أو قيد خاطئ).</div>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'المورد', 'مركز التكلفة'], R.res.ledOnly.map(i => lRow(L[i])));
+    const bRow = b => [b.date, b.desc, b.je || b.ref, b.amt], lRow = l => [l.date, l.desc, l.je || l.ref, l.amt, l.supplier, l.cc];
+    if (S.rsub === 'matched') h += tbl(['تاريخ البنك', 'بيان البنك', 'مبلغ البنك', 'تاريخ الدفتر', 'بيان الدفتر', 'رقم القيد', 'مبلغ الدفتر', 'المورد', 'مركز التكلفة', 'طريقة المطابقة'], R.res.matches.map(m => [m.bank.map(i => B[i].date).join(' + '), m.bank.map(i => B[i].desc).join(' + '), C.r2(m.bank.reduce((a, i) => a + B[i].amt, 0)), m.led.map(i => L[i].date).join(' + '), m.led.map(i => L[i].desc).join(' + '), m.led.map(i => L[i].je || L[i].ref).join(' + '), C.r2(m.led.reduce((a, i) => a + L[i].amt, 0)), m.led.map(i => L[i].supplier).join(' + '), m.led.map(i => L[i].cc).join(' + '), m.type]));
+    if (S.rsub === 'bank') h += '<div class="hint">حركات ظهرت في كشف البنك ولا يوجد لها قيد في الدفاتر (عمولات، تحويلات لم تُسجل...). تحتاج قيد.</div>' + tbl(['التاريخ', 'البيان', 'مرجع البنك / رقم السطر', 'المبلغ'], R.res.bankOnly.map(i => bRow(B[i])));
+    if (S.rsub === 'led') h += '<div class="hint">قيود في الدفاتر ولم تظهر في البنك (شيكات لم تُصرف، تحويلات معلقة، أو قيد خاطئ).</div>' + tbl(['التاريخ', 'البيان', 'رقم القيد', 'المبلغ', 'المورد', 'مركز التكلفة'], R.res.ledOnly.map(i => lRow(L[i])));
     if (S.rsub === 'dup') { const db = C.dupes(B), dl = C.dupes(L); h += '<div class="hint">نفس التاريخ والمبلغ والبيان مكرر أكثر من مرة.</div>' + tbl(['المصدر', 'التاريخ', 'البيان', 'المبلغ', 'عدد التكرار'], db.map(g => ['البنك', B[g[0]].date, B[g[0]].desc, B[g[0]].amt, g.length]).concat(dl.map(g => ['الدفاتر', L[g[0]].date, L[g[0]].desc, L[g[0]].amt, g.length]))); }
     if (S.rsub === 'sug') {
       const sg = []; R.res.bankOnly.forEach(i => { R.res.ledOnly.forEach(j => { const d = Math.abs(B[i].amt - L[j].amt), dd = Math.abs((Date.parse(B[i].date) - Date.parse(L[j].date)) / 86400000); if (B[i].amt * L[j].amt > 0 && d <= Math.max(1, Math.abs(B[i].amt) * 0.05) && dd <= 10) sg.push([B[i].date, B[i].desc, B[i].amt, L[j].date, L[j].desc, L[j].amt, C.r2(B[i].amt - L[j].amt)]); }); });
@@ -272,23 +272,25 @@
     }
     if (S.rsub === 'full') {
       const mB = new Set(), mL = new Set(); R.res.matches.forEach(m => { m.bank.forEach(i => mB.add(i)); m.led.forEach(i => mL.add(i)); });
-      const kk = x => x.date + '|' + x.amt + '|' + (x.desc || '').slice(0, 30), cB = {}, cL = {}; B.forEach(x => { cB[kk(x)] = (cB[kk(x)] || 0) + 1; }); L.forEach(x => { cL[kk(x)] = (cL[kk(x)] || 0) + 1; });
-      const stB = (x, i) => mB.has(i) ? 'مطابق' : cB[kk(x)] > 1 ? 'مكرر مشبوه' : 'في البنك فقط (غير موجود في الدفاتر)', stL = (x, i) => mL.has(i) ? 'مطابق' : cL[kk(x)] > 1 ? 'مكرر مشبوه' : 'في الدفاتر فقط (غير موجود في البنك)';
-      const fl = S.f.chip || 'all', keep = st => fl === 'all' || (fl === 'm' && st === 'مطابق') || (fl === 'x' && st.startsWith('في ')) || (fl === 'd' && st === 'مكرر مشبوه');
-      const rb = B.map((x, i) => [x.date, x.desc, x.ref, x.amt, stB(x, i)]).filter(r => keep(r[4])), rl = L.map((x, i) => [x.date, x.desc, x.ref, x.amt, stL(x, i)]).filter(r => keep(r[4]));
-      const cls = r => r[4] === 'مطابق' ? 'stG' : r[4] === 'مكرر مشبوه' ? 'stO' : 'stR', cnt = f => B.filter((x, i) => keep2(f, stB(x, i))).length; const keep2 = (f, st) => f === 'all' || (f === 'm' && st === 'مطابق') || (f === 'x' && st.startsWith('في ')) || (f === 'd' && st === 'مكرر مشبوه');
-      h += '<div class="legend"><span class="lg stG">■ أخضر: مطابق</span> <span class="lg stR">■ أحمر: غير مطابق (موجود في طرف واحد فقط)</span> <span class="lg stO">■ برتقالي: مكرر مشبوه</span></div>';
-      h += '<div class="row">' + [['all', 'الكل'], ['m', 'المطابق'], ['x', 'غير المطابق'], ['d', 'مكرر مشبوه']].map(x => '<button class="b' + (fl === x[0] ? ' g' : '') + '" data-chip="' + x[0] + '">' + x[1] + ' (' + cnt(x[0]) + ' بنك)</button>').join(' ') + '</div>';
-      h += '<h3>كشف البنك (كل الحركات: ' + B.length + ')</h3>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'الحالة'], rb, { num: [3], limit: 1000, rowCls: cls });
-      h += '<h3>قيود الدفتر للحساب (كل الحركات: ' + L.length + ')</h3>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'الحالة'], rl, { num: [3], limit: 1000, rowCls: cls }); }
+      const kk = x => x.date + '|' + x.amt + '|' + (x.desc || '') + '|' + (x.ref || ''), cB = {}, cL = {}; B.forEach(x => { cB[kk(x)] = (cB[kk(x)] || 0) + 1; }); L.forEach(x => { cL[kk(x)] = (cL[kk(x)] || 0) + 1; });
+      const stB = (x, i) => mB.has(i) ? 'مطابق' : cB[kk(x)] > 1 ? 'مكرر محتمل (راجع)' : 'في البنك فقط (غير موجود في الدفاتر)', inP = x => x.date >= R.brange[0] && x.date <= R.brange[1], stL = (x, i) => mL.has(i) ? 'مطابق' : !inP(x) ? 'خارج فترة الكشف' : cL[kk(x)] > 1 ? 'مكرر محتمل (راجع)' : 'في الدفاتر فقط (غير موجود في البنك)';
+      const fl = S.f.chip || 'all', keep = st => fl === 'all' || (fl === 'm' && st === 'مطابق') || (fl === 'x' && st.startsWith('في ')) || (fl === 'd' && st === 'مكرر محتمل (راجع)');
+      const rb = B.map((x, i) => [x.date, x.desc, x.je || x.ref, x.amt, stB(x, i)]).filter(r => keep(r[4])), rl = L.map((x, i) => [x.date, x.desc, x.je || x.ref, x.amt, stL(x, i)]).filter(r => keep(r[4])).filter(r => S.f.showOut || r[4] !== 'خارج فترة الكشف'), nOut = L.filter((x, i) => !mL.has(i) && !inP(x)).length;
+      const cls = r => r[4] === 'مطابق' ? 'stG' : r[4] === 'خارج فترة الكشف' ? 'stGr' : r[4] === 'مكرر محتمل (راجع)' ? 'stO' : 'stR', cnt = f => B.filter((x, i) => keep2(f, stB(x, i))).length; const keep2 = (f, st) => f === 'all' || (f === 'm' && st === 'مطابق') || (f === 'x' && st.startsWith('في ')) || (f === 'd' && st === 'مكرر محتمل (راجع)');
+      h += '<div class="legend"><span class="lg stG">■ أخضر: مطابق</span> <span class="lg stR">■ أحمر: غير مطابق (موجود في طرف واحد فقط)</span> <span class="lg stO">■ برتقالي: مكرر محتمل، راجع المرجع والوقت</span> <span class="lg stGr">■ رمادي: قيد خارج فترة الكشف (ليس مشكلة)</span></div>';
+      if (R.dayScore < 0.2 && R.alt && R.alt.length) h += '<div class="hint" style="color:#b45309;font-size:15px">⚠ الحساب المختار (' + esc(R.acct || '') + ') لا يشبه الكشف. أقرب الحسابات: ' + R.alt.map(a => '<b>' + esc(a[0]) + '</b> (' + Math.round(a[1] * 100) + '%)').join(' ، ') + '</div>';
+      h += '<div class="row"><button class="b' + (S.f.showOut ? ' g' : '') + '" id="tgOut">' + (S.f.showOut ? 'إخفاء' : 'إظهار') + ' القيود خارج فترة الكشف (' + nOut + ')</button></div>';
+      h += '<div class="row">' + [['all', 'الكل'], ['m', 'المطابق'], ['x', 'غير المطابق'], ['d', 'مكرر محتمل']].map(x => '<button class="b' + (fl === x[0] ? ' g' : '') + '" data-chip="' + x[0] + '">' + x[1] + ' (' + cnt(x[0]) + ' بنك)</button>').join(' ') + '</div>';
+      h += '<h3>كشف البنك (كل الحركات: ' + B.length + ')</h3>' + tbl(['التاريخ', 'البيان', 'مرجع البنك / رقم السطر', 'المبلغ', 'الحالة'], rb, { num: [3], limit: 1000, rowCls: cls });
+      h += '<h3>قيود الدفتر للحساب (كل الحركات: ' + L.length + ')</h3>' + tbl(['التاريخ', 'البيان', 'رقم القيد', 'المبلغ', 'الحالة'], rl, { num: [3], limit: 1000, rowCls: cls }); }
     if (S.rsub === 'daily') { const D = dailyAgg(), bad = D.filter(r => r[9] !== 'متطابق'), nd = D.length;
       h += '<div class="kpis"><div class="kpi"><small>عدد الأيام</small><div>' + nd + '</div></div><div class="kpi ok"><small>أيام متطابقة</small><div>' + (nd - bad.length) + '</div></div><div class="kpi bad"><small>أيام فيها فرق</small><div>' + bad.length + '</div></div><div class="kpi"><small>الفرق الكلي (بنك - دفتر)</small><div>' + fmt(R.res.summary.diff) + '</div></div></div>';
-      h += '<div class="hint">الحساب: <b>' + esc(R.acct || '') + '</b> | تاريخ الكشف: ' + R.brange[0] + ' إلى ' + R.brange[1] + ' | تاريخ القيود: ' + R.lrange[0] + ' إلى ' + R.lrange[1] + ' | أيام مشتركة: ' + R.overlap + (R.flip ? ' | تم عكس اتجاه المدين/الدائن تلقائيًا لأنه أعطى تطابقًا أفضل' : '') + '</div>';
+      h += '<div class="hint">المقارنة اليومية تشمل قيود الدفتر داخل فترة الكشف فقط.</div><div class="hint">الحساب: <b>' + esc(R.acct || '') + '</b> | تاريخ الكشف: ' + R.brange[0] + ' إلى ' + R.brange[1] + ' | تاريخ القيود: ' + R.lrange[0] + ' إلى ' + R.lrange[1] + ' | أيام مشتركة: ' + R.overlap + (R.flip ? ' | تم عكس اتجاه المدين/الدائن تلقائيًا لأنه أعطى تطابقًا أفضل' : '') + '</div>';
       if (R.brange[0] < R.lrange[0] || R.brange[1] > R.lrange[1]) h += '<div class="hint" style="color:#b45309">⚠ فترة الكشف أوسع من فترة القيود المسحوبة. زد نطاق التاريخ عند السحب من دفترة.</div>';
       if (R.dayScore < 0.2) h += '<div class="hint" style="color:#b45309;font-size:15px">⚠ نسبة الأيام المتطابقة ' + Math.round(R.dayScore * 100) + '% فقط. غالبًا الحساب المختار غير صحيح.' + (R.alt && R.alt.length ? ' أقرب الحسابات للكشف: ' + R.alt.map(a => '<b>' + esc(a[0]) + '</b> (' + Math.round(a[1] * 100) + '% أيام متطابقة، ' + a[3] + ' قيد)').join(' ، ') : '') + '</div>';
-      h += '<h3>الأيام التي فيها فرق</h3>' + tbl(['التاريخ', 'داخل بنك', 'خارج بنك', 'صافي البنك', 'داخل دفتر', 'خارج دفتر', 'صافي الدفتر', 'الفرق (بنك - دفتر)', 'عدد حركات (بنك/دفتر)', 'الحالة'], bad, { num: [1, 2, 3, 4, 5, 6, 7], limit: 500, rowCls: () => 'neg' });
+      h += '<h3>الأيام التي فيها فرق</h3>' + tbl(['التاريخ', 'داخل بنك', 'خارج بنك', 'صافي البنك', 'داخل دفتر', 'خارج دفتر', 'صافي الدفتر', 'الفرق (بنك - دفتر)', 'عدد حركات (بنك/دفتر)', 'الحالة', 'أرقام القيود (الدفتر)', 'مرجع/سطر البنك'], bad, { num: [1, 2, 3, 4, 5, 6, 7], limit: 500, rowCls: () => 'neg' });
       h += '<div class="row"><label>تفاصيل يوم معيّن' + sel('dayq', [['', '— اختر يومًا —']].concat(bad.map(r => [r[0], r[0] + ' (' + fmt(r[7]) + ')'])), R.day || '') + '</label></div>';
-      if (R.day) { const bl = B.filter(b => b.date === R.day).map(bRow), ll = L.filter(l => l.date === R.day).map(lRow); h += '<h3>كشف البنك في ' + R.day + '</h3>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ'], bl, { num: [3] }) + '<h3>قيود الدفتر في ' + R.day + '</h3>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'المورد', 'مركز التكلفة'], ll, { num: [3] }); }
+      if (R.day) { const bl = B.filter(b => b.date === R.day).map(bRow), ll = L.filter(l => l.date === R.day).map(lRow); h += '<h3>كشف البنك في ' + R.day + '</h3>' + tbl(['التاريخ', 'البيان', 'مرجع البنك / رقم السطر', 'المبلغ'], bl, { num: [3] }) + '<h3>قيود الدفتر في ' + R.day + '</h3>' + tbl(['التاريخ', 'البيان', 'رقم القيد', 'المبلغ', 'المورد', 'مركز التكلفة'], ll, { num: [3] }); }
       h += '<div class="row"><button class="b g" id="xlp">تحميل ملف المشاكل (Excel: كل يوم فيه فرق)</button></div>'; }
     h += '</div><div class="row"><button class="b g" id="xl">تحميل تقرير الفروقات (Excel كامل: مطابق، فروقات، موردين، مراكز تكلفة، شهري)</button></div>';
     return h;
@@ -306,6 +308,7 @@
       const bm = readMap('b_'), lm = readMap('l_'); { const at = C.autoMap(bd.headers); if (at.type !== undefined && bm.debit === undefined && bm.credit === undefined) bm.type = at.type; } S.f.td = +$('td').value; S.f.ta = +$('ta').value;
       if (bm.date === undefined || lm.date === undefined || (bm.debit === undefined && bm.credit === undefined && bm.amount === undefined) || (lm.debit === undefined && lm.credit === undefined && lm.amount === undefined)) return toast('حدد عمود التاريخ وأعمدة المبلغ في الملفين');
       const bank = C.normalize(bd, bm, { debitIsIn: false }), led = C.normalize(ld, lm, { debitIsIn: $('dir').value === 'in' });
+      { const jeI = ld.headers.indexOf('رقم القيد'); led.forEach(l => { const v = jeI >= 0 && ld.rows[l.i] ? ld.rows[l.i][jeI] : ''; l.je = String(v !== '' && v !== undefined && v !== null ? v : l.ref || ''); }); bank.forEach(b => { b.je = (b.ref ? b.ref + ' ' : '') + '(سطر ' + b.row + ')'; }); }
       if (!bank.length || !led.length) return toast('ما لقيت حركات صالحة. راجع الأعمدة وصف العناوين.');
       const dm = (arr, sg) => { const m = {}; arr.forEach(x => { m[x.date] = (m[x.date] || 0) + sg * x.amt; }); return m; };
       const score = (bm, lmp) => { const ks = Object.keys(bm); let ok = 0; ks.forEach(k => { if (Math.abs(bm[k] - (lmp[k] || 0)) < 0.01) ok++; }); return ks.length ? ok / ks.length : 0; };
@@ -320,6 +323,7 @@
     };
     document.querySelectorAll('.sub2 button').forEach(b => b.onclick = () => { S.rsub = b.dataset.s; render(); });
     const xl = $('xl'); if (xl) xl.onclick = exportRecon;
+    if ($('tgOut')) $('tgOut').onclick = () => { S.f.showOut = !S.f.showOut; render(); };
     document.querySelectorAll('[data-chip]').forEach(b => b.onclick = () => { S.f.chip = b.dataset.chip; render(); });
     const dq = $('dayq'); if (dq) dq.onchange = e => { S.recon.day = e.target.value; render(); };
     const xp = $('xlp'); if (xp) xp.onclick = exportProblems;
@@ -327,15 +331,16 @@
   function ty2() { return S.f.rtype || 'bank'; }
   function dailyAgg() {
     const R = S.recon, m = {}; const get = d => m[d] || (m[d] = { bi: 0, bo: 0, li: 0, lo: 0, bn: 0, ln: 0 });
-    R.bank.forEach(b => { const o = get(b.date); if (b.amt >= 0) o.bi += b.amt; else o.bo += b.amt; o.bn++; });
-    R.led.forEach(l => { const o = get(l.date); if (l.amt >= 0) o.li += l.amt; else o.lo += l.amt; o.ln++; });
+    R.bank.forEach(b => { const o = get(b.date); if (b.amt >= 0) o.bi += b.amt; else o.bo += b.amt; o.bn++; (o.bj = o.bj || []).push(b.je || b.ref); });
+    R.led.filter(l => !R.brange || (l.date >= R.brange[0] && l.date <= R.brange[1])).forEach(l => { const o = get(l.date); if (l.amt >= 0) o.li += l.amt; else o.lo += l.amt; o.ln++; (o.lj = o.lj || []).push(l.je || l.ref); });
+    const uq = a => [...new Set(a || [])], cut = a => { a = uq(a); return a.slice(0, 8).join(' ، ') + (a.length > 8 ? ' …(+' + (a.length - 8) + ')' : ''); };
     const r2 = x => Math.round(x * 100) / 100;
-    return Object.keys(m).sort().map(d => { const o = m[d]; const bn = o.bi + o.bo, ln = o.li + o.lo, df = r2(bn - ln); return [d, r2(o.bi), r2(o.bo), r2(bn), r2(o.li), r2(o.lo), r2(ln), df, o.bn + ' / ' + o.ln, !o.bn ? 'في البرنامج فقط' : !o.ln ? 'في البنك فقط' : Math.abs(df) < 0.01 ? 'متطابق' : 'فرق']; });
+    return Object.keys(m).sort().map(d => { const o = m[d]; const bn = o.bi + o.bo, ln = o.li + o.lo, df = r2(bn - ln); return [d, r2(o.bi), r2(o.bo), r2(bn), r2(o.li), r2(o.lo), r2(ln), df, o.bn + ' / ' + o.ln, !o.bn ? 'في البرنامج فقط' : !o.ln ? 'في البنك فقط' : Math.abs(df) < 0.01 ? 'متطابق' : 'فرق', cut(o.lj), cut(o.bj)]; });
   }
   function exportProblems() {
-    const R = S.recon, D = dailyAgg().filter(r => r[9] !== 'متطابق'); const dd = [['التاريخ', 'صافي البنك', 'صافي الدفتر', 'الفرق', 'الحالة', 'عدد حركات (بنك/دفتر)']].concat(D.map(r => [r[0], r[3], r[6], r[7], r[9], r[8]]));
-    const lines = [['التاريخ', 'المصدر', 'البيان', 'المرجع', 'المبلغ']]; const set = new Set(D.map(r => r[0]));
-    R.bank.filter(b => set.has(b.date)).forEach(b => lines.push([b.date, 'البنك', b.desc, b.ref, b.amt])); R.led.filter(l => set.has(l.date)).forEach(l => lines.push([l.date, 'الدفتر', l.desc, l.ref, l.amt]));
+    const R = S.recon, D = dailyAgg().filter(r => r[9] !== 'متطابق'); const dd = [['التاريخ', 'صافي البنك', 'صافي الدفتر', 'الفرق', 'الحالة', 'عدد حركات (بنك/دفتر)', 'أرقام القيود (الدفتر)', 'مرجع/سطر البنك']].concat(D.map(r => [r[0], r[3], r[6], r[7], r[9], r[8], r[10], r[11]]));
+    const lines = [['التاريخ', 'المصدر', 'البيان', 'رقم القيد / مرجع البنك', 'المبلغ']]; const set = new Set(D.map(r => r[0]));
+    R.bank.filter(b => set.has(b.date)).forEach(b => lines.push([b.date, 'البنك', b.desc, b.je || b.ref, b.amt])); R.led.filter(l => set.has(l.date)).forEach(l => lines.push([l.date, 'الدفتر', l.desc, l.je || l.ref, l.amt]));
     download([['الأيام التي فيها فرق', dd, [14, 16, 16, 16, 18, 20]], ['تفاصيل الحركات لهذه الأيام', lines.sort((a, b) => String(a[0]).localeCompare(String(b[0]))), [14, 10, 40, 16, 14]], ['الملخص', [['البند', 'القيمة'], ['الحساب', R.acct || ''], ['أيام فيها فرق', D.length], ['إجمالي الفرق', R.res.summary.diff]], [24, 24]]], 'ملف-مشاكل-مطابقة-الحسابات.xlsx');
   }
   function exportRecon() {
