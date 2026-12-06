@@ -420,6 +420,23 @@
       const key = r.Code || r.Name; const l2 = override[key] || classifyRow(r.Name, r.Code, r.Type); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
       return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : null, 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
     })));
+    
+    // parent/leaf detection from the code hierarchy: a code is a parent when another code in the same file starts with it and is longer
+    (function () {
+      const all = p.t.rows; all.forEach(r => { r.posting = true; });
+      const L = r => String(r['كود الحساب']).length, nv = r => r['مدين (SAR)'] - r['دائن (SAR)'];
+      let np = 0; // reverse file order so nested parents are settled first. A row is a parent when the posting rows right below it (until the next row of the same or higher level) add up to its own balance.
+      for (let i = all.length - 2; i >= 0; i--) {
+        const r = all[i], me = nv(r); if (Math.abs(me) < 0.005) continue;
+        const nx = all[i + 1], cr = String(r['كود الحساب']), cn = String(nx['كود الحساب']);
+        if (L(nx) <= L(r)) { // codes do not always nest (e.g. 2212 followed by child 241): accept a single child with the same balance when it is not a sibling of this row
+          if (Math.abs(me) >= 5 && cn.slice(0, cr.length - 1) !== cr.slice(0, cr.length - 1) && nx.posting && Math.abs(nv(nx) - me) < 0.01) { r.posting = false; nx.att = true; np++; }
+          continue;
+        }
+        let run = 0; for (let k = i + 1; k < all.length && (L(all[k]) > L(r) || all[k].att); k++) { if (all[k].posting) run += nv(all[k]); if (Math.abs(run - me) < 1 && run !== 0) { r.posting = false; np++; break; } }
+      }
+      p.hierarchy = { parents: np, leaves: all.length - np, method: 'code-prefix' };
+    })();
     return p;
   }
 
