@@ -282,8 +282,17 @@
     const names = {}; L.forEach(l => { if (l.cc) names[l.cc] = (names[l.cc] || 0) + 1; });
     return { L, names: Object.keys(names).sort((a, b) => names[b] - names[a]), counts: names, untagged: L.filter(l => !l.cc).length };
   }
+  function ccFile() {
+    const B = ST.built, rows = B.cc.t.rows, P = B.proj || []; const names = P.map(p => p.project); const cur = names.includes(ST.ccSelF) ? ST.ccSelF : names[0]; ST.ccSelF = cur; const p = P.find(x => x.project === cur) || {};
+    const L = rows.filter(r => r['Project Name'] === cur); let h = '<div class="card"><h3>تقرير مركز التكلفة (من ملف تقرير دفترة المرفوع)</h3><div class="row"><label>مركز التكلفة<select id="ccselF">' + names.map(x => '<option value="' + esc(x) + '"' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label></div>';
+    h += '<div class="kpis">' + kpi('عدد السطور', L.length) + kpi('مبيعات', fmt(R2(p.sales || 0))) + kpi('تكاليف', fmt(R2(p.cost || 0))) + kpi('الربح / (الخسارة)', fmt(R2((p.sales || 0) - (p.cost || 0)))) + '</div>';
+    const cols = Object.keys(L[0] || {}).filter(k => !/^(Index|Month|Year)$/.test(k)); h += tbl(cols, L.slice(0, 1000).map(r => cols.map(k => r[k])), { limit: 1000 });
+    return h + '<div class="hint">المصدر: ملف «تقرير مراكز التكلفة» من دفترة (التقارير > الحسابات العامة). لم يُختبر على ملفه الحقيقي بعد إلا بنفس تنسيق العينة.</div></div>';
+  }
   function ccrep() {
-    const D = ccData(); let h = drop(); if (!D) return h + noData('لا توجد قيود يومية بعمود «مركز التكلفة». اسحب القيود من دفترة أو ارفع ملف القيود (يجب أن يحوي: التاريخ، كود الحساب، مدين، دائن، مركز التكلفة).');
+    const B0 = ST.built, hasF = !!(B0 && B0.cc && B0.proj && B0.proj.length); const D = ccData(); let h = drop();
+    if (hasF && (!D || ST.ccSrc === 'file')) { return h + '<div class="card"><div class="row"><button class="b" data-ccs="j"' + (D ? '' : ' disabled') + '>المصدر: قيود اليومية</button><button class="b g" data-ccs="f">المصدر: ملف تقرير دفترة</button></div></div>' + ccFile(); }
+    if (hasF) h += '<div class="card"><div class="row"><button class="b g" data-ccs="j">المصدر: قيود اليومية</button><button class="b" data-ccs="f">المصدر: ملف تقرير دفترة (مرفوع)</button></div></div>'; if (!D) return h + noData('لا توجد قيود يومية بعمود «مركز التكلفة». اسحب القيود من دفترة أو ارفع ملف القيود (يجب أن يحوي: التاريخ، كود الحساب، مدين، دائن، مركز التكلفة).');
     if (!D.names.length) return h + noData('القيود المحمّلة لا تحمل أي مركز تكلفة (' + D.untagged + ' سطر بلا مركز).');
     const cur = ST.ccSel && D.names.includes(ST.ccSel) ? ST.ccSel : D.names[0]; ST.ccSel = cur;
     const L = D.L.filter(l => l.cc === cur), sum = f => L.reduce((t, l) => t + f(l), 0);
@@ -295,7 +304,7 @@
     h += '<h4>قيود اليومية لهذا المركز (' + L.length + ')</h4>' + tbl(['التاريخ', 'رقم القيد', 'الحساب', 'البيان', 'مدين', 'دائن', 'نوع المصدر'], L.slice().sort((a, b) => a.date.localeCompare(b.date)).map(l => [l.date, l.no, l.code + ' - ' + l.acct, l.ds, R2(l.dr), R2(l.cr), l.src]), { num: [4, 5], limit: 1000 });
     const B = ST.built; if (B && B.sales && B.sales.rows.length) { const ks = Object.keys(B.sales.rows[0]).filter(k => /مشروع|مركز|project|cost/i.test(k)); const inv = ks.length ? B.sales.rows.filter(r => ks.some(k => String(r[k]).trim() === cur)) : [];
       h += '<h4>فواتير مبيعات مرتبطة بالمركز (' + inv.length + ')</h4>' + (ks.length ? tbl(Object.keys(B.sales.rows[0]).slice(0, 10), inv.slice(0, 500).map(r => Object.keys(B.sales.rows[0]).slice(0, 10).map(k => r[k])), {}) : '<div class="hint">تقرير المبيعات المحمّل لا يحوي عمود مشروع أو مركز تكلفة.</div>'); }
-    h += '<div class="hint">المصدر: عمود مركز التكلفة في قيود اليومية. سطور بلا مركز تكلفة: ' + D.untagged + ' (غير مشمولة). الإيرادات والتكاليف تُحسب بأول رقم من كود الحساب (4 إيرادات، 5 إلى 9 تكاليف ومصروفات) وهذا افتراض راجعه. لم يُختبر على قيود دفترة الحقيقية بعد.</div></div>';
+    h += '<div class="hint">المصدر: عمود مركز التكلفة في قيود اليومية. سطور بلا مركز تكلفة: ' + D.untagged + ' (غير مشمولة). الإيرادات والتكاليف تُحسب بأول رقم من كود الحساب (4 إيرادات، 5 إلى 9 تكاليف ومصروفات) وهذا افتراض راجعه. ملاحظة: واجهة دفترة لا تُرجع مركز التكلفة داخل سطور القيد، فإن ظهرت أعمدة المركز فارغة فاسحب بأرقام المراكز من شاشة الاتصال أو ارفع تقرير مراكز التكلفة من دفترة. لم يُختبر على قيود دفترة الحقيقية بعد.</div></div>';
     return h;
   }
   function ccExport() { const D = ccData(); if (!D) return; const L = D.L.filter(l => l.cc === ST.ccSel); H().download([['قيود المركز', [['التاريخ', 'رقم القيد', 'كود الحساب', 'الحساب', 'البيان', 'مدين', 'دائن', 'نوع المصدر']].concat(L.map(l => [l.date, l.no, l.code, l.acct, l.ds, R2(l.dr), R2(l.cr), l.src])), [14, 12, 12, 26, 36, 14, 14, 14]]], 'مركز-تكلفة-' + String(ST.ccSel).replace(/[\\/:*?"<>|]/g, '_') + '.xlsx'); }
@@ -458,6 +467,7 @@
   function bind() {
     payBind();
     document.querySelectorAll('[data-dref]').forEach(i => i.onchange = () => { ST.dref = ST.dref || {}; ST.dref[i.dataset.dref] = i.value; window.__render(); });
+    document.querySelectorAll('[data-ccs]').forEach(b => b.onclick = () => { ST.ccSrc = b.dataset.ccs === 'f' ? 'file' : 'j'; window.__render(); }); if ($('ccselF')) $('ccselF').onchange = e => { ST.ccSelF = e.target.value; window.__render(); };
     if ($('ccsel')) $('ccsel').onchange = e => { ST.ccSel = e.target.value; window.__render(); }; if ($('ccx')) $('ccx').onclick = ccExport;
     document.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { ST.sub = b.dataset.sub; window.__render(); });
     const dz = $('adrop'), fi = $('afi');
