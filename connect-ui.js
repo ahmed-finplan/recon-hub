@@ -1,0 +1,65 @@
+/* connect-ui.js - connect to the accounting program API and pull tables into the shared store. The key lives only in the input box (memory), is never stored or logged. */
+(function () {
+  'use strict';
+  const H = () => window.__H, esc = s => H().esc(s), en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
+  const ST = { prog: 'daftra', sub: '', host: 'daftra.com', sel: { suppliers: 1, journals: 1, cost: 1 }, log: [], busy: false, cors: false };
+  const DAFTRA = [
+    { id: 'suppliers', ar: 'الموردين', en: 'Suppliers', path: '/suppliers.json', paged: 'limit' },
+    { id: 'journals', ar: 'قيود اليومية', en: 'Journals', path: '/journals.json', paged: 'limit' },
+    { id: 'cost', ar: 'مراكز التكلفة', en: 'Cost centers', path: '/cost_center/list/1.json', paged: 'per_page' }
+  ];
+  const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+  function flat(o, pre, out) { out = out || {}; for (const k in o) { const v = o[k], key = pre ? pre + '.' + k : k; if (isObj(v)) flat(v, key, out); else if (Array.isArray(v)) out[key] = v.length && isObj(v[0]) ? JSON.stringify(v) : v.join('; '); else out[key] = v; } return out; }
+  function items(j) { // find the records array in a response of any shape
+    if (Array.isArray(j)) return j; if (!isObj(j)) return [];
+    for (const k of ['data', 'items', 'results', 'rows']) if (Array.isArray(j[k])) return j[k]; for (const k in j) if (Array.isArray(j[k])) return j[k]; for (const k in j) if (isObj(j[k])) { const r = items(j[k]); if (r.length) return r; } return [];
+  }
+  const toCsv = rows => { const cols = []; rows.forEach(r => { for (const k in r) if (!cols.includes(k)) cols.push(k); }); const q = v => '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; return '\ufeff' + [cols.map(q).join(',')].concat(rows.map(r => cols.map(c => q(r[c])).join(','))).join('\n'); };
+  const log = m => { ST.log.push(m); const l = document.getElementById('clog'); if (l) l.textContent = ST.log.join('\n'); };
+  async function pull() {
+    const key = document.getElementById('ckey').value.trim(), sub = ST.sub.trim().replace(/^https?:\/\//, '').replace(/\..*$/, '');
+    if (!sub || !key) return H().toast(T('اكتب النطاق الفرعي ومفتاح الـ API', 'Enter the subdomain and API key'));
+    ST.busy = true; ST.log = []; ST.cors = false; window.__render();
+    const base = 'https://' + sub + '.' + ST.host + '/api2'; let okAny = false;
+    try {
+      for (const t of DAFTRA.filter(x => ST.sel[x.id])) {
+        let all = [], page = 1;
+        try {
+          for (; page <= 60; page++) {
+            const u = base + t.path + '?page=' + page + '&' + (t.paged === 'limit' ? 'limit=100' : 'per_page=100');
+            const r = await fetch(u, { headers: { apikey: key, Accept: 'application/json' } });
+            if (!r.ok) { log(t.en + ': HTTP ' + r.status + (r.status === 401 || r.status === 403 ? ' (key or permission)' : '')); break; }
+            const rows = items(await r.json()).map(x => flat(x)); if (!rows.length) break; all = all.concat(rows); log(t.en + ' page ' + page + ': ' + rows.length); if (rows.length < 20) break;
+            await new Promise(r => setTimeout(r, 250));
+          }
+        } catch (e) { ST.cors = true; log(t.en + ': ' + T('المتصفح منع الطلب (CORS أو الشبكة).', 'Blocked by the browser (CORS or network).')); break; }
+        if (all.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(all)], 'daftra-' + t.id + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + all.length + ' ' + T('صف في المخزن المشترك', 'rows added to the shared store')); }
+      }
+    } finally { document.getElementById('ckey') && (document.getElementById('ckey').value = ''); ST.busy = false; }
+    if (okAny) H().toast(T('تم السحب. افتح أي تبويب.', 'Pulled. Open any tab.')); window.__render();
+  }
+  const script = () => 'import requests, csv\nSUB = "YOURSUBDOMAIN"\nKEY = "PASTE_YOUR_KEY_HERE_ON_YOUR_OWN_PC"  # never share it\nBASE = "https://%s.' + ST.host + '/api2" % SUB\nfor name, path in [("suppliers", "/suppliers.json"), ("journals", "/journals.json"), ("cost", "/cost_center/list/1.json")]:\n    rows, page = [], 1\n    while True:\n        r = requests.get(BASE + path, headers={"apikey": KEY}, params={"page": page, "limit": 100}, timeout=60)\n        r.raise_for_status()\n        j = r.json()\n        data = j.get("data") or j.get("items") or []\n        if not data: break\n        rows += data\n        if len(data) < 20: break\n        page += 1\n    if rows:\n        flat = [{k: (v if not isinstance(v, (dict, list)) else str(v)) for k, v in x.items()} for x in rows]\n        with open("daftra-%s.csv" % name, "w", newline="", encoding="utf-8-sig") as f:\n            w = csv.DictWriter(f, fieldnames=sorted({k for x in flat for k in x})); w.writeheader(); w.writerows(flat)\n    print(name, len(rows))\n';
+  function view() {
+    let h = '<div class="card"><h3>' + T('اربط البرنامج المحاسبي واسحب كل الجداول', 'Connect your accounting program and pull everything') + '</h3>';
+    h += '<div class="hint">' + T('المفتاح يبقى في الخانة فقط (في ذاكرة المتصفح)، لا يُحفظ ولا يُرسل لأي مكان غير موقع البرنامج، ويُمسح بعد السحب. لا تكتبه في أي دردشة.', 'The key stays in the box (browser memory only). It is not saved or sent anywhere except the program\'s own site, and is cleared after the pull. Never paste it in a chat.') + '</div>';
+    h += '<div class="grid2"><label>' + T('البرنامج', 'Program') + '<select id="cprog"><option value="daftra">Daftra / دفترة</option><option disabled>Odoo, Qoyod, Wafeq, Zoho... (' + T('قريبًا، الآن عبر دليل الربط', 'soon; use the guides tab for now') + ')</option></select></label>';
+    h += '<label>' + T('النطاق الفرعي (قبل .daftra.com)', 'Subdomain (before .daftra.com)') + '<input id="csub" value="' + esc(ST.sub) + '" dir="ltr" autocomplete="off"></label>';
+    h += '<label>' + T('نطاق الخادم', 'API host') + '<select id="chost"><option value="daftra.com"' + (ST.host === 'daftra.com' ? ' selected' : '') + '>daftra.com</option><option value="daftara.com"' + (ST.host === 'daftara.com' ? ' selected' : '') + '>daftara.com (' + T('كما في الوثائق', 'as in the docs') + ')</option></select></label>';
+    h += '<label>API key<input id="ckey" type="password" dir="ltr" autocomplete="off" spellcheck="false"></label></div>';
+    h += '<div class="hint">' + DAFTRA.map(t => '<label style="margin-inline-end:12px"><input type="checkbox" data-t="' + t.id + '"' + (ST.sel[t.id] ? ' checked' : '') + '> ' + esc(t[en() ? 'en' : 'ar']) + '</label>').join('') + '</div>';
+    h += '<button class="btn" id="cgo"' + (ST.busy ? ' disabled' : '') + '>' + (ST.busy ? T('جارٍ السحب...', 'Pulling...') : T('اسحب الكل', 'Pull all')) + '</button>';
+    if (ST.log.length) h += '<pre id="clog" style="direction:ltr;text-align:left;background:#0f1b3d;color:#e8ecf7;padding:10px;border-radius:8px;white-space:pre-wrap">' + esc(ST.log.join('\n')) + '</pre>';
+    h += '</div>';
+    if (ST.cors) h += '<div class="card" style="border-color:#b45309"><h3>' + T('المتصفح منع الاتصال المباشر', 'The browser blocked the direct call') + '</h3><div class="hint">' + T('هذا متوقع: كثير من البرامج لا تسمح بنداء الـ API من صفحة ويب (CORS). حلان مجانيان: (1) شغّل السكربت أدناه على جهازك وسيكتب ملفات CSV، ثم اسحبها في شريط الملفات أعلى الصفحة. (2) أعطِ المفتاح عبر رابط خزنة آمن (يرسله لك المساعد) ويسحب المساعد الجداول من الخادم ويضعها في Drive. لا تلصق المفتاح في الدردشة.', 'This is expected: many programs do not allow API calls from a web page (CORS). Two free options: (1) run the script below on your PC; it writes CSV files you then drop in the files bar at the top. (2) Give the key through a secure vault link (your assistant sends it) and the assistant pulls the tables server-side into Drive. Never paste the key in a chat.') + '</div><pre style="direction:ltr;text-align:left;background:#0f1b3d;color:#e8ecf7;padding:10px;border-radius:8px;overflow:auto;font-size:12px">' + esc(script()) + '</pre><button class="btn" id="ccopy">' + T('نسخ السكربت', 'Copy script') + '</button></div>';
+    h += '<div class="card"><div class="hint">' + T('حالة الاختبار: المسارات (الموردين، القيود، مراكز التكلفة) من وثائق Daftra الرسمية، لكن لم تُجرَّب على حسابك بعد. الجداول الأخرى (دليل الحسابات، ميزان المراجعة، العملاء، الفواتير) غير مؤكدة في الوثائق التي راجعتها، وتُصدَّر من البرنامج كملفات حاليًا.', 'Test status: the paths (suppliers, journals, cost centers) come from the official Daftra docs but are not yet tested on your account. Chart of accounts, trial balance, clients and invoices are not confirmed in the docs I checked; export them from the program as files for now.') + '</div></div>';
+    return h;
+  }
+  function bind() {
+    const g = id => document.getElementById(id);
+    g('csub').oninput = e => { ST.sub = e.target.value; }; g('chost').onchange = e => { ST.host = e.target.value; };
+    document.querySelectorAll('[data-t]').forEach(c => c.onchange = () => { ST.sel[c.dataset.t] = c.checked ? 1 : 0; });
+    g('cgo').onclick = pull; const cp = g('ccopy'); if (cp) cp.onclick = () => navigator.clipboard.writeText(script()).then(() => H().toast(T('تم النسخ', 'Copied')));
+  }
+  window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
+  EXT.tabs.push(['conn', '★ ربط مباشر بالبرنامج (API)']); EXT.views.conn = view; EXT.binds.conn = bind;
+})();
