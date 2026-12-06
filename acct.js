@@ -58,6 +58,7 @@
     if (/نوع العميل|تفاصيل العميل/.test(h0)) return 'clients';
     if (/الرقم الضريبي/.test(h0) && /تعريف التسجيل/.test(h0)) return 'suppliers';
     if (/الأرصدة|مدين \(SAR\)/.test(flat) && /الكود/.test(flat)) return 'tb';
+    if (/تاريخ|date/i.test(h0) && /مدين|debit/i.test(h0) && /دائن|credit/i.test(h0) && /رقم القيد|بيان القيد|journal|description|البيان/i.test(h0)) return null; // transactions list (journals, ledger): not a trial balance
     if (genericTB(aoa)) return 'tbg';
     return null;
   }
