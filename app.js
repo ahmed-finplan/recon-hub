@@ -194,7 +194,7 @@
       '<div class="kpi bad"><small>في الدفاتر فقط</small><div>' + s.ledOnlyCount + ' (' + fmt(s.ledOnlyTotal) + ')</div></div>' +
       '<div class="kpi"><small>الفرق بين الإجماليين</small><div>' + fmt(s.diff) + '</div></div>' +
       '<div class="kpi ' + (Math.abs(s.unexplained) < 0.01 ? 'ok' : 'bad') + '"><small>فرق غير مفسر</small><div>' + fmt(s.unexplained) + '</div></div></div>';
-    const subs = [['matched', 'المطابق'], ['bank', 'في البنك فقط'], ['led', 'في الدفاتر فقط'], ['dup', 'مكرر مشبوه'], ['sug', 'اقتراحات (فرق مبلغ)']];
+    const subs = [['matched', 'المطابق'], ['bank', 'في البنك فقط'], ['led', 'في الدفاتر فقط'], ['dup', 'مكرر مشبوه'], ['sug', 'اقتراحات (فرق مبلغ)'], ['daily', 'مقارنة يومية (إجمالي كل تاريخ)']];
     h += '<div class="card"><div class="sub2">' + subs.map(x => '<button data-s="' + x[0] + '" class="' + (S.rsub === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>';
     const B = R.bank, L = R.led;
     const bRow = b => [b.date, b.desc, b.ref, b.amt], lRow = l => [l.date, l.desc, l.ref, l.amt, l.supplier, l.cc];
@@ -206,6 +206,9 @@
       const sg = []; R.res.bankOnly.forEach(i => { R.res.ledOnly.forEach(j => { const d = Math.abs(B[i].amt - L[j].amt), dd = Math.abs((Date.parse(B[i].date) - Date.parse(L[j].date)) / 86400000); if (B[i].amt * L[j].amt > 0 && d <= Math.max(1, Math.abs(B[i].amt) * 0.05) && dd <= 10) sg.push([B[i].date, B[i].desc, B[i].amt, L[j].date, L[j].desc, L[j].amt, C.r2(B[i].amt - L[j].amt)]); }); });
       h += '<div class="hint">أسطر غير مطابقة لكنها قريبة جدًا (غالبًا خطأ إدخال في المبلغ أو تاريخ بعيد). الفرق في آخر عمود.</div>' + tbl(['تاريخ البنك', 'بيان البنك', 'مبلغ البنك', 'تاريخ الدفتر', 'بيان الدفتر', 'مبلغ الدفتر', 'الفرق'], sg);
     }
+    if (S.rsub === 'daily') { const D = dailyAgg(); const bad = D.filter(r => r[9] !== 'متطابق').length;
+      h += '<div class="hint">إجمالي حركات البنك لكل تاريخ مقابل إجمالي قيود البرنامج لنفس التاريخ، والفرق بينهما. هذا مستوى تجميعي بجانب مطابقة الحركات. تواريخ فيها فرق: <b>' + bad + '</b> من ' + D.length + '.</div>' +
+        tbl(['التاريخ', 'داخل بنك', 'خارج بنك', 'صافي البنك', 'داخل برنامج', 'خارج برنامج', 'صافي البرنامج', 'الفرق (بنك - برنامج)', 'عدد حركات (بنك/برنامج)', 'الحالة'], D, { num: [1, 2, 3, 4, 5, 6, 7], limit: 400, rowCls: r => r[9] === 'متطابق' ? '' : 'neg' }); }
     h += '</div><div class="row"><button class="b g" id="xl">تحميل تقرير الفروقات (Excel كامل: مطابق، فروقات، موردين، مراكز تكلفة، شهري)</button></div>';
     return h;
   }
@@ -224,6 +227,13 @@
     document.querySelectorAll('.sub2 button').forEach(b => b.onclick = () => { S.rsub = b.dataset.s; render(); });
     const xl = $('xl'); if (xl) xl.onclick = exportRecon;
   }
+  function dailyAgg() {
+    const R = S.recon, m = {}; const get = d => m[d] || (m[d] = { bi: 0, bo: 0, li: 0, lo: 0, bn: 0, ln: 0 });
+    R.bank.forEach(b => { const o = get(b.date); if (b.amt >= 0) o.bi += b.amt; else o.bo += b.amt; o.bn++; });
+    R.led.forEach(l => { const o = get(l.date); if (l.amt >= 0) o.li += l.amt; else o.lo += l.amt; o.ln++; });
+    const r2 = x => Math.round(x * 100) / 100;
+    return Object.keys(m).sort().map(d => { const o = m[d]; const bn = o.bi + o.bo, ln = o.li + o.lo, df = r2(bn - ln); return [d, r2(o.bi), r2(o.bo), r2(bn), r2(o.li), r2(o.lo), r2(ln), df, o.bn + ' / ' + o.ln, !o.bn ? 'في البرنامج فقط' : !o.ln ? 'في البنك فقط' : Math.abs(df) < 0.01 ? 'متطابق' : 'فرق']; });
+  }
   function exportRecon() {
     const R = S.recon, B = R.bank, L = R.led, s = R.res.summary;
     const sheets = [
@@ -233,6 +243,7 @@
       ['في الدفاتر فقط', [['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'المورد', 'مركز التكلفة']].concat(R.res.ledOnly.map(i => [L[i].date, L[i].desc, L[i].ref, L[i].amt, L[i].supplier, L[i].cc])), [14, 40, 16, 14, 24, 24]],
       ['حسب المورد', [['المورد', 'عدد القيود', 'الإجمالي', 'المطابق', 'غير المطابق', 'عدد غير المطابق']].concat(C.groupBy(L, 'supplier', R.res.lm).map(g => [g.key, g.count, g.total, g.matched, g.unmatched, g.unmatchedCount])), [30, 12, 16, 16, 16, 14]],
       ['حسب مركز التكلفة', [['مركز التكلفة', 'عدد القيود', 'الإجمالي', 'المطابق', 'غير المطابق', 'عدد غير المطابق']].concat(C.groupBy(L, 'cc', R.res.lm).map(g => [g.key, g.count, g.total, g.matched, g.unmatched, g.unmatchedCount])), [30, 12, 16, 16, 16, 14]],
+      ['مقارنة يومية', [['التاريخ', 'داخل بنك', 'خارج بنك', 'صافي البنك', 'داخل برنامج', 'خارج برنامج', 'صافي البرنامج', 'الفرق', 'عدد حركات (بنك/برنامج)', 'الحالة']].concat(dailyAgg()), [12, 14, 14, 14, 14, 14, 14, 14, 16, 16]],
       ['شهري - البنك', [['الشهر', 'داخل', 'خارج', 'الصافي', 'عدد']].concat(C.monthly(B).map(g => [g.month, g.inflow, g.outflow, g.net, g.count])), [12, 16, 16, 16, 10]]
     ];
     download(sheets, 'تقرير-مطابقة-البنك.xlsx');
@@ -388,12 +399,14 @@
   function render() {
     $('tabs').innerHTML = TABS.map(t => '<button data-t="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('');
     document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; render(); });
-    const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab];
+    const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab] || (window.EXT && EXT.views[S.tab]);
     $('view').innerHTML = v();
-    ({ files: bindFiles, recon: bindRecon, cmp: bindCmp, api: bindApi, bi: bindBI }[S.tab] || (() => { }))();
+    ({ files: bindFiles, recon: bindRecon, cmp: bindCmp, api: bindApi, bi: bindBI }[S.tab] || (window.EXT && EXT.binds[S.tab]) || (() => { }))();
     const lb = $('lang'); if (lb) { lb.textContent = I18N.en() ? 'العربية' : 'English'; lb.onclick = () => { localStorage.setItem('lang', I18N.en() ? 'ar' : 'en'); render(); }; }
     I18N.apply();
   }
-  window.__S = S; window.__render = render;
+  window.__S = S; window.__render = render; window.__H = { esc, fmt, tbl, download, toast, sel, S };
+  window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
+  (window.EXT.tabs || []).forEach(t => { if (!TABS.some(x => x[0] === t[0])) TABS.push(t); });
   render();
 })();
