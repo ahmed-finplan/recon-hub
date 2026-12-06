@@ -1,0 +1,390 @@
+/* acct.js - Power Query-style pipelines for ERP exports (trial balance, chart of accounts, customers, suppliers,
+   customer statements, cost-center ledgers, sales lines) + financial statements + project profitability.
+   Pure functions, no DOM. Works in browser (window.Acct) and node (module.exports). */
+(function (root) {
+  'use strict';
+  const isNum = v => typeof v === 'number' && isFinite(v);
+  const S = v => v === null || v === undefined ? '' : String(v).replace(/\u00a0/g, ' ').trim();
+  function num(v) {
+    if (isNum(v)) return v; const s = S(v).replace(/[,\s]|ر\.س|SAR/g, ''); if (s === '' || !/^-?\(?[\d.]+\)?$/.test(s)) return null;
+    const n = parseFloat(s.replace(/[()]/g, '')); return isFinite(n) ? (/^\(/.test(s) ? -n : n) : null;
+  }
+  const n0 = v => { const n = num(v); return n === null ? 0 : n; };
+  function isoDate(v) {
+    if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
+    if (isNum(v) && v > 30000 && v < 80000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
+    const s = S(v); let m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/); if (m) return m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[1] + '-' + m[2] + '-' + m[3] : null;
+  }
+  function parseCSV(text) {
+    text = text.replace(/^\uFEFF+/, ''); const rows = []; let row = [], f = '', q = false, i = 0; const n = text.length;
+    while (i < n) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') { const nx = text[i + 1]; if (nx === '"') { f += '"'; i += 2; continue; } if (nx === ',' || nx === '\n' || nx === '\r' || nx === undefined) { q = false; i++; continue; } f += '"'; i++; continue; }
+        f += c; i++; continue;
+      }
+      if (c === '"' && f === '') { q = true; i++; continue; }
+      if (c === ',') { row.push(f); f = ''; i++; continue; }
+      if (c === '\r') { i++; continue; }
+      if (c === '\n') { row.push(f); rows.push(row); row = []; f = ''; i++; continue; }
+      f += c; i++;
+    }
+    if (f !== '' || row.length) { row.push(f); rows.push(row); }
+    return rows;
+  }
+  // table = {cols:[names], rows:[{col:val}]}
+  const T = (cols, rows) => ({ cols, rows });
+  const fromAoa = (aoa, headerRow) => { const h = (aoa[headerRow] || []).map((x, i) => S(x) || ('Column' + (i + 1))); const seen = {}; const cols = h.map(x => { seen[x] = (seen[x] || 0) + 1; return seen[x] > 1 ? x + '_' + (seen[x] - 1) : x; }); return T(cols, aoa.slice(headerRow + 1).map(r => { const o = {}; cols.forEach((c, i) => o[c] = r[i] === undefined ? '' : r[i]); return o; })); };
+
+  // ---- step recorder (the "Applied Steps" panel)
+  function Pipe(name, desc, t) { this.name = name; this.desc = desc; this.steps = []; this.t = t; }
+  Pipe.prototype.step = function (label, m, fn) {
+    const before = this.t.rows.length; const t = fn(this.t) || this.t; this.t = t;
+    this.steps.push({ label, m, rows: t.rows.length, before, cols: t.cols.slice(), preview: t.rows.slice(0, 5).map(r => t.cols.map(c => r[c])) });
+    return this;
+  };
+  const toAoa = t => [t.cols].concat(t.rows.map(r => t.cols.map(c => r[c])));
+
+  // ---- detection
+  function detect(aoa, fname) {
+    const flat = (aoa.slice(0, 4).map(r => r.map(S).join('|')).join('||'));
+    const h0 = (aoa[0] || []).map(S).join('|');
+    if (/كود الحساب/.test(h0) && /مستوى|مستوي/.test(h0)) return 'coa';
+    if (/الأرصدة/.test(h0) && /الكود/.test(h0)) return 'tb';
+    if (/رقم القيد/.test(h0) && /معّرف|معرف للتحويل/.test(h0)) return 'stmt';
+    if (/المعرف/.test(h0) && /الحساب الفرعي/.test(h0)) return 'cc';
+    if (/كود المنتج/.test(h0) && /رقم الفاتورة/.test(h0)) return 'sales';
+    if (/نوع العميل|تفاصيل العميل/.test(h0)) return 'clients';
+    if (/الرقم الضريبي/.test(h0) && /تعريف التسجيل/.test(h0)) return 'suppliers';
+    if (/الأرصدة|مدين \(SAR\)/.test(flat) && /الكود/.test(flat)) return 'tb';
+    if (genericTB(aoa)) return 'tbg';
+    return null;
+  }
+  const KIND_AR = { coa: 'دليل الحسابات', tb: 'ميزان المراجعة', clients: 'قائمة العملاء', suppliers: 'قائمة الموردين', stmt: 'كشف حساب العميل', cc: 'مراكز التكلفة (أستاذ المشاريع)', sales: 'مبيعات البنود', tbg: 'ميزان مراجعة (برنامج آخر)' };
+
+  // ---- 1. Chart of accounts
+  function pqCoA(aoa) {
+    const p = new Pipe('Chart of Accounts', 'دليل الحسابات', T([], []));
+    p.step('Source', 'Csv.Document(File.Contents("Chart of Accounts.csv"), [Delimiter=",", Columns=5, Encoding=65001])', () => { const w = Math.max.apply(null, aoa.map(r => r.length)); return T(Array.from({ length: w }, (_, i) => 'Column' + (i + 1)), aoa.map(r => { const o = {}; for (let i = 0; i < w; i++) o['Column' + (i + 1)] = r[i] === undefined ? '' : r[i]; return o; })); });
+    p.step('Promoted Headers', 'Table.PromoteHeaders(Source, [PromoteAllScalars=true])', () => fromAoa(aoa, 0));
+    const cc = p.t.cols;
+    const col = re => cc.find(c => re.test(c));
+    const cCode = col(/كود/), cName = col(/اسم/), cType = col(/نوع/), cLvl = col(/مستو/), cCost = col(/مركز/);
+    p.step('Text-trim account code', 'Table.TransformColumns(..., {{"كود الحساب", each Text.Trim(Text.From(_)), type text}})', t => T(['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مستوى الحساب', 'مركز التكلفة'], t.rows.filter(r => S(r[cCode]) !== '').map(r => ({ 'كود الحساب': S(r[cCode]), 'اسم الحساب': S(r[cName]), 'نوع الحساب': S(r[cType]), 'مستوى الحساب': S(r[cLvl]), 'مركز التكلفة': S(r[cCost]) }))));
+    return p;
+  }
+  // ---- 2. Trial balance
+  function pqTB(aoa) {
+    const p = new Pipe('تقرير ميزان مراجعة أرصدة', 'ميزان المراجعة', T([], []));
+    p.step('Source', 'Csv.Document(File.Contents("تقرير ميزان مراجعة أرصدة.csv"), [Columns=4, Encoding=65001])', () => T(['Column1', 'Column2', 'Column3', 'Column4'], aoa.map(r => ({ Column1: r[0], Column2: r[1], Column3: r[2], Column4: r[3] }))));
+    p.step('Promoted Headers (x2)', 'Table.PromoteHeaders(...) مرتين: السطر الأول للعناوين الرئيسية، الثاني لـ مدين/دائن', () => T(['Name', 'Code', 'مدين (SAR)', 'دائن (SAR)'], aoa.slice(2).map(r => ({ Name: S(r[0]), Code: S(r[1]), 'مدين (SAR)': r[2], 'دائن (SAR)': r[3] }))));
+    p.step('Changed Type', 'Table.TransformColumnTypes(..., {{"Code", Int64.Type}, {"مدين (SAR)", type number}, {"دائن (SAR)", type number}}) + إزالة صف الإجمالي', t => T(t.cols, t.rows.filter(r => /^\d+$/.test(r.Code)).map(r => ({ Name: r.Name, Code: r.Code, 'مدين (SAR)': n0(r['مدين (SAR)']), 'دائن (SAR)': n0(r['دائن (SAR)']) }))));
+    return p;
+  }
+  // ---- 3. Merge CoA + TB  (your 18 numbered steps)
+  const L1 = { 1: 'الأصول', 2: 'الخصوم', 3: 'حقوق الملكية', 4: 'الإيرادات', 5: 'المصروفات' };
+  const L2 = { 1: 'الأصول', 2: 'الخصوم', 3: 'حقوق الملكية', 4: 'الإيرادات', 5: 'المصروفات', 11: 'الأصول الثابتة', 12: 'الأصول المتداولة', 21: 'الخصوم المتداولة', 22: 'الخصوم طويلة الأجل', 31: 'رأس المال', 41: 'إيرادات المبيعات', 42: 'إيرادات أخرى', 51: 'تكلفة المبيعات', 52: 'مصروفات إدارية وعمومية', 53: 'مصروفات الإهلاك', 54: 'مصروفات أخرى', 55: 'مصروفات تشغيلية', 56: 'مصروفات بيعية وتسويقية' };
+  const L3 = [['11', 'الأصول الثابتة'], ['12', 'الأصول المتداولة'], ['111', 'الأثاث'], ['112', 'الأجهزة والمعدات'], ['113', 'وسائل النقل'], ['114', 'مباني'], ['115', 'أراضي'], ['12041', 'العملاء'], ['12043', 'أطراف مدينة أخرى'], ['1202', 'البنك'], ['1203', 'المخزون'], ['1205', 'عهد الموظفين'], ['1212', 'جاري الشركاء'], ['1213', 'مشاريع تحت التنفيذ'], ['2211', 'الموردون'], ['2212', 'شركات الشحن'], ['215', 'ضريبة القيمة المضافة']];
+  function pqMerge(coaP, tbP) {
+    const coa = coaP.t, tb = tbP.t;
+    const p = new Pipe('Merge Chart Of Account & Trial Balance', 'دمج دليل الحسابات مع ميزان المراجعة', coa);
+    p.steps.push({ label: '1-2. Chart of Accounts + Trial Balance: code as Text', m: 'Table.TransformColumns(..., {{"Code", each Text.Trim(Text.From(_)), type text}})', rows: coa.rows.length, before: coa.rows.length, cols: coa.cols, preview: [] });
+    const g = {}; tb.rows.forEach(r => { const o = g[r.Code] || (g[r.Code] = { Name: r.Name, d: 0, c: 0 }); o.d += r['مدين (SAR)']; o.c += r['دائن (SAR)']; });
+    p.steps.push({ label: '3-4. Change amount types, Group by Code', m: 'Table.Group(..., {"Code"}, {{"Name", first}, {"Total Debit", List.Sum}, {"Total Credit", List.Sum}})', rows: Object.keys(g).length, before: tb.rows.length, cols: ['Code', 'Name', 'Total Debit', 'Total Credit'], preview: [] });
+    p.steps.push({ label: '5-9. Net balance, Final Debit / Final Credit', m: '[Net Balance] = Debit - Credit; Final Debit = if Net > 0 then Net else 0; Final Credit = if Net < 0 then Abs(Net) else 0', rows: Object.keys(g).length, before: Object.keys(g).length, cols: ['Code', 'Name', 'مدين (SAR)', 'دائن (SAR)'], preview: [] });
+    const cols = ['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مستوى الحساب', 'مركز التكلفة', 'Name', 'Code', 'مدين (SAR)', 'دائن (SAR)'];
+    p.step('10-13. Merge (Left Outer on كود الحساب = Code), expand, null -> 0', 'Table.NestedJoin(Chart of Accounts Text, {"كود الحساب"}, Renamed Amounts, {"Code"}, "تقرير ميزان مراجعة أرصدة", JoinKind.LeftOuter) ثم Table.ExpandTableColumn ثم Table.ReplaceValue(null,0)', t => T(cols, t.rows.map(r => {
+      const x = g[r['كود الحساب']]; const net = x ? x.d - x.c : 0; return Object.assign({}, r, { Name: x ? x.Name : null, Code: x ? r['كود الحساب'] : null, 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0 });
+    })));
+    p.step('14. Yes / No', 'if [مدين] = 0 and [دائن] = 0 then "No" else "Yes"', t => T(t.cols.concat(['Yes / No']), t.rows.map(r => Object.assign({}, r, { 'Yes / No': r['مدين (SAR)'] === 0 && r['دائن (SAR)'] === 0 ? 'No' : 'Yes' }))));
+    p.step('15. المستوى الأول (first digit)', 'if Text.Start([كود الحساب],1) = "1" then "الأصول" else if ... "5" then "المصروفات"', t => T(t.cols.concat(['المستوى الأول']), t.rows.map(r => Object.assign({}, r, { 'المستوى الأول': L1[r['كود الحساب'][0]] || null }))));
+    p.step('16. المستوى الثاني (exact codes)', 'if [كود الحساب] = "11" then "الأصول الثابتة" else if = "12" ... "56" then "مصروفات بيعية وتسويقية"', t => T(t.cols.concat(['المستوى الثاني']), t.rows.map(r => Object.assign({}, r, { 'المستوى الثاني': L2[r['كود الحساب']] || null }))));
+    p.step('17. المستوى الثالث (code prefixes)', 'if Text.StartsWith([كود الحساب],"12041") then "العملاء" else if "2211" then "الموردون" ...', t => T(t.cols.concat(['المستوى الثالث']), t.rows.map(r => {
+      const c = r['كود الحساب']; let v = null; if (c === '11') v = 'الأصول الثابتة'; else if (c === '12') v = 'الأصول المتداولة'; else for (const [pre, nm] of L3.slice(2)) if (c.startsWith(pre)) { v = nm; break; } return Object.assign({}, r, { 'المستوى الثالث': v });
+    })));
+    p.step('18. Fill Down (المستوى الأول، المستوى الثاني)', 'Table.FillDown(..., {"المستوى الأول","المستوى الثاني"})', t => { let a = null, b = null; return T(t.cols, t.rows.map(r => { if (r['المستوى الأول'] !== null) a = r['المستوى الأول']; if (r['المستوى الثاني'] !== null) b = r['المستوى الثاني']; return Object.assign({}, r, { 'المستوى الأول': a, 'المستوى الثاني': b }); })); });
+    // posting (leaf) accounts: type "حساب فرعي", or main accounts that have no sub accounts underneath in the chart
+    const rows = p.t.rows, codes = rows.map(r => r['كود الحساب']);
+    const subCodes = rows.filter(r => /فرعي/.test(r['مستوى الحساب'])).map(r => r['كود الحساب']);
+    rows.forEach(r => { const c = r['كود الحساب']; r.posting = /فرعي/.test(r['مستوى الحساب']); r.net = r['مدين (SAR)'] - r['دائن (SAR)']; });
+    return p;
+  }
+
+  // ---- financial statements from merged TB (posting accounts only; ties to the TB parents)
+  function financials(merged) {
+    const rows = merged.t.rows.filter(r => r.posting && r['Yes / No'] === 'Yes');
+    const byCode = {}; merged.t.rows.forEach(r => byCode[r['كود الحساب']] = r);
+    const sum = f => rows.filter(f).reduce((a, r) => a + r.net, 0);
+    const st = pre => sum(r => r['كود الحساب'].startsWith(pre));
+    const l2 = nm => sum(r => r['المستوى الثاني'] === nm), l1 = nm => sum(r => r['المستوى الأول'] === nm);
+    const tot = { assets: l1('الأصول'), liab: -l1('الخصوم'), equityBook: -l1('حقوق الملكية'), rev: -l1('الإيرادات'), exp: l1('المصروفات') };
+    const revenue = -l2('إيرادات المبيعات'), otherRev = -l2('إيرادات أخرى'), cogs = l2('تكلفة المبيعات');
+    const adminExp = l2('مصروفات إدارية وعمومية'), dep = l2('مصروفات الإهلاك'), otherExp = l2('مصروفات أخرى') + l2('مصروفات تشغيلية'), sellExp = l2('مصروفات بيعية وتسويقية');
+    const gross = revenue - cogs; const opex = adminExp + dep + otherExp + sellExp; const net = gross - opex + otherRev;
+    const srt = (a, b) => a['كود الحساب'] < b['كود الحساب'] ? -1 : 1;
+    const sect = (title, filter, sign) => ({ title, items: rows.filter(filter).filter(r => Math.abs(r.net) > 0.005).sort(srt).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], v: sign * r.net })), total: sign * rows.filter(filter).reduce((a, r) => a + r.net, 0) });
+    const l3sum = nm => rows.filter(r => r['المستوى الثالث'] === nm).reduce((a, r) => a + r.net, 0);
+    const bs = {
+      assetsFixed: sect('الأصول الثابتة', r => r['المستوى الثاني'] === 'الأصول الثابتة', 1),
+      assetsCurrent: sect('الأصول المتداولة', r => r['المستوى الثاني'] === 'الأصول المتداولة', 1),
+      liabCurrent: sect('الخصوم المتداولة', r => r['المستوى الثاني'] === 'الخصوم المتداولة', -1),
+      liabLong: sect('الخصوم طويلة الأجل', r => r['المستوى الثاني'] === 'الخصوم طويلة الأجل', -1),
+      equity: sect('حقوق الملكية', r => r['المستوى الأول'] === 'حقوق الملكية', -1)
+    };
+    const check = {
+      tbDebit: merged.t.rows.filter(r => r.posting).reduce((a, r) => a + r['مدين (SAR)'], 0), tbCredit: merged.t.rows.filter(r => r.posting).reduce((a, r) => a + r['دائن (SAR)'], 0),
+      parents: ['1', '2', '3', '4', '5'].map(k => ({ code: k, name: L1[k], parent: byCode[k] ? byCode[k].net : 0, posting: st(k) }))
+    };
+    const cash = l3sum('البنك') + rows.filter(r => /^1201/.test(r['كود الحساب'])).reduce((a, r) => a + r.net, 0);
+    const arNet = l3sum('العملاء'), ar = rows.filter(r => r['المستوى الثالث'] === 'العملاء' && r.net > 0).reduce((a, r) => a + r.net, 0), advances = -(arNet - ar), partners = l3sum('جاري الشركاء'), inv = l3sum('المخزون'), ap = -l3sum('الموردون');
+    const ca = bs.assetsCurrent.total, cl = bs.liabCurrent.total;
+    const ratios = {
+      'نسبة التداول (Current ratio)': cl ? ca / cl : null,
+      'نسبة التداول بعد استبعاد جاري الشركاء': cl ? (ca - partners) / cl : null,
+      'النسبة السريعة (Quick ratio)': cl ? (ca - inv - partners) / cl : null,
+      'نسبة النقدية (Cash ratio)': cl ? cash / cl : null,
+      'رأس المال العامل (Working capital)': ca - cl,
+      'هامش مجمل الربح %': revenue ? gross / revenue * 100 : null,
+      'هامش صافي الربح %': revenue ? net / revenue * 100 : null,
+      'مصروفات التشغيل إلى الإيرادات %': revenue ? opex / revenue * 100 : null,
+      'العائد على الأصول ROA %': tot.assets ? net / tot.assets * 100 : null,
+      'العائد على حقوق الملكية ROE %': (tot.equityBook + net) ? net / (tot.equityBook + net) * 100 : null,
+      'إجمالي الخصوم إلى حقوق الملكية': (tot.equityBook + net) ? tot.liab / (tot.equityBook + net) : null,
+      'أيام التحصيل DSO (أرصدة العملاء المدينة / الإيراد شامل الضريبة)': revenue ? ar / (revenue * 1.15) * 365 : null,
+      'أيام السداد DPO (على التكلفة)': cogs ? ap / cogs * 365 : null,
+      'أيام المخزون DIO': cogs ? inv / cogs * 365 : null
+    };
+    return { revenue, otherRev, cogs, gross, adminExp, dep, otherExp, sellExp, opex, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['كود الحساب'].startsWith('4'), -1), cogs: sect('تكلفة المبيعات', r => r['كود الحساب'].startsWith('51'), 1), exp: sect('المصروفات', r => /^5[2-9]/.test(r['كود الحساب']), 1) } };
+  }
+
+  // ---- 4. Clients / suppliers
+  function pqClients(aoa) {
+    const p = new Pipe('Clients List', 'قائمة العملاء', T([], []));
+    p.step('Source', 'Csv.Document(File.Contents("Clients List.csv"), [Columns=9, Encoding=65001])', () => T(aoa[0].map((_, i) => 'Column' + (i + 1)), aoa.map(r => { const o = {}; aoa[0].forEach((_, i) => o['Column' + (i + 1)] = r[i]); return o; })));
+    p.step('Promoted Headers', 'Table.PromoteHeaders(Source, [PromoteAllScalars=true])', () => fromAoa(aoa, 0));
+    p.step('Renamed Columns', 'Table.RenameColumns(..., {{"الاسم", "اسم العميل"}})', t => T(t.cols.map(c => c === 'الاسم' ? 'اسم العميل' : c), t.rows.map(r => { const o = {}; t.cols.forEach(c => o[c === 'الاسم' ? 'اسم العميل' : c] = S(r[c])); return o; })));
+    p.step('Extract VAT number & CR number', 'Text.BetweenDelimiters([تفاصيل العميل الضريبية], ": ", "\\n")', t => T(t.cols.concat(['الرقم الضريبي', 'السجل التجاري']), t.rows.map(r => { const s = r['تفاصيل العميل الضريبية'] || ''; const v = s.match(/الرقم الضريب[يى]( الموحد)?\s*:\s*(\d+)/), c = s.match(/(سجل|رقم موحد)[^:]*:\s*(\d+)/); return Object.assign({}, r, { 'الرقم الضريبي': v ? v[2] : '', 'السجل التجاري': c ? c[2] : '' }); })));
+    return p;
+  }
+  function pqSuppliers(aoa) {
+    const p = new Pipe('Suppliers List', 'قائمة الموردين', T([], []));
+    p.step('Source', 'Csv.Document(File.Contents("Suppliers.csv"), [Encoding=65001])', () => T(aoa[0].map((_, i) => 'Column' + (i + 1)), aoa.map(r => { const o = {}; aoa[0].forEach((_, i) => o['Column' + (i + 1)] = r[i]); return o; })));
+    p.step('Promoted Headers', 'Table.PromoteHeaders(Source, [PromoteAllScalars=true])', () => fromAoa(aoa, 0));
+    p.step('Trim text, rename الاسم -> اسم المورد', 'Table.TransformColumns(..., Text.Trim) ثم Table.RenameColumns', t => T(t.cols.map(c => c === 'الاسم' ? 'اسم المورد' : c), t.rows.map(r => { const o = {}; t.cols.forEach(c => o[c === 'الاسم' ? 'اسم المورد' : c] = S(r[c])); return o; })));
+    return p;
+  }
+  // account code of a sub-ledger party from its list code: customers 12041+last3, suppliers 2211+last3
+  const custAcc = code => '12041' + String(code).replace(/\D/g, '').slice(-3);
+  const supAcc = code => '2211' + String(code).replace(/\D/g, '').slice(-3);
+
+  // ---- 5. Customer statement (كشف حساب العميل)
+  const PAYTYPES = txt => {
+    if (/^فاتورة #/.test(txt)) return null; if (txt.includes('فاتورة مرتجعة')) return 'مرتجع'; if (txt.includes('تسوية حساب') || txt.includes('تحويل باقي حساب')) return 'مرتجع';
+    if (txt.includes('تحصيل')) return 'تحصيل'; if (txt.includes('مدفوعات')) return 'مدفوعات'; if (txt.includes('سداد')) return 'سداد'; if (txt.includes('حوالة')) return 'حوالة'; if (txt.includes('تحويل')) return 'تحويل';
+    if (/دفعة|دفعه|تسوية|تسويه/.test(txt)) return 'دفعة'; return null;
+  };
+  function pqStatement(aoa) {
+    const p = new Pipe('كشف حساب العميل', 'كشف حساب العميل', T([], []));
+    p.step('Source', 'Csv.Document(File.Contents("كشف حساب العميل.csv"), [Columns=10, Encoding=65001, QuoteStyle=QuoteStyle.Csv])', () => T(['رقم', 'رقم القيد', 'رقم معّرف للتحويل', 'التاريخ', 'موظف', 'الوصف', 'العملية', '', 'الرصيد', '_1'], aoa.map(r => ({ 'رقم': r[0], 'رقم القيد': r[1], 'رقم معّرف للتحويل': r[2], 'التاريخ': r[3], 'موظف': r[4], 'الوصف': r[5], 'العملية': r[6], '': r[7], 'الرصيد': r[8], _1: r[9] }))));
+    // customer header rows: non-empty "رقم" that is not numeric, not total, not opening-balance row
+    let cur = null; const hdr = [];
+    p.step('Added Custom + Filled Down (customer header -> every row)', 'if [رقم] <> null and [رقم] <> "المجموع" and not Text.Contains([رقم],"الرصيد قبل") and (try Number.From(...) otherwise null) = null then [رقم] else null  ثم Table.FillDown', t => { t.rows.forEach(r => { const a = S(r['رقم']); if (a && a !== 'المجموع' && !a.includes('الرصيد قبل') && !/^\d+$/.test(a) && !/مدين|دائن/.test(a)) cur = a; r.Custom = cur; }); return t; });
+    p.step('Filter rows with a date', 'Table.SelectRows(..., each [_1] <> null and [_1] <> "")', t => T(t.cols.concat(['Custom']), t.rows.filter(r => isoDate(r['التاريخ']))));
+    p.step('Changed Type with Locale (en-GB dates)', 'Table.TransformColumnTypes(..., {{"التاريخ", type date}}, "en-GB")', t => T(t.cols, t.rows.map(r => Object.assign({}, r, { Date: isoDate(r['التاريخ']) }))));
+    p.step('Customer name (remove digits) + account code', 'Text.Trim(Text.Remove([Custom], {"0".."9"}))', t => T(t.cols.concat(['Date', 'Customer Name', 'Account Code']), t.rows.map(r => Object.assign({}, r, { 'Customer Name': S(r.Custom).replace(/[0-9]/g, '').trim(), 'Account Code': (S(r.Custom).match(/(\d{6,})\s*$/) || [])[1] || '' }))));
+    p.step('Debit / Credit as numbers', 'Table.TransformColumnTypes(..., {{"مدين (SAR)", type number}, {"دائن (SAR)", type number}})', t => T(t.cols.concat(['مدين', 'دائن']), t.rows.map(r => Object.assign({}, r, { 'مدين': n0(r['العملية']), 'دائن': n0(r['']) }))));
+    p.step('Invoice flag + payment type', 'if Text.StartsWith(Text.Trim([الوصف]),"فاتورة #") then "فاتورة"  /  Custom.2: مرتجع / تحصيل / مدفوعات / سداد / حوالة / تحويل / دفعة', t => T(t.cols.concat(['بند فاتورة اسم فقط', 'نوع الدفع']), t.rows.map(r => { const tx = S(r['الوصف']); return Object.assign({}, r, { 'بند فاتورة اسم فقط': /^فاتورة #/.test(tx) ? 'فاتورة' : null, 'نوع الدفع': PAYTYPES(tx) }); })));
+    p.step('Sorted by Date, Year, invoice number', 'Table.Sort(..., {{"Date", Order.Ascending}}) ; Date.Year ; Text.BetweenDelimiters([الوصف], "#", " ")', t => { const rows = t.rows.slice().sort((a, b) => a.Date < b.Date ? -1 : a.Date > b.Date ? 1 : 0).map(r => Object.assign({}, r, { Year: +r.Date.slice(0, 4), 'رقم الفاتورة': r['بند فاتورة اسم فقط'] ? (S(r['الوصف']).match(/#(\S+)/) || [])[1] || null : null })); return T(t.cols.concat(['Year', 'رقم الفاتورة']), rows); });
+    p.step('Final columns', 'Table.RemoveColumns / RenameColumns -> Customer Name, Date, الوصف, مدين, دائن, نوع الدفع, رقم الفاتورة', t => {
+      const cols = ['Customer Name', 'Account Code', 'Date', 'Year', 'رقم القيد', 'موظف', 'الوصف', 'مدين', 'دائن', 'بند فاتورة اسم فقط', 'نوع الدفع', 'رقم الفاتورة'];
+      return T(cols, t.rows.map(r => { const o = {}; cols.forEach(c => o[c] = r[c]); return o; }));
+    });
+    return p;
+  }
+  function customerSummary(stmt, asOf) {
+    const by = {}; stmt.rows.forEach(r => { (by[r['Customer Name']] || (by[r['Customer Name']] = { name: r['Customer Name'], code: r['Account Code'], rows: [] })).rows.push(r); });
+    const end = asOf || stmt.rows.reduce((a, r) => r.Date > a ? r.Date : a, '0000');
+    const dd = (a, b) => Math.round((new Date(a) - new Date(b)) / 864e5);
+    return Object.values(by).map(c => {
+      const deb = c.rows.reduce((a, r) => a + r['مدين'], 0), cre = c.rows.reduce((a, r) => a + r['دائن'], 0);
+      const inv = c.rows.filter(r => r['بند فاتورة اسم فقط']).reduce((a, r) => a + r['مدين'], 0);
+      const coll = c.rows.filter(r => ['تحصيل', 'مدفوعات', 'سداد', 'حوالة', 'تحويل', 'دفعة'].includes(r['نوع الدفع'])).reduce((a, r) => a + r['دائن'], 0);
+      const ret = c.rows.filter(r => r['نوع الدفع'] === 'مرتجع').reduce((a, r) => a + r['دائن'], 0);
+      const bal = deb - cre; const b = { b0: 0, b1: 0, b2: 0, b3: 0 };
+      if (bal > 0.005) { let left = bal; const debs = c.rows.filter(r => r['مدين'] > 0).sort((a, b) => a.Date < b.Date ? 1 : -1); for (const r of debs) { if (left <= 0) break; const take = Math.min(left, r['مدين']); left -= take; const age = dd(end, r.Date); b[age <= 30 ? 'b0' : age <= 60 ? 'b1' : age <= 90 ? 'b2' : 'b3'] += take; } }
+      const last = c.rows.reduce((a, r) => r.Date > a ? r.Date : a, ''); const lastPay = c.rows.filter(r => r['دائن'] > 0).reduce((a, r) => r.Date > a ? r.Date : a, '');
+      return { name: c.name, code: c.code, debit: deb, credit: cre, balance: bal, invoiced: inv, collected: coll, returns: ret, last, lastPay, b0: b.b0, b1: b.b1, b2: b.b2, b3: b.b3, n: c.rows.length };
+    }).sort((a, b) => b.balance - a.balance);
+  }
+
+  // ---- 6. Cost-center / project ledger (مراكز التكلفة)
+  function pqCostCenter(aoa) {
+    const p = new Pipe('مراكز التكلفة', 'أستاذ مراكز التكلفة (المشاريع)', T([], []));
+    p.step('Source', 'Csv.Document(File.Contents("مراكز التكلفة.csv"), [Columns=11, Encoding=65001, QuoteStyle=QuoteStyle.None])', () => T(['Column1', 'Column2', 'Column3', 'Column4', 'Column5', 'Column6', 'Column7', 'Column8', 'Column9', 'Column10', 'Column11'], aoa.map(r => { const o = {}; for (let i = 0; i < 11; i++) o['Column' + (i + 1)] = r[i] === undefined ? '' : r[i]; return o; })));
+    let proj = null;
+    p.step('Added Custom (project header rows) + Filled Down', 'if (try Number.From([المعرف]) otherwise null) = null and [المعرف] <> "المجموع" and [المعرف] <> null then [المعرف] else null  ثم Table.FillDown {"Project Name"}', t => { t.rows.forEach(r => { const a = S(r.Column1); if (a && !/^\d+$/.test(a) && a !== 'المجموع' && a !== 'المعرف' && !S(r.Column2) && !S(r.Column8)) proj = a; r['Project Name'] = proj; }); return t; });
+    p.step('Keep data rows only (numeric ID, has account name)', 'Table.SelectRows(..., each [الاسم] <> null and [الاسم] <> "")  + remove المجموع and sub-header rows', t => T(t.cols.concat(['Project Name']), t.rows.filter(r => /^\d+$/.test(S(r.Column1)) && S(r.Column4))));
+    p.step('Rename + types (en-GB date, numbers)', 'Table.RenameColumns(..., {{"_1","Date"},{"الاسم","مبيعات / تكلفة"},{"_3","الوصف"}}) ; مدين/دائن as number', t => T(['Index', 'Date', 'Project Name', 'الكود', 'مبيعات / تكلفة', 'رقم القيد', 'الوصف', 'مدين', 'دائن'], t.rows.map((r, i) => ({ Index: i + 1, Date: isoDate(r.Column2), 'Project Name': r['Project Name'], 'الكود': S(r.Column3), 'مبيعات / تكلفة': S(r.Column4), 'رقم القيد': S(r.Column5), 'الوصف': S(r.Column6), 'مدين': n0(r.Column8), 'دائن': n0(r.Column9) }))));
+    p.step('Month, Year, invoice number', 'Date.Month / Date.Year ; Text.BetweenDelimiters([الوصف], "#", " ") ; "فاتورة #" if description starts with it', t => T(t.cols.concat(['Month', 'Year', 'رقم الفاتورة', 'النوع']), t.rows.map(r => { const tx = r['الوصف']; const inv = /فاتورة #(\S+)/.test(tx) ? tx.match(/فاتورة #(\S+)/)[1] : null; return Object.assign({}, r, { Month: r.Date ? +r.Date.slice(5, 7) : null, Year: r.Date ? +r.Date.slice(0, 4) : null, 'رقم الفاتورة': inv, 'النوع': /^4/.test(r['الكود']) ? 'مبيعات' : /^5/.test(r['الكود']) ? 'تكلفة' : 'أخرى' }); })));
+    return p;
+  }
+  function projectSummary(cc) {
+    const by = {}; cc.rows.forEach(r => { const o = by[r['Project Name']] || (by[r['Project Name']] = { project: r['Project Name'], sales: 0, cost: 0, byAcc: {}, n: 0 }); o.n++; const isSale = /^4/.test(r['الكود']); if (isSale) o.sales += r['دائن'] - r['مدين']; else { o.cost += r['مدين'] - r['دائن']; o.byAcc[r['مبيعات / تكلفة']] = (o.byAcc[r['مبيعات / تكلفة']] || 0) + r['مدين'] - r['دائن']; } });
+    return Object.values(by).map(o => Object.assign(o, { profit: o.sales - o.cost, margin: o.sales ? (o.sales - o.cost) / o.sales * 100 : null })).sort((a, b) => b.profit - a.profit);
+  }
+
+  // ---- 7. Sales lines (xls) : مبيعات البنود حسب الموظف / owner
+  function pqSales(aoa) {
+    const hdr = aoa[0].map(S); const ix = nm => hdr.findIndex(h => h.includes(nm));
+    const p = new Pipe('مبيعات البنود حسب الموظف', 'مبيعات البنود', T([], []));
+    p.step('Source', 'Excel.Workbook(File.Contents("مبيعات البنود حسب الموظف.xls"), null, true){[Name="Worksheet"]}[Data]', () => T(hdr.map((h, i) => 'Column' + (i + 1)), aoa.map(r => { const o = {}; hdr.forEach((h, i) => o['Column' + (i + 1)] = r[i]); return o; })));
+    let grp = null;
+    p.step('Group header rows -> Owner (Fill Down)', 'Group rows (text only in column 1) become the "Employee / Owner" column, then Table.FillDown', t => { t.rows.forEach(r => { const a = S(r.Column1); const rest = Object.keys(r).slice(1).every(k => S(r[k]) === ''); if (a && rest && !/^\d+$/.test(a)) grp = a; r.Owner = grp; }); return t; });
+    p.step('Filtered Rows (numeric item id)', 'Table.SelectRows(#"Changed Type", each [Column1] <> null and [Column1] <> "")', t => T(t.cols.concat(['Owner']), t.rows.filter(r => /^\d+(\.0+)?$/.test(S(r.Column1)))));
+    const iN = ix('الاسم'), iDesc = ix('الوصف'), iCode = ix('كود المنتج'), iDate = ix('التاريخ'), iUser = ix('مدخل'), iInv = ix('رقم الفاتورة'), iCust = ix('العميل'), iPrice = ix('سعر'), iQ = ix('الكمية'), iD = ix('الخصم'), iTax = ix('الضرائب'), iTot = ix('الإجمالي');
+    p.step('Renamed Columns + types', 'Table.RenameColumns(..., {{"Column1","Item"},{"Column2","Code Item"},{"Column4","Invoice Number"},{"Column5","Customer Name"},{"Column3","Date"},...})', t => {
+      const g = (r, i) => i >= 0 ? r['Column' + (i + 1)] : '';
+      const cols = ['Item', 'Code Item', 'Date', 'Invoice Number', 'Customer Name', 'Customer Code', 'Employee', 'Owner', 'سعر الوحدة', 'الكمية', 'الخصم', 'الضرائب', 'الإجمالي', 'قبل الضريبة', 'نوع'];
+      return T(cols, t.rows.map(r => { const inv = S(g(r, iInv)), cu = S(g(r, iCust)); const tot = n0(g(r, iTot)), tax = n0(g(r, iTax)); return { Item: S(g(r, iN)), 'Code Item': S(g(r, iCode)), Date: isoDate(g(r, iDate)), 'Invoice Number': (inv.match(/#(\S+)/) || [])[1] || inv, 'Customer Name': cu.replace(/#\s*\d+\s*$/, '').trim(), 'Customer Code': (cu.match(/#\s*(\d+)\s*$/) || [])[1] || '', Employee: S(g(r, iUser)), Owner: r.Owner, 'سعر الوحدة': n0(g(r, iPrice)), 'الكمية': n0(g(r, iQ)), 'الخصم': n0(g(r, iD)), 'الضرائب': tax, 'الإجمالي': tot, 'قبل الضريبة': tot - tax, 'نوع': /مرتجعة/.test(inv) ? 'مرتجع' : 'فاتورة' }; }));
+    });
+    return p;
+  }
+
+  // ---- project <-> customer link (auto suggestion by name tokens; user can override)
+  const norm = s => S(s).replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\b(مشروع|شركة|شركه|مؤسسة|مؤسسه|المحدودة|المحدوده|للمقاولات|للتجارة|التجارية|شخص|واحد|مدارس)\b/g, ' ').replace(/[()،.\-0-9]/g, ' ').replace(/\s+/g, ' ').trim();
+  function similarity(a, b) { const A = new Set(norm(a).split(' ').filter(x => x.length > 1)), B = new Set(norm(b).split(' ').filter(x => x.length > 1)); if (!A.size || !B.size) return 0; let k = 0; A.forEach(x => { if (B.has(x)) k++; }); return k / Math.min(A.size, B.size); }
+  function linkProjects(projects, customers, manual) {
+    return projects.map(p => {
+      if (manual && manual[p.project] !== undefined) return { project: p.project, customer: manual[p.project], score: 1, manual: true };
+      let best = null, sc = 0; customers.forEach(c => { const s = similarity(p.project, c); if (s > sc) { sc = s; best = c; } });
+      return { project: p.project, customer: sc >= 0.5 ? best : '', score: sc, manual: false };
+    });
+  }
+  function profitability(projects, links, custSum, manual) {
+    const cmap = {}; custSum.forEach(c => cmap[c.name] = c); const lmap = {}; links.forEach(l => lmap[l.project] = l);
+    return projects.map(p => { const l = lmap[p.project] || {}; const c = cmap[l.customer]; return Object.assign({}, p, { customer: l.customer || '', linkScore: l.score || 0, invoiced: c ? c.invoiced : null, collected: c ? c.collected : null, custBalance: c ? c.balance : null, collectPct: c && c.invoiced ? c.collected / c.invoiced * 100 : null }); });
+  }
+
+  // ---- feasibility study engine
+  function irr(cf) { let lo = -0.99, hi = 10; const f = r => cf.reduce((a, c, i) => a + c / Math.pow(1 + r, i), 0); if (f(lo) * f(hi) > 0) return null; for (let k = 0; k < 200; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; } return (lo + hi) / 2; }
+  function feasibility(a) {
+    const yrs = Math.max(1, Math.min(30, Math.round(a.years)));
+    const rows = []; let rev = a.rev1, fixed = a.fixed, wcPrev = 0; const capex = a.capex;
+    const depAnnual = a.depYears > 0 ? (capex * (1 - a.salvagePct / 100)) / a.depYears : 0;
+    const cf = [-(capex + 0)]; const rowsOut = [];
+    let cum = -capex, dcum = -capex, payback = null, dpayback = null;
+    rowsOut.push({ y: 0, rev: 0, var: 0, fixed: 0, ebitda: 0, dep: 0, ebit: 0, tax: 0, wc: 0, capex: -capex, fcf: -capex, cum: -capex, disc: -capex, dcum: -capex });
+    for (let y = 1; y <= yrs; y++) {
+      if (y > 1) { rev *= 1 + a.growth / 100; fixed *= 1 + a.infl / 100; }
+      const ramp = y === 1 ? (a.ramp1 / 100) : 1; const r = rev * ramp;
+      const v = r * a.varPct / 100, f = fixed; const ebitda = r - v - f; const dep = y <= a.depYears ? depAnnual : 0; const ebit = ebitda - dep;
+      const tax = Math.max(0, ebit) * a.tax / 100; const wc = r * a.wcPct / 100; const dwc = wc - wcPrev; wcPrev = wc;
+      let fcf = ebitda - tax - dwc; if (y === yrs) fcf += capex * a.salvagePct / 100 + wc;
+      const prevCum = cum; cum += fcf; const d = fcf / Math.pow(1 + a.disc / 100, y); const prevD = dcum; dcum += d;
+      if (payback === null && cum >= 0) payback = y - 1 + (-prevCum) / fcf; if (dpayback === null && dcum >= 0) dpayback = y - 1 + (-prevD) / d;
+      cf.push(fcf); rowsOut.push({ y, rev: r, var: v, fixed: f, ebitda, dep, ebit, tax, wc: -dwc, capex: 0, fcf, cum, disc: d, dcum });
+    }
+    const npv = cf.reduce((s, c, i) => s + c / Math.pow(1 + a.disc / 100, i), 0);
+    const pv = npv + capex; const rr = irr(cf);
+    const mirr = (() => { const rate = a.disc / 100; let fv = 0, pvn = 0; cf.forEach((c, i) => { if (c > 0) fv += c * Math.pow(1 + rate, yrs - i); else pvn += -c / Math.pow(1 + rate, i); }); return pvn > 0 && fv > 0 ? Math.pow(fv / pvn, 1 / yrs) - 1 : null; })();
+    const y1 = rowsOut[Math.min(2, yrs)] || rowsOut[1]; const cm = 1 - a.varPct / 100; const be = cm > 0 ? a.fixed / cm : null;
+    const totalProfit = rowsOut.reduce((s, r) => s + r.ebit - r.tax, 0);
+    return { rows: rowsOut, npv, irr: rr, mirr, pi: capex ? pv / capex : null, payback, dpayback, breakEvenRev: be, marginOfSafety: be && a.rev1 ? (a.rev1 - be) / a.rev1 * 100 : null, roi: capex ? totalProfit / capex / yrs * 100 : null, cf, capex, verdict: npv > 0 && (rr === null || rr * 100 > a.disc) };
+  }
+
+
+  // ---- generic trial balance (any program: Zoho, QuickBooks, Xero, Qoyod, Wafeq, Odoo, SAP, Dynamics...)
+  const ALIAS = {
+    code: /^(account\s*(code|number|no\.?|#)|code|acc\.?\s*code|gl\s*account|رقم الحساب|كود الحساب|الكود|رقم|account id)$/i,
+    name: /^(account(\s*name)?|name|account title|description|اسم الحساب|الحساب|الاسم|البيان)$/i,
+    debit: /^(debit|dr|total debit|debit \(.*\)|ytd debit|مدين|المدين|مدين \(.*\)|حركة مدينة)$/i,
+    credit: /^(credit|cr|total credit|credit \(.*\)|ytd credit|دائن|الدائن|دائن \(.*\)|حركة دائنة)$/i,
+    balance: /^(balance|net|net balance|ending balance|closing balance|amount|الرصيد|صافي|الرصيد النهائي)$/i,
+    type: /^(type|account type|class|category|نوع الحساب|النوع|التصنيف)$/i
+  };
+  function genericTB(aoa) {
+    let hr = -1, map = {};
+    for (let i = 0; i < Math.min(aoa.length, 25); i++) {
+      const m = {}; aoa[i].forEach((c, j) => { const t = S(c); for (const k in ALIAS) if (m[k] === undefined && ALIAS[k].test(t)) m[k] = j; });
+      if (m.name !== undefined && ((m.debit !== undefined && m.credit !== undefined) || m.balance !== undefined)) { hr = i; map = m; break; }
+    }
+    if (hr < 0) return null;
+    const p = new Pipe('Trial Balance (generic import)', 'ميزان مراجعة (استيراد عام)', T([], []));
+    p.step('Source', 'Excel.Workbook / Csv.Document (أي برنامج)', () => T(aoa[hr].map((_, i) => 'Column' + (i + 1)), aoa.map(r => { const o = {}; aoa[hr].forEach((_, i) => o['Column' + (i + 1)] = r[i]); return o; })));
+    p.step('Find header row + map columns by name', 'Detected header row ' + (hr + 1) + ': ' + Object.keys(map).join(', '), t => t);
+    p.step('Normalize to Name / Code / Debit / Credit', 'Balance column: positive = debit, negative = credit (when only one balance column exists)', () => {
+      const rows = []; aoa.slice(hr + 1).forEach(r => {
+        const name = S(r[map.name]); if (!name || /^(total|الإجمالي|المجموع|grand total)/i.test(name)) return;
+        let d = 0, c = 0; if (map.debit !== undefined && map.credit !== undefined) { d = n0(r[map.debit]); c = n0(r[map.credit]); } else { const b = n0(r[map.balance]); if (b >= 0) d = b; else c = -b; }
+        if (d === 0 && c === 0 && map.code === undefined && !/\w/.test(name)) return;
+        const net = d - c; rows.push({ Name: name, Code: map.code !== undefined ? S(r[map.code]).replace(/\.0+$/, '') : '', 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0, Type: map.type !== undefined ? S(r[map.type]) : '' });
+      });
+      return T(['Name', 'Code', 'مدين (SAR)', 'دائن (SAR)', 'Type'], rows);
+    });
+    return p;
+  }
+  const KW = [
+    ['الأصول الثابتة', /fixed asset|property|equipment|furniture|vehicle|accumulated dep|أصول ثابتة|أثاث|معدات|سيارات|مباني|أراضي|إهلاك|اهلاك/i],
+    ['الأصول المتداولة', /cash|bank|receivable|inventory|stock|prepaid|advance|vat receivable|input vat|asset|صندوق|بنك|عملاء|مدينون|مخزون|مقدم|أصول|عهدة|عهد/i],
+    ['الخصوم طويلة الأجل', /long.?term|loan|mortgage|end of service|قرض|طويلة|مكافأة نهاية/i],
+    ['الخصوم المتداولة', /payable|accrued|vat payable|output vat|liabilit|supplier|vendor|tax payable|موردون|مورد|دائنون|مستحق|ضريبة القيمة|خصوم|التزامات/i],
+    ['حقوق الملكية', /equity|capital|retained|owner|drawings|reserve|partner|رأس المال|أرباح مرحلة|احتياطي|جاري الشريك|حقوق/i],
+    ['إيرادات المبيعات', /revenue|sales|income|service fee|إيراد|مبيعات|دخل/i],
+    ['تكلفة المبيعات', /cost of (goods|sales|revenue)|cogs|تكلفة المبيعات|تكلفة البضاعة/i],
+    ['مصروفات إدارية وعمومية', /expense|salary|salaries|rent|utilities|depreciation|office|مصروف|مصاريف|رواتب|إيجار|ايجار/i]
+  ];
+  const L1_OF = { 'الأصول الثابتة': 'الأصول', 'الأصول المتداولة': 'الأصول', 'الخصوم طويلة الأجل': 'الخصوم', 'الخصوم المتداولة': 'الخصوم', 'حقوق الملكية': 'حقوق الملكية', 'إيرادات المبيعات': 'الإيرادات', 'إيرادات أخرى': 'الإيرادات', 'تكلفة المبيعات': 'المصروفات', 'مصروفات إدارية وعمومية': 'المصروفات' };
+  const L2_CATS = Object.keys(L1_OF);
+  // build a chart-of-accounts-shaped merged table when the program gave only a trial balance
+  function classifyRow(name, code, type) {
+    const c = String(code || ''); const d = c[0], d2 = c.slice(0, 2);
+    if (/^[1-5]/.test(c) && c.length >= 2) { const m = { 11: 'الأصول الثابتة', 12: 'الأصول المتداولة', 21: 'الخصوم المتداولة', 22: 'الخصوم طويلة الأجل', 31: 'حقوق الملكية', 41: 'إيرادات المبيعات', 42: 'إيرادات أخرى', 51: 'تكلفة المبيعات', 52: 'مصروفات إدارية وعمومية', 53: 'مصروفات إدارية وعمومية', 54: 'مصروفات إدارية وعمومية', 55: 'مصروفات إدارية وعمومية', 56: 'مصروفات إدارية وعمومية' }[d2]; if (m) return m; }
+    const txt = (type || '') + ' ' + name; for (const [cat, re] of KW) if (re.test(txt)) return cat; return null;
+  }
+  function synthMerged(tbP, override) {
+    const p = new Pipe('Merge (synthesized chart from trial balance)', 'دمج (دليل حسابات مُولّد من الميزان)', tbP.t); override = override || {};
+    p.step('Classify accounts (code digits, else keywords in name/type)', 'Level 2 from first two digits (1x/2x/3x/4x/5x) or EN/AR keywords; unclassified accounts can be assigned manually', t => T(['كود الحساب', 'اسم الحساب', 'مدين (SAR)', 'دائن (SAR)', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'Yes / No'], t.rows.map((r, i) => {
+      const key = r.Code || r.Name; const l2 = override[key] || classifyRow(r.Name, r.Code, r.Type); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
+      return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : null, 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
+    })));
+    return p;
+  }
+
+
+  // ---- VAT (ZATCA return layout: 16 boxes) and tax report
+  const r2 = x => Math.round(x * 100) / 100;
+  function vatReport(sales, clients, from, to) {
+    const rows = sales.filter(r => r.Date && (!from || r.Date >= from) && (!to || r.Date <= to));
+    const cl = {}; (clients || []).forEach(c => { cl[c['اسم العميل']] = c; });
+    const inv = {}; rows.forEach(r => { const k = r['Invoice Number'] + '|' + r['نوع']; const o = inv[k] || (inv[k] = { no: r['Invoice Number'], type: r['نوع'], date: r.Date, customer: r['Customer Name'], base: 0, vat: 0, total: 0 }); o.base += r['قبل الضريبة']; o.vat += r['الضرائب']; o.total += r['الإجمالي']; });
+    const invs = Object.values(inv).map(o => Object.assign(o, { vatNo: ((cl[o.customer] || {})['الرقم الضريبي']) || '', rate: o.base ? o.vat / o.base * 100 : 0, odd: o.base && Math.abs(o.vat - o.base * 0.15) > Math.max(0.05, Math.abs(o.base) * 0.0005) })).sort((a, b) => a.date < b.date ? -1 : 1);
+    const mon = {}; invs.forEach(o => { const k = o.date.slice(0, 7); const m = mon[k] || (mon[k] = { month: k, base: 0, vat: 0, retBase: 0, retVat: 0, n: 0 }); if (o.type === 'مرتجع') { m.retBase += o.base; m.retVat += o.vat; } else { m.base += o.base; m.vat += o.vat; m.n++; } });
+    const sale = invs.filter(o => o.type !== 'مرتجع'), ret = invs.filter(o => o.type === 'مرتجع');
+    const b1 = { amount: sale.reduce((a, o) => a + o.base, 0), adj: ret.reduce((a, o) => a + o.base, 0), vat: sale.reduce((a, o) => a + o.vat, 0) + ret.reduce((a, o) => a + o.vat, 0) };
+    return { invs, months: Object.values(mon).sort((a, b) => a.month < b.month ? -1 : 1), b1, count: invs.length, noVat: invs.filter(o => o.type !== 'مرتجع' && !o.vatNo && o.base >= 1000), odd: invs.filter(o => o.odd) };
+  }
+  function vatReturn(o) {
+    const z = { amount: 0, adj: 0, vat: 0 }, b = k => Object.assign({}, z, o[k] || {});
+    const B = {}; B[1] = b('b1'); B[2] = b('b2'); B[3] = b('b3'); B[4] = b('b4'); B[5] = b('b5');
+    B[6] = { amount: 0, adj: 0, vat: 0 }; [1, 2, 3, 4, 5].forEach(k => { B[6].amount += B[k].amount; B[6].adj += B[k].adj; B[6].vat += B[k].vat; });
+    B[7] = b('b7'); B[8] = b('b8'); B[9] = b('b9'); B[10] = b('b10'); B[11] = b('b11');
+    B[12] = { amount: 0, adj: 0, vat: 0 }; [7, 8, 9, 10, 11].forEach(k => { B[12].amount += B[k].amount; B[12].adj += B[k].adj; B[12].vat += B[k].vat; });
+    const due = B[6].vat - B[12].vat; const corr = o.corrections || 0, credit = o.credit || 0;
+    return { boxes: B, b13: due, b14: corr, b15: credit, b16: due + corr - credit };
+  }
+  // ---- Zakat / income tax worksheet (summary-level indirect method; draft)
+  function zakatWorksheet(fin, i) {
+    const equity = fin.tot.equityBook, lt = fin.bs.liabLong.total, fixed = fin.bs.assetsFixed.total;
+    const adjProfit = fin.net + (i.addBack || 0); const profitAdd = Math.max(adjProfit, 0);
+    const additions = equity + lt + (i.provisions || 0) + (i.otherAdd || 0) + profitAdd;
+    const deductions = fixed + (i.otherDed || 0) + (i.priorLoss || 0);
+    const raw = additions - deductions; const minBase = profitAdd; const base = Math.max(raw, minBase);
+    const days = i.days || 354; const rate = 0.025 * days / 354; const saudi = (i.saudiPct === undefined ? 100 : i.saudiPct) / 100;
+    const zakat = base * rate * saudi; const cit = Math.max(adjProfit, 0) * 0.20 * (1 - saudi);
+    return { equity, lt, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, days, rate, saudi, zakat, cit, total: zakat + cit };
+  }
+
+  const api = { vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, feasibility, irr, num, isoDate, similarity };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
+})(typeof window !== 'undefined' ? window : globalThis);
