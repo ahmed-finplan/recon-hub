@@ -123,4 +123,67 @@
   }
   EXT.tabs.push(['tbc', 'مقارنة ميزان دفترة بالقيود']); EXT.views.tbc = tbcView; EXT.binds.tbc = tbcBind;
 
+
+  // ---- project / customer dashboard: contract <-> customer <-> cost centers <-> invoices <-> collections
+  const CK = 'rh_contracts_v1', CS = {}; try { Object.assign(CS, JSON.parse(localStorage.getItem(CK) || '{}')); } catch (e) { }
+  const saveC = () => { try { localStorage.setItem(CK, JSON.stringify(CS)); } catch (e) { } };
+  const PD = { sel: '', note: '' };
+  const sm = (a, f) => R2(a.reduce((t, x) => t + f(x), 0));
+  function pdData() {
+    ensurePrefix(); const prev = ST.kind; ST.kind = 'cust'; const C = build(); ST.kind = prev; if (!C) return null;
+    const ccAgg = {}; C.L.forEach(l => { const c = C.effCc(l); if (!c) return; c.split(' + ').forEach(cc => { const o = ccAgg[cc] || (ccAgg[cc] = { rev: 0, cost: 0 }); if (/^4/.test(l.code)) o.rev += l.cr - l.dr; else if (/^[5-9]/.test(l.code)) o.cost += l.dr - l.cr; }); });
+    const today = new Date().toISOString().slice(0, 10);
+    const rows = C.rows.map(r => {
+      const c = CS[r.key] || {}, ccs = [...new Set(r.ccs.concat(c.ccs || []))].filter(x => !(c.hide || []).includes(x));
+      const inv = r.all.filter(l => l.dr > 0).map(l => ({ date: l.date, no: l.no, ds: l.ds, gross: R2(l.dr), ex: R2((C.byEntry[l.no] || []).filter(x => /^4/.test(x.code)).reduce((t, x) => t + (x.cr - x.dr), 0)), cc: C.effCc(l) }));
+      const seenE = new Set(); inv.forEach(i => { if (i.no && seenE.has(i.no)) i.ex = 0; seenE.add(i.no); });
+      const billed = sm(inv, i => i.gross), billedEx = sm(inv, i => i.ex) > 0 ? sm(inv, i => i.ex) : billed, exFromRev = sm(inv, i => i.ex) > 0;
+      const pays = r.all.filter(l => l.cr > 0).map(l => ({ date: l.date, no: l.no, ds: l.ds, amt: R2(l.cr) })), collected = sm(pays, p => p.amt);
+      const value = +c.value || 0, pct = c.pct !== undefined && c.pct !== '' && c.pct !== null ? +c.pct : (value > 0 ? R2(billedEx / value * 100) : null);
+      const tot = c.start && c.end ? days(c.start, c.end) : 0, el = c.start ? Math.max(0, days(c.start, today)) : 0, tpct = tot > 0 ? Math.min(100, R2(el / tot * 100)) : null;
+      const rev = sm(ccs, x => (ccAgg[x] || {}).rev || 0), cost = sm(ccs, x => (ccAgg[x] || {}).cost || 0), profit = R2((rev || billedEx) - cost);
+      return { key: r.key, c, ccs, inv, pays, billed, billedEx, exFromRev, collected, value, pct, tot, el, tpct, remDays: c.end ? days(today, c.end) : null, remValue: value ? R2(value - billedEx) : null, balance: R2(billed - collected), rev, cost, profit, margin: (rev || billedEx) ? R2(profit / (rev || billedEx) * 100) : null };
+    }).filter(x => x.billed > 0 || x.value > 0 || x.ccs.length);
+    return { rows, ccAgg, ccNames: Object.keys(ccAgg).sort() };
+  }
+  const bar = p => '<div style="background:#e5e7eb;border-radius:8px;height:18px;overflow:hidden"><div style="background:' + (p > 100 ? '#dc2626' : '#16a34a') + ';height:18px;width:' + Math.max(0, Math.min(100, p || 0)) + '%"></div></div>';
+  function pdView() {
+    const D = pdData(); let h = '<div class="card"><h3>لوحة العميل / المشروع (عقد، مستخلصات، تحصيل، تكلفة، ربحية)</h3><div class="hint">العقد حقل على العميل تكتبه بنفسك أو تستخرجه من PDF. نسبة الإنجاز = المستخلصات (قبل الضريبة) ÷ قيمة العقد ما لم تكتب نسبة يدوية. التحصيل يُربط بالعميل وليس بمركز التكلفة (حتى لا تختل الحسابات)، ويظهر بجانب المشروع. بيانات العقود تُحفظ في متصفحك فقط ولا تُرفع لأي مكان. مسودة مساعدة.</div></div>';
+    if (!D) return h + '<div class="card">لا توجد قيود يومية محمّلة. اسحبها من دفترة أو ارفعها.</div>';
+    h += '<div class="card"><div class="row"><label>العميل<select id="pdsel"><option value="">— كل العملاء (ملخص) —</option>' + D.rows.map(r => '<option value="' + esc(r.key) + '"' + (PD.sel === r.key ? ' selected' : '') + '>' + esc(r.key) + '</option>').join('') + '</select></label><button class="b" id="pdexp">حفظ العقود (ملف JSON)</button><button class="b" id="pdimp">فتح ملف عقود</button></div>';
+    const cur = D.rows.find(r => r.key === PD.sel);
+    if (!cur) { h += tbl(['العميل', 'مراكز التكلفة', 'قيمة العقد', 'مستخلصات (قبل الضريبة)', 'تحصيل', 'رصيد العميل', 'إنجاز %', 'المتبقي من العقد', 'تكلفة', 'ربح', 'هامش %'], D.rows.map(r => [r.key, r.ccs.join('، '), r.value || '', r.billedEx, r.collected, r.balance, r.pct === null ? '' : r.pct, r.remValue === null ? '' : r.remValue, r.cost, r.profit, r.margin === null ? '' : r.margin]), { num: [2, 3, 4, 5, 6, 7, 8, 9, 10], limit: 500 }); return h + '</div>'; }
+    const c = cur.c;
+    h += '<h4>' + esc(cur.key) + '</h4>';
+    h += '<div class="kpis"><div class="kpi"><small>قيمة العقد</small><div>' + (cur.value ? fmt(cur.value) : 'لم تُدخل') + '</div></div><div class="kpi"><small>مستخلصات (قبل الضريبة)' + (cur.exFromRev ? '' : ' *') + '</small><div>' + fmt(cur.billedEx) + '</div></div><div class="kpi"><small>المتبقي من العقد</small><div>' + (cur.remValue === null ? '—' : fmt(cur.remValue)) + '</div></div><div class="kpi ok"><small>تحصيل (على العميل)</small><div>' + fmt(cur.collected) + '</div></div><div class="kpi bad"><small>رصيد العميل (مستخلصات شامل − تحصيل)</small><div>' + fmt(cur.balance) + '</div></div><div class="kpi"><small>تكلفة المراكز</small><div>' + fmt(cur.cost) + '</div></div><div class="kpi ' + (cur.profit >= 0 ? 'ok' : 'bad') + '"><small>الربح</small><div>' + fmt(cur.profit) + (cur.margin === null ? '' : ' (' + cur.margin + '%)') + '</div></div></div>';
+    h += '<div>نسبة الإنجاز ' + (cur.pct === null ? '—' : cur.pct + '%') + (c.pct !== undefined && c.pct !== '' ? ' (يدوية)' : '') + bar(cur.pct) + '</div>';
+    h += '<div style="margin-top:8px">المدة ' + (cur.tpct === null ? '— (أدخل البداية والنهاية)' : 'مرّ ' + cur.tpct + '% من ' + cur.tot + ' يوم' + (cur.remDays !== null ? '، متبقي ' + cur.remDays + ' يوم' : '')) + (cur.tpct === null ? '' : bar(cur.tpct)) + '</div>';
+    if (!cur.exFromRev) h += '<div class="hint">* لم أجد إيرادات 4xxx في قيود الفواتير، فالمستخلصات المعروضة بالشامل. الإنجاز قد يزيد قليلًا عن الحقيقي بقدر الضريبة.</div>';
+    h += '<h4>بيانات العقد (محفوظة في متصفحك)</h4><div class="row"><label>قيمة العقد (قبل الضريبة)<input type="number" id="cv" value="' + (c.value || '') + '"></label><label>تاريخ البداية<input id="cs" value="' + esc(c.start || '') + '" placeholder="YYYY-MM-DD"></label><label>تاريخ النهاية<input id="ce" value="' + esc(c.end || '') + '" placeholder="YYYY-MM-DD"></label><label>نسبة إنجاز يدوية % (اختياري)<input type="number" id="cp" value="' + (c.pct === undefined ? '' : c.pct) + '"></label><button class="b" id="cpdf">استخراج من عقد PDF</button></div>' + (PD.note ? '<div class="hint">' + esc(PD.note) + '</div>' : '');
+    h += '<h4>مراكز التكلفة المرتبطة</h4>' + tbl(['مركز التكلفة', 'إيراد', 'تكلفة', 'ربح'], cur.ccs.map(x => { const a = D.ccAgg[x] || { rev: 0, cost: 0 }; return [x, R2(a.rev), R2(a.cost), R2(a.rev - a.cost)]; }), { num: [1, 2, 3] }) + '<div class="row">' + cur.ccs.map(x => '<button class="btn sm" data-ccrm="' + esc(x) + '">إزالة ' + esc(x) + '</button>').join(' ') + '</div>';
+    h += '<div class="row"><label>إضافة مركز تكلفة<select id="ccadd"><option value="">—</option>' + D.ccNames.filter(x => !cur.ccs.includes(x)).map(x => '<option value="' + esc(x) + '">' + esc(x) + '</option>').join('') + '</select></label></div>';
+    h += '<h4>المستخلصات / الفواتير (' + cur.inv.length + ')</h4>' + tbl(['التاريخ', 'رقم القيد', 'البيان', 'المبلغ شامل', 'قبل الضريبة', 'مركز التكلفة'], cur.inv.map(i => [i.date, i.no, i.ds, i.gross, i.ex, i.cc]), { num: [3, 4], limit: 500 });
+    h += '<h4>التحصيلات (' + cur.pays.length + ') وهي على العميل</h4>' + tbl(['التاريخ', 'رقم القيد', 'البيان', 'المبلغ'], cur.pays.map(p => [p.date, p.no, p.ds, p.amt]), { num: [3], limit: 500 });
+    h += '<div class="row"><button class="b g" id="pdx">تحميل Excel لهذا العميل</button></div>';
+    return h + '</div>';
+  }
+  function pdBind() {
+    const D = pdData(); const set = (k, v) => { const c = CS[PD.sel] = CS[PD.sel] || {}; if (v === '' || v === null) delete c[k]; else c[k] = v; saveC(); window.__render(); };
+    if ($('pdsel')) $('pdsel').onchange = e => { PD.sel = e.target.value; PD.note = ''; window.__render(); };
+    if ($('cv')) $('cv').onchange = e => set('value', e.target.value === '' ? '' : +e.target.value); if ($('cs')) $('cs').onchange = e => set('start', e.target.value.trim()); if ($('ce')) $('ce').onchange = e => set('end', e.target.value.trim()); if ($('cp')) $('cp').onchange = e => set('pct', e.target.value === '' ? '' : +e.target.value);
+    if ($('ccadd')) $('ccadd').onchange = e => { if (!e.target.value) return; const c = CS[PD.sel] = CS[PD.sel] || {}; c.ccs = (c.ccs || []).concat([e.target.value]); c.hide = (c.hide || []).filter(x => x !== e.target.value); saveC(); window.__render(); };
+    document.querySelectorAll('[data-ccrm]').forEach(b => b.onclick = () => { const c = CS[PD.sel] = CS[PD.sel] || {}; c.ccs = (c.ccs || []).filter(x => x !== b.dataset.ccrm); c.hide = (c.hide || []).concat([b.dataset.ccrm]); saveC(); window.__render(); });
+    if ($('pdexp')) $('pdexp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(CS, null, 1)], { type: 'application/json' })); a.download = 'contracts.json'; a.click(); };
+    if ($('pdimp')) $('pdimp').onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { Object.assign(CS, JSON.parse(await i.files[0].text())); saveC(); window.__render(); } catch (e) { H().toast('ملف غير صالح'); } }; i.click(); };
+    if ($('cpdf')) $('cpdf').onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.pdf'; i.onchange = async () => { try { const f = i.files[0]; pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob(['importScripts("https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js");'], { type: 'text/javascript' })); const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; let tx = ''; for (let p = 1; p <= Math.min(doc.numPages, 15); p++) tx += ' ' + (await (await doc.getPage(p)).getTextContent()).items.map(x => x.str).join(' '); const r = contractFromText(tx); if (!r.value && !r.start) { PD.note = 'لم أستطع استخراج قيمة أو تواريخ من الـ PDF (ربما صورة ممسوحة). أدخلها يدويًا.'; } else { const c = CS[PD.sel] = CS[PD.sel] || {}; if (r.value) c.value = r.value; if (r.start) c.start = r.start; if (r.end) c.end = r.end; saveC(); PD.note = 'استُخرج من ' + f.name + ': قيمة ' + (r.value || '—') + '، بداية ' + (r.start || '—') + '، نهاية ' + (r.end || '—') + '. راجعها وصححها.'; } window.__render(); } catch (e) { PD.note = 'تعذر قراءة الـ PDF: ' + e.message; window.__render(); } }; i.click(); };
+    if ($('pdx')) $('pdx').onclick = () => { const cur = D.rows.find(r => r.key === PD.sel); if (!cur) return; H().download([['الملخص', [['البند', 'القيمة'], ['العميل', cur.key], ['قيمة العقد', cur.value], ['مستخلصات قبل الضريبة', cur.billedEx], ['مستخلصات شامل', cur.billed], ['تحصيل', cur.collected], ['رصيد العميل', cur.balance], ['نسبة الإنجاز %', cur.pct], ['المتبقي من العقد', cur.remValue], ['تكلفة', cur.cost], ['ربح', cur.profit], ['بداية', cur.c.start || ''], ['نهاية', cur.c.end || '']], [26, 22]], ['المستخلصات', [['التاريخ', 'رقم القيد', 'البيان', 'شامل', 'قبل الضريبة', 'مركز التكلفة']].concat(cur.inv.map(i => [i.date, i.no, i.ds, i.gross, i.ex, i.cc])), [12, 12, 40, 14, 14, 20]], ['التحصيلات', [['التاريخ', 'رقم القيد', 'البيان', 'المبلغ']].concat(cur.pays.map(p => [p.date, p.no, p.ds, p.amt])), [12, 12, 40, 14]]], 'لوحة-' + String(cur.key).slice(0, 30).replace(/[\\/:*?"<>|]/g, '_') + '.xlsx'); };
+  }
+  function contractFromText(t) {
+    t = t.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\s+/g, ' '); const out = {};
+    const m = t.match(/(?:قيمة العقد|مبلغ العقد|إجمالي قيمة العقد|اجمالي قيمة العقد|إجمالي العقد|contract (?:value|sum|price|amount))[^0-9]{0,40}([\d][\d,]*(?:\.\d+)?)/i); if (m) out.value = +m[1].replace(/,/g, '');
+    const ds = []; const re = /(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})|(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/g; let x; while ((x = re.exec(t))) { ds.push(x[1] ? x[1] + '-' + x[2].padStart(2, '0') + '-' + x[3].padStart(2, '0') : x[6] + '-' + x[5].padStart(2, '0') + '-' + x[4].padStart(2, '0')); }
+    if (ds.length) { out.start = ds[0]; if (ds.length > 1) out.end = ds[ds.length - 1]; }
+    return out;
+  }
+  EXT.tabs.push(['projd', 'لوحة العميل / المشروع']); EXT.views.projd = pdView; EXT.binds.projd = pdBind; window.__PD = { CS, pdData, contractFromText };
 })();
