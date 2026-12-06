@@ -150,8 +150,7 @@
     const ca = bs.assetsCurrent.total, cl = bs.liabCurrent.total;
     const ratios = {
       'نسبة التداول (Current ratio)': cl ? ca / cl : null,
-      'نسبة التداول بعد استبعاد جاري الشركاء': cl ? (ca - partners) / cl : null,
-      'النسبة السريعة (Quick ratio)': cl ? (ca - inv - partners) / cl : null,
+      'النسبة السريعة (Quick ratio)': cl ? (ca - inv) / cl : null,
       'نسبة النقدية (Cash ratio)': cl ? cash / cl : null,
       'رأس المال العامل (Working capital)': ca - cl,
       'هامش مجمل الربح %': revenue ? gross / revenue * 100 : null,
@@ -175,7 +174,8 @@
     pf(ca && partners > 0.5 * ca, 'جاري الشركاء (' + Math.round(partners) + ') أكثر من نصف الأصول المتداولة: غالبًا رأس مال غير مسدد أو مسحوبات. هذا يضخم نسب التداول، فاستخدم النسبة بعد استبعاده.');
     pf(bs.liabLong.total < 0 || cl < 0, 'رصيد خصوم بالسالب (مدين) في ' + (cl < 0 ? 'الخصوم المتداولة' : 'الخصوم طويلة الأجل') + ': راجع الحسابات، قد تكون دفعات مقدمة لموردين أو أخطاء تصنيف.');
     pf(ap < 0, 'رصيد الموردين مدين (' + Math.round(ap) + '): دفعات مقدمة أو تصنيف حساب غير مورد.');
-    return { sanity, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, sellExp, opex, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['كود الحساب'].startsWith('4'), -1), cogs: sect('تكلفة المبيعات', r => r['كود الحساب'].startsWith('51'), 1), exp: sect('المصروفات', r => /^5[2-9]/.test(r['كود الحساب']), 1) } };
+    const mgmt = { 'نسبة التداول بعد استبعاد جاري الشركاء': cl ? (ca - partners) / cl : null, 'النسبة السريعة بعد استبعاد جاري الشركاء': cl ? (ca - inv - partners) / cl : null };
+    return { mgmt, sanity, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, sellExp, opex, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['كود الحساب'].startsWith('4'), -1), cogs: sect('تكلفة المبيعات', r => r['كود الحساب'].startsWith('51'), 1), exp: sect('المصروفات', r => /^5[2-9]/.test(r['كود الحساب']), 1) } };
   }
 
   // ---- 4. Clients / suppliers
