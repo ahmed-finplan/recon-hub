@@ -5,7 +5,7 @@
   const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmt = n => (n === null || n === undefined || n === '') ? '' : Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const S = { tab: 'home', ds: [], cur: 0, undo: [], recon: null, rsub: 'matched', cmp: null, f: {} };
-  const TABS = [['files', '١. الملفات وتجهيز البيانات'], ['recon', '٢. مطابقة البنك'], ['cmp', '٣. فروقات التقارير'], ['sup', '٤. الموردين ومراكز التكلفة'], ['dash', '٥. لوحة وتحليل مالي'], ['api', '٦. الربط (API / Power BI / Odoo / دفترة)'], ['bi', '٧. Power BI']];
+  const TABS = [['files', '١. الملفات وتجهيز البيانات'], ['recon', '٢. مطابقة الحسابات'], ['cmp', '٣. فروقات التقارير'], ['sup', '٤. الموردين ومراكز التكلفة'], ['dash', '٥. لوحة وتحليل مالي'], ['api', '٦. الربط (API / Power BI / Odoo / دفترة)'], ['bi', '٧. Power BI']];
 
   function toast(m) { const t = $('toast'); t.textContent = (window.I18N && I18N.en()) ? I18N.T(m) : m; t.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 3200); }
   function sel(id, opts, val, extra) { return '<select id="' + id + '" ' + (extra || '') + '>' + opts.map(o => { const v = Array.isArray(o) ? o[0] : o, t = Array.isArray(o) ? o[1] : o; return '<option value="' + esc(v) + '"' + (String(v) === String(val) ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>'; }
