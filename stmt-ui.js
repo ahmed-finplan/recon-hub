@@ -14,7 +14,7 @@
     const codes = acc.map(a => a.code); const kids = a => codes.filter(c => c !== a.code && c.startsWith(a.code)).length;
     const parents = acc.filter(a => (a.main || kids(a) > 0) && kids(a) >= 0).map(a => Object.assign({ n: kids(a) }, a));
     const pick = (re1, re2, dig) => { const ps = parents.filter(p => p.code[0] === dig && p.n > 0); const ex = ps.filter(p => re1.test(p.name)).sort((a, b) => a.code.length - b.code.length || b.n - a.n)[0]; return (ex || ps.filter(p => re2.test(p.name)).sort((a, b) => a.code.length - b.code.length || b.n - a.n)[0] || {}).code || ''; };
-    return { parents, cust: pick(/^(ال)?عملاء$/, /عملاء|مدينون|ذمم\s*مدين|receivable|customer/i, '1'), sup: pick(/^(ال)?موردون$/, /موردون|دائنون|ذمم\s*دائن|payable|supplier/i, '2') };
+    return { acc, parents, cust: pick(/^(ال)?عملاء$/, /عملاء|مدينون|ذمم\s*مدين|receivable|customer/i, '1'), sup: pick(/^(ال)?موردون$/, /موردون|دائنون|ذمم\s*دائن|payable|supplier/i, '2') };
   }
   function ensurePrefix() { const c = coaInfo(); ST.coa = c; if (c) { if (!ST.pcSet && c.cust) ST.pc = c.cust; if (!ST.psSet && c.sup) ST.ps = c.sup; } }
   function jds() { return (H().S.ds || []).find(d => ['التاريخ', 'كود الحساب', 'مدين', 'دائن'].every(h => d.headers.includes(h)) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد'))); }
@@ -99,7 +99,7 @@
     if ($('jx')) $('jx').onclick = exportX;
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__JSTCOA = () => { ensurePrefix(); return ST.coa ? { cust: ST.coa.cust, sup: ST.coa.sup } : null; }; window.__STMT = { build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
+  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__JSTCOA = () => { ensurePrefix(); return ST.coa ? { cust: ST.coa.cust, sup: ST.coa.sup, acc: ST.coa.acc, parents: ST.coa.parents } : null; }; window.__STMT = { build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
   // ---- Daftra trial balance (pulled) vs balances computed from the journal lines
   const TC = { to: '', all: false };
   function tbcView() {
@@ -340,7 +340,7 @@
   const GR = [['bank', 'البنوك'], ['cash', 'النقدية والخزائن'], ['custody', 'العهد'], ['cust', 'العملاء'], ['sup', 'الموردون'], ['all', 'كل الحسابات']];
   function accts() {
     const S0 = window.__STMT; if (!S0) return null; const D = S0.build('cust'); if (!D) return null; const c = (window.__JSTCOA && window.__JSTCOA()) || {};
-    const by = {}; D.L.forEach(l => { const k = l.code + ' - ' + l.acct; (by[k] = by[k] || []).push(l); });
+    const by = {}; D.L.forEach(l => { const k = l.code + ' - ' + l.acct; (by[k] = by[k] || []).push(l); }); const coaAcc = c.acc || []; const have = new Set(Object.keys(by).map(k => k.split(' - ')[0])); const pcodes = new Set((c.parents || []).map(p => p.code)); coaAcc.forEach(a => { if (!have.has(a.code) && !a.main && !pcodes.has(a.code)) by[a.code + ' - ' + a.name] = []; });
     const test = (code, name) => AS.grp === 'all' ? true : AS.grp === 'bank' ? /^1202/.test(code) || /بنك|مصرف/.test(name) : AS.grp === 'cash' ? /^1201/.test(code) || /نقد|خزين|صندوق/.test(name) : AS.grp === 'custody' ? /عهد/.test(name) : AS.grp === 'cust' ? (c.cust ? code.startsWith(c.cust) : /^1204/.test(code)) : (c.sup ? code.startsWith(c.sup) : /^2211/.test(code));
     const keys = Object.keys(by).filter(k => { const [code, ...n] = k.split(' - '); return test(code, n.join(' - ')) && (!AS.q || k.includes(AS.q)); }).sort();
     return { D, by, keys };
@@ -353,7 +353,7 @@
     const sums = A.keys.map(k => { const s = stmt(A.by[k], k.split(' - ')[0]); return { k, s }; });
     h += '<div class="card">' + tbl(['الحساب', 'رصيد أول المدة', 'مدين', 'دائن', 'الرصيد الختامي', 'عدد الحركات'], sums.map(x => [x.k, x.s.open, x.s.dr, x.s.cr, x.s.close, x.s.rows.length]), { num: [1, 2, 3, 4, 5] }) + '</div>';
     const sel = A.keys.includes(AS.sel) ? AS.sel : '';
-    h += '<div class="card"><select id="assel"><option value="">— اختر حسابًا لعرض كشفه —</option>' + A.keys.map(k => '<option' + (k === sel ? ' selected' : '') + '>' + esc(k) + '</option>').join('') + '</select>';
+    h += '<div class="card" style="border:2px solid #2563eb"><h4>📒 اختر الحساب من الدليل المحاسبي</h4><div class="hint">القائمة تضم حسابات الدليل المحاسبي حسب الفئة المختارة بالأعلى (بنوك، نقدية، عهد، عملاء، موردون، أو كل الحسابات). اكتب في خانة البحث لتضييقها ثم اختر الحساب.</div><select id="assel"><option value="">— اختر حسابًا لعرض كشفه —</option>' + A.keys.map(k => '<option' + (k === sel ? ' selected' : '') + '>' + esc(k) + '</option>').join('') + '</select>';
     if (sel) { const s = stmt(A.by[sel], sel.split(' - ')[0]); h += tbl(['التاريخ', 'رقم القيد', 'البيان', 'مركز التكلفة', 'مدين', 'دائن', 'الرصيد'], [['', '', 'رصيد أول المدة', '', '', '', s.open]].concat(s.rows.map(x => [x.l.date, x.l.no, x.l.ds, A.D.effCc(x.l), R2(x.l.dr), R2(x.l.cr), x.run])), { num: [4, 5, 6] }); }
     return h + '</div>';
   }
