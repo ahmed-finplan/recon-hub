@@ -8,6 +8,7 @@
     ['acct', 'notes', '📝', 'الإيضاحات وجدول الإهلاك', 'Notes & depreciation'],
     ['acct', 'cust', '👥', 'كشف العملاء', 'Customer statements'],
     ['acct', 'sup', '🏭', 'كشف الموردين', 'Supplier statements'],
+    ['flat', null, '🧹', 'تنظيف وتسطيح كشف العميل ومراكز التكلفة + محوري (الأسهل)', 'Clean, flatten and pivot customer statement + cost centers'],
     ['cclink', null, '🔗', 'ربط كشف العميل/المورد بمراكز التكلفة (جاهز)', 'Customer/supplier statement + cost centers (ready-made)'],
     ['merge', null, '🔗', 'ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)'],
     ['tbc', null, '⚖️', 'مقارنة ميزان دفترة بالقيود (فروقات الحسابات)', 'Daftra trial balance vs journals (per-account differences)'],
