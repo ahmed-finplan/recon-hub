@@ -22,6 +22,15 @@
   }
   const toCsv = rows => { const cols = []; rows.forEach(r => { for (const k in r) if (!cols.includes(k)) cols.push(k); }); const q = v => '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; return '\ufeff' + [cols.map(q).join(',')].concat(rows.map(r => cols.map(c => q(r[c])).join(','))).join('\n'); };
   const log = m => { if (ST.log.length && ST.log[ST.log.length - 1].startsWith('… ')) ST.log.pop(); ST.log.push(m); const l = document.getElementById('clog'); if (l) l.textContent = ST.log.join('\n'); };
+  // Convert Daftra's English flat fields to the Arabic export shapes the accounting tabs read (field names are matched loosely; unverified on real data)
+  function arabize(id, rows) {
+    const pk = (o, re) => { const k = Object.keys(o).find(x => re.test(x) && o[x] !== null && o[x] !== ''); return k ? o[k] : ''; };
+    if (id === 'coa') { const parents = new Set(rows.map(r => String(pk(r, /parent_?(account_)?id$/i))).filter(x => x && x !== '0')); return rows.map(r => { const idv = String(pk(r, /(^|\.)id$/)); return Object.assign({ 'كود الحساب': pk(r, /(^|\.)(code|account_code)$/i), 'اسم الحساب': pk(r, /(^|\.)(name|account_name)$/i), 'نوع الحساب': /credit/i.test(String(pk(r, /(^|\.)(type|nature|account_type)$/i))) ? 'دائن' : 'مدين', 'مستوى الحساب': parents.has(idv) ? 'حساب رئيسي' : 'حساب فرعي', 'مركز التكلفة': '' }, r); }); }
+    if (id === 'clients') return rows.map(r => Object.assign({ 'الكود': pk(r, /(client_number|(^|\.)code|(^|\.)number)$/i) || pk(r, /(^|\.)id$/), 'الاسم': pk(r, /business_name$|(^|\.)name$|first_name$/i), 'التصنيف': pk(r, /category/i), 'المنطقة': pk(r, /(^|\.)(state|city)$/i), 'العنوان': pk(r, /address1$|(^|\.)address$/i), 'الهاتف': pk(r, /phone1$|(^|\.)phone$/i), 'جوال': pk(r, /mobile/i), 'نوع العميل': pk(r, /type$/i), 'تفاصيل العميل الضريبية': pk(r, /tax|vat|commercial|bn_number/i), 'جهة حكومية': '' }, r));
+    if (id === 'suppliers') return rows.map(r => Object.assign({ 'الكود': pk(r, /(supplier_number|(^|\.)code|(^|\.)number)$/i) || pk(r, /(^|\.)id$/), 'الاسم': pk(r, /business_name$|(^|\.)name$|first_name$/i), 'الرقم الضريبي': pk(r, /tax|vat|commercial|bn_number/i), 'تعريف التسجيل': pk(r, /registration|commercial/i) || 'سجل تجاري', 'الهاتف': pk(r, /phone1$|(^|\.)phone$/i), 'العنوان': pk(r, /address1$|(^|\.)address$/i) }, r));
+    return rows;
+  }
+  window.__arabize = arabize; window.__toCsv = toCsv;
   async function pullTB(base, key) { // one call: level = deepest level returns every main account and account (the report is not paginated, max 3000 rows)
     const H0 = { headers: { apikey: key, Accept: 'application/json' } }, today = new Date().toISOString().slice(0, 10);
     const q = extra => base + '/reports/trial_balance_nets?date_from=2000-01-01&date_to=' + today + '&accounts_display=display_all_accounts' + extra;
@@ -61,7 +70,7 @@
         const pick = (o, re) => { const k = Object.keys(o).find(x => re.test(x)); return k ? o[k] : ''; };
         if (t.id === 'coa') all.forEach(r => { const id = pick(r, /(^|\.)id$/), nm = pick(r, /(^|\.)name$/), cd = pick(r, /(^|\.)code$/); if (id !== '') ST.maps.acc[id] = { name: nm, code: cd }; });
         if (t.id === 'treasuries') all.forEach(r => { const id = pick(r, /(^|\.)id$/), nm = pick(r, /(^|\.)name$/); if (id !== '') ST.maps.tre[id] = nm; });
-        let outRows = all;
+        let outRows = arabize(t.id, all);
         if (t.id === 'journals' && raw.length) { outRows = []; raw.forEach(j => { const J = j.Journal || j; (J.JournalTransaction || j.JournalTransaction || []).forEach(tx => { const a = ST.maps.acc[tx.journal_account_id] || {}; outRows.push({ 'التاريخ': J.date, 'رقم القيد': J.number, 'بيان القيد': J.description, 'معرف الحساب': tx.journal_account_id, 'الحساب': a.name || tx.journal_account_id, 'كود الحساب': a.code || '', 'مدين': +tx.debit || 0, 'دائن': +tx.credit || 0, 'بيان السطر': tx.description || '', 'مركز التكلفة': ccOf(tx) || ccOf(J), 'نوع المصدر': J.entity_type || '', 'رقم المصدر': J.entity_id || '' }); }); }); if (!outRows.length) outRows = all; }
         if (t.id === 'payments' && all.length) { ST.payRows = all; }
         ST.diag.push({ table: t.id, status: httpErr || (all.length ? 'OK' : 'EMPTY'), rows: all.length, outRows: outRows.length, columns: Object.keys(outRows[0] || {}).slice(0, 40), keys: lastKeys, pages: page, pageCount: pc, total });
