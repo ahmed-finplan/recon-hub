@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const H = () => window.__H, esc = s => H().esc(s), en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
-  const ST = { diag: [], maps: { acc: {}, tre: {} }, prog: 'daftra', sub: '', host: 'daftra.com', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, journals: 1, cost: 1 }, log: [], busy: false, cors: false };
+  const ST = { diag: [], maps: { acc: {}, tre: {} }, prog: 'daftra', sub: '', host: 'daftra.com', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, journals: 1 }, log: [], busy: false, cors: false };
   const DAFTRA = [
     { id: 'tb', ar: 'ميزان المراجعة (الأهم)', en: 'Trial balance (most important)', path: '/reports/trial_balance_nets', special: 'tb' },
     { id: 'coa', ar: 'دليل الحسابات', en: 'Chart of accounts', path: '/journal_accounts.json', paged: 'limit' },
@@ -11,9 +11,9 @@
     { id: 'invoices', ar: 'الفواتير', en: 'Invoices', path: '/invoices.json', paged: 'limit' },
     { id: 'payments', ar: 'مدفوعات الفواتير', en: 'Invoice payments', path: '/invoice_payments.json', paged: 'limit' },
     { id: 'treasuries', ar: 'الخزائن والبنوك', en: 'Treasuries / banks', path: '/treasuries.json', paged: 'limit' },
-    { id: 'journals', ar: 'قيود اليومية', en: 'Journals', path: '/journals.json', paged: 'limit' },
-    { id: 'cost', ar: 'مراكز التكلفة', en: 'Cost centers', path: '/cost_center/list/1.json', paged: 'per_page' }
+    { id: 'journals', ar: 'قيود اليومية', en: 'Journals', path: '/journals.json', paged: 'limit' }
   ];
+  const ccOf = o => { if (!o || typeof o !== 'object') return ''; for (const k in o) if (/cost_?cent|project|مشروع/i.test(k) && o[k] !== null && o[k] !== '' && typeof o[k] !== 'object') return o[k]; for (const k in o) if (/cost_?cent/i.test(k) && o[k] && typeof o[k] === 'object') return o[k].name || o[k].code || o[k].id || ''; return ''; };
   const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
   function flat(o, pre, out) { out = out || {}; for (const k in o) { const v = o[k], key = pre ? pre + '.' + k : k; if (isObj(v)) flat(v, key, out); else if (Array.isArray(v)) out[key] = v.length && isObj(v[0]) ? JSON.stringify(v) : v.join('; '); else out[key] = v; } return out; }
   function items(j) { // find the records array in a response of any shape
@@ -21,7 +21,7 @@
     for (const k of ['data', 'items', 'results', 'rows']) if (Array.isArray(j[k])) return j[k]; for (const k in j) if (Array.isArray(j[k])) return j[k]; for (const k in j) if (isObj(j[k])) { const r = items(j[k]); if (r.length) return r; } return [];
   }
   const toCsv = rows => { const cols = []; rows.forEach(r => { for (const k in r) if (!cols.includes(k)) cols.push(k); }); const q = v => '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"'; return '\ufeff' + [cols.map(q).join(',')].concat(rows.map(r => cols.map(c => q(r[c])).join(','))).join('\n'); };
-  const log = m => { ST.log.push(m); const l = document.getElementById('clog'); if (l) l.textContent = ST.log.join('\n'); };
+  const log = m => { if (ST.log.length && ST.log[ST.log.length - 1].startsWith('… ')) ST.log.pop(); ST.log.push(m); const l = document.getElementById('clog'); if (l) l.textContent = ST.log.join('\n'); };
   async function pullTB(base, key) { // one call: level = deepest level returns every main account and account (the report is not paginated, max 3000 rows)
     const H0 = { headers: { apikey: key, Accept: 'application/json' } }, today = new Date().toISOString().slice(0, 10);
     const q = extra => base + '/reports/trial_balance_nets?date_from=2000-01-01&date_to=' + today + '&accounts_display=display_all_accounts' + extra;
@@ -39,23 +39,32 @@
     try {
       for (const t of DAFTRA.filter(x => ST.sel[x.id])) {
         if (t.special === 'tb') { try { const rows = await pullTB(base, key); if (rows) { okAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-trial-balance.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + rows.length + ' ' + T('حساب (رئيسي وفرعي)', 'accounts (main and sub)')); } } catch (e) { ST.cors = true; log(t.en + ': ' + T('المتصفح منع الطلب (CORS أو الشبكة).', 'Blocked by the browser (CORS or network).')); break; } continue; }
-        let all = [], raw = [], page = 1, lastKeys = '', httpErr = '';
+        let all = [], raw = [], page = 1, lastKeys = '', httpErr = '', seen = new Set(), pc = 0, total = 0, dupStop = false;
+        const idOf = x => { if (isObj(x)) { if (x.id !== undefined) return 'i' + x.id; for (const k in x) if (isObj(x[k]) && x[k].id !== undefined) return k + x[k].id; } return JSON.stringify(x); };
+        const isCost = t.id === 'cost', hdr = { headers: { apikey: key, Accept: 'application/json' } };
         try {
-          for (; page <= 60; page++) {
-            const u = base + t.path + '?page=' + page + '&' + (t.paged === 'limit' ? 'limit=100' : 'per_page=100');
-            const r = await fetch(u, { headers: { apikey: key, Accept: 'application/json' } });
+          for (; page <= 200; page++) {
+            const u = (isCost ? base.replace(/\/api2$/, '/v2/api/entity') : base) + t.path + '?page=' + page + '&' + (t.paged === 'limit' ? 'limit=100' : 'per_page=100');
+            const r = await fetch(u, hdr);
             if (!r.ok) { httpErr = 'HTTP ' + r.status; log(t.en + ': HTTP ' + r.status + (r.status === 401 || r.status === 403 ? ' (key or permission)' : r.status === 404 ? ' (path not found: ' + t.path + ')' : '')); break; }
-            const jj = await r.json(); lastKeys = isObj(jj) ? Object.keys(jj).join(',') : 'array'; const its = items(jj); if (page === 1 && !its.length) log(t.en + ': ' + T('رد فارغ. مفاتيح الرد: ', 'empty response. Response keys: ') + lastKeys); const rows = its.map(x => flat(x)); if (!rows.length) break; raw = raw.concat(its); all = all.concat(rows); log(t.en + ' page ' + page + ': ' + rows.length); if (rows.length < 20) break;
+            const jj = await r.json(); lastKeys = isObj(jj) ? Object.keys(jj).join(',') : 'array'; const its = items(jj); if (page === 1 && !its.length) log(t.en + ': ' + T('رد فارغ. مفاتيح الرد: ', 'empty response. Response keys: ') + lastKeys);
+            const pg = isObj(jj) ? (jj.pagination || (isObj(jj.data) && jj.data.pagination) || jj.meta || null) : null; if (pg) { pc = +(pg.page_count || pg.pageCount || pg.last_page || pc) || pc; total = +(pg.total_results || pg.total || total) || total; }
+            let fresh = 0; its.forEach(x => { const k = idOf(x); if (seen.has(k)) return; seen.add(k); fresh++; raw.push(x); all.push(flat(x)); });
+            log('… ' + t.en + ': ' + T('صفحة ', 'page ') + page + (pc ? '/' + pc : '') + ' (' + all.length + (total ? '/' + total : '') + ')');
+            if (!its.length) break; if (!fresh) { dupStop = true; break; } if (pc && page >= pc) break; if (total && all.length >= total) break;
             await new Promise(r => setTimeout(r, 250));
           }
         } catch (e) { ST.cors = true; log(t.en + ': ' + T('المتصفح منع الطلب (CORS أو الشبكة).', 'Blocked by the browser (CORS or network).')); break; }
+        if (total && all.length !== total) log(t.en + ': ' + T('تنبيه: العدد المسحوب ', 'warning: pulled ') + all.length + T(' والإجمالي في الرد ', ' but the response total is ') + total);
+        if (ST.log.length && ST.log[ST.log.length - 1].startsWith('… ')) ST.log.pop();
+        if (dupStop) log(t.en + ': ' + T('توقف السحب لأن الصفحة تكررت (تم حذف المكرر).', 'stopped because a page repeated (duplicates removed).'));
         const pick = (o, re) => { const k = Object.keys(o).find(x => re.test(x)); return k ? o[k] : ''; };
         if (t.id === 'coa') all.forEach(r => { const id = pick(r, /(^|\.)id$/), nm = pick(r, /(^|\.)name$/), cd = pick(r, /(^|\.)code$/); if (id !== '') ST.maps.acc[id] = { name: nm, code: cd }; });
         if (t.id === 'treasuries') all.forEach(r => { const id = pick(r, /(^|\.)id$/), nm = pick(r, /(^|\.)name$/); if (id !== '') ST.maps.tre[id] = nm; });
         let outRows = all;
-        if (t.id === 'journals' && raw.length) { outRows = []; raw.forEach(j => { const J = j.Journal || j; (J.JournalTransaction || j.JournalTransaction || []).forEach(tx => { const a = ST.maps.acc[tx.journal_account_id] || {}; outRows.push({ 'التاريخ': J.date, 'رقم القيد': J.number, 'بيان القيد': J.description, 'معرف الحساب': tx.journal_account_id, 'الحساب': a.name || tx.journal_account_id, 'كود الحساب': a.code || '', 'مدين': +tx.debit || 0, 'دائن': +tx.credit || 0, 'بيان السطر': tx.description || '' }); }); }); if (!outRows.length) outRows = all; }
+        if (t.id === 'journals' && raw.length) { outRows = []; raw.forEach(j => { const J = j.Journal || j; (J.JournalTransaction || j.JournalTransaction || []).forEach(tx => { const a = ST.maps.acc[tx.journal_account_id] || {}; outRows.push({ 'التاريخ': J.date, 'رقم القيد': J.number, 'بيان القيد': J.description, 'معرف الحساب': tx.journal_account_id, 'الحساب': a.name || tx.journal_account_id, 'كود الحساب': a.code || '', 'مدين': +tx.debit || 0, 'دائن': +tx.credit || 0, 'بيان السطر': tx.description || '', 'مركز التكلفة': ccOf(tx) || ccOf(J), 'نوع المصدر': J.entity_type || '', 'رقم المصدر': J.entity_id || '' }); }); }); if (!outRows.length) outRows = all; }
         if (t.id === 'payments' && all.length) { ST.payRows = all; }
-        ST.diag.push({ table: t.id, status: httpErr || (all.length ? 'OK' : 'EMPTY'), rows: all.length, outRows: outRows.length, columns: Object.keys(outRows[0] || {}).slice(0, 40), keys: lastKeys });
+        ST.diag.push({ table: t.id, status: httpErr || (all.length ? 'OK' : 'EMPTY'), rows: all.length, outRows: outRows.length, columns: Object.keys(outRows[0] || {}).slice(0, 40), keys: lastKeys, pages: page, pageCount: pc, total });
         if (t.id === 'journals' && !outRows.length) log(T('القيود فشلت أو فارغة: سأحاول بناء حركات البنك من المدفوعات والخزائن.', 'Journals failed or empty: deriving bank lines from payments and treasuries.'));
         if (outRows.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(outRows)], 'daftra-' + t.id + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + outRows.length + ' ' + T('صف في المخزن المشترك', 'rows added to the shared store')); }
       }
