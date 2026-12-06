@@ -10,6 +10,7 @@
     ['acct', 'sup', '🏭', 'كشف الموردين', 'Supplier statements'],
     ['merge', null, '🔗', 'ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)'],
     ['tbc', null, '⚖️', 'مقارنة ميزان دفترة بالقيود (فروقات الحسابات)', 'Daftra trial balance vs journals (per-account differences)'],
+    ['projd', null, '📈', 'لوحة العميل / المشروع (عقد، مستخلصات، تحصيل، ربحية)', 'Customer / project dashboard (contract, billing, collections, profit)'],
     ['jst', null, '🧾', 'كشوف العملاء والموردين والتقرير المدمج', 'Customer & supplier statements, merged report'],
     ['acct', 'cc', '🏷️', 'تقرير مركز التكلفة', 'Cost-center report'],
     ['acct', 'proj', '🏗️', 'ربحية المشاريع', 'Project profitability'],
