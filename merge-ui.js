@@ -49,7 +49,7 @@
     let rows = out; if (M.type === 'rightanti') rows = B.rows.filter((r, j) => !usedB.has(j));
     return { heads, rows, matched, total: A.rows.length, unmatchedA: A.rows.length - matched, unmatchedB: B.rows.length - usedB.size, dupB: [...idx.values()].filter(x => x.length > 1).length };
   }
-  const sel = (id, ds, v) => '<select id="' + id + '">' + ds.map((d, i) => '<option value="' + i + '"' + (i === v ? ' selected' : '') + '>' + esc(d.name) + ' (' + d.rows.length + ')</option>').join('') + '</select>';
+  const sel = (id, ds, v) => '<select id="' + id + '">' + ds.map((d, i) => '<option value="' + i + '"' + (i === v ? ' selected' : '') + '>' + esc(nameOf(d)) + ' (' + d.rows.length + ')</option>').join('') + '</select>';
   const cols = (id, d, vals, n) => [0, 1, 2].slice(0, n).map(k => '<select data-c="' + id + k + '"><option value="">' + (k ? '(عمود إضافي اختياري)' : '') + '</option>' + d.heads.map((h, i) => '<option value="' + i + '"' + (vals[k] === i ? ' selected' : '') + '>' + esc(h) + '</option>').join('') + '</select>').join(' ');
 
   // ---- append (stack files with the same structure) and suggested join pairs
@@ -67,23 +67,48 @@
     h += '<div class="hint">الملفات التالية لها نفس الأعمدة تمامًا ويمكن إلحاقها. تُضاف عمود «المصدر» باسم الملف.</div>' + G.map((g, k) => '<div class="qs"><b>' + g.map(i => esc(M.ds[i].name)).join(' + ') + '</b> <span>' + g.reduce((t, i) => t + M.ds[i].rows.length, 0) + ' صف <button class="btn sm" data-ap="' + k + '">إلحاق وإضافة كجدول جديد</button></span></div>').join('') + '</div>';
     return h;
   }
+
+  const KINDS = [
+    [h => h.includes('الحساب الفرعي') && h.includes('نسبة'), 'تقرير مراكز التكلفة'],
+    [h => h.includes('رقم القيد') && (h.some(x => /معّ?رف|تحويل/.test(x)) || h.some(x => /موظف/.test(x))) && h.some(x => /الرصيد/.test(x)), 'تقرير كشف حساب العملاء'],
+    [h => ['التاريخ', 'كود الحساب', 'مدين', 'دائن'].every(x => h.includes(x)), 'تقرير قيود اليومية'],
+    [h => h.includes('الكود') && h.some(x => /الأرصدة/.test(x)), 'تقرير ميزان مراجعة أرصدة'],
+    [h => h.includes('مدين الفترة') || (h.includes('الكود') && h.includes('الاسم') && h.some(x => /^مدين/.test(x)) && h.some(x => /^دائن/.test(x)) && !h.includes('التاريخ')), 'تقرير ميزان مراجعة أرصدة'],
+    [h => h.includes('كود الحساب') && h.includes('اسم الحساب'), 'دليل الحسابات'],
+    [h => h.includes('نوع العميل') || h.includes('جهة حكومية'), 'بيانات العملاء'],
+    [h => h.includes('الرقم الضريبي') && h.some(x => /تعريف التسجيل/.test(x)), 'بيانات الموردين']
+  ];
+  const NK = [[/invoice_?pay|payments/i, 'مدفوعات الفواتير'], [/invoices/i, 'الفواتير'], [/treasur/i, 'الخزائن والبنوك'], [/product/i, 'المنتجات'], [/stock/i, 'حركات المخزون'], [/stores/i, 'المخازن'], [/expenses/i, 'المصروفات'], [/incomes/i, 'الإيرادات'], [/income-statement|isr/i, 'تقرير قائمة الدخل'], [/balance-sheet|bsr/i, 'تقرير الميزانية العمومية'], [/clients/i, 'بيانات العملاء'], [/suppliers/i, 'بيانات الموردين'], [/coa|journal_accounts/i, 'دليل الحسابات'], [/trial/i, 'تقرير ميزان مراجعة أرصدة'], [/journals/i, 'تقرير قيود اليومية']];
+  function kindOf(name, heads) { if (/مورد/.test(String(name)) && /كشف/.test(String(name))) return 'تقرير كشف حساب الموردين'; if (/ميزان/.test(String(name)) && /مجاميع/.test(String(name))) return 'تقرير ميزان مراجعة مجاميع وأرصدة'; const h = (heads || []).map(x => String(x).trim()); for (const k of KINDS) { try { if (k[0](h)) return k[1]; } catch (e) { } } for (const k of NK) if (k[0].test(String(name))) return k[1]; return ''; }
+  const nameOf = d => { const k = kindOf(d.name, d.heads || d.headers); return k ? k + ' — ' + d.name : d.name; };
+  window.__arKind = kindOf;
+  const PAIRS = [
+    ['تقرير ميزان مراجعة أرصدة', 'بيانات العملاء', 'الاسم ↔ الاسم'], ['تقرير ميزان مراجعة أرصدة', 'بيانات الموردين', 'الاسم ↔ الاسم'], ['تقرير ميزان مراجعة أرصدة', 'دليل الحسابات', 'الكود ↔ كود الحساب'],
+    ['تقرير قيود اليومية', 'دليل الحسابات', 'كود الحساب ↔ كود الحساب'], ['بيانات العملاء', 'الفواتير', 'الكود ↔ معرف العميل'], ['تقرير كشف حساب العملاء', 'تقرير مراكز التكلفة', 'لا يوجد عمود مشترك: الربط عبر اسم العميل واسم المشروع (زر التنظيف الجاهز)']
+  ];
+  function pairsCard() {
+    const ks = M.ds.map(d => kindOf(d.name, d.heads)).filter(Boolean); if (ks.length < 2) return '';
+    const ok = PAIRS.filter(p => ks.includes(p[0]) && ks.includes(p[1])); if (!ok.length) return '';
+    return '<div class="card" style="border:2px solid #16a34a"><h3>ما الذي يرتبط بماذا (حسب الملفات التي رفعتها)</h3>' + ok.map(p => '<div class="qs"><b>' + esc(p[0]) + ' ↔ ' + esc(p[1]) + '</b> <span>' + esc(p[2]) + '</span></div>').join('') + '</div>';
+  }
   function suggestCard() {
     if (M.ds.length < 2) return ''; const S = suggest(); let h = '<div class="card"><h3>٢. روابط مقترحة (أعمدة متشابهة القيم بين ملفاتك)</h3>';
     if (!S.length) return h + '<div class="hint">لم أجد أعمدة مشتركة القيم بوضوح. اختر الملفين والأعمدة يدويًا بالأسفل.</div></div>';
-    return h + '<div class="hint">اضغط رابطًا لضبط الدمج تلقائيًا ثم راجع النتيجة. لربط 3 أو 4 جداول: ادمج اثنين، اضغط «إضافة النتيجة كجدول جديد»، ثم اربط الناتج بالثالث.</div>' + S.map((o, k) => '<div class="qs"><b>' + esc(M.ds[o.a].name) + ' [' + esc(M.ds[o.a].heads[o.ca]) + '] ↔ ' + esc(M.ds[o.b].name) + ' [' + esc(M.ds[o.b].heads[o.cb]) + ']</b> <span>' + o.m + ' قيمة مشتركة (' + Math.round(o.r * 100) + '%) <button class="btn sm" data-sp="' + k + '">استخدم هذا الربط</button></span></div>').join('') + '</div>';
+    return h + '<div class="hint">اضغط رابطًا لضبط الدمج تلقائيًا ثم راجع النتيجة. لربط 3 أو 4 جداول: ادمج اثنين، اضغط «إضافة النتيجة كجدول جديد»، ثم اربط الناتج بالثالث.</div>' + S.map((o, k) => '<div class="qs"><b>' + esc(nameOf(M.ds[o.a])) + ' [' + esc(M.ds[o.a].heads[o.ca]) + '] ↔ ' + esc(nameOf(M.ds[o.b])) + ' [' + esc(M.ds[o.b].heads[o.cb]) + ']</b> <span>' + o.m + ' قيمة مشتركة (' + Math.round(o.r * 100) + '%) <button class="btn sm" data-sp="' + k + '">استخدم هذا الربط</button></span></div>').join('') + '</div>';
   }
   function view() {
     let h = '<div class="card"><h3>دمج وربط الملفات (مثل Merge Queries في Power Query)</h3><div class="hint">ارفع أي ملفات CSV أو Excel (كل ورقة تظهر كجدول مستقل). اختر الملفين وعمود الربط (حتى 3 أعمدة)، ونوع الدمج، وشاهد النتيجة ثم حمّلها. النتيجة يمكن إضافتها كجدول جديد لدمجها مع ملف ثالث. كل شيء داخل المتصفح.</div><div class="drop" id="mdrop">اسحب الملفات هنا أو اضغط للاختيار</div><input type="file" id="mfi" multiple accept=".csv,.txt,.xls,.xlsx" hidden></div>';
     h = '<div class="card" style="border:2px solid #16a34a"><h3>الأسهل: ربط جاهز بدون اختيار أعمدة</h3><div class="row"><button class="btn big" data-goto="flat">تنظيف الكشفين الخام وربطهما (كشف حساب العميل + تقرير مراكز التكلفة) + محوري</button><button class="btn big" data-goto="cclink">كشف العميل / المورد + مراكز التكلفة (مجمّع بالعميل وبنود المصروفات)</button></div></div>' + h;
-    h += appendCard() + suggestCard();
+    h += pairsCard() + appendCard() + suggestCard();
     if (M.ds.length < 2) return h + '<div class="card">' + (M.ds.length ? 'ملف واحد محمّل: ' + esc(M.ds[0].name) + '. ارفع ملفًا ثانيًا للدمج.' : 'لم يتم رفع ملفات بعد.') + '</div>';
     const A = M.ds[M.L], B = M.ds[M.R];
-    h += '<div class="card"><h3>الجداول المحمّلة</h3>' + M.ds.map((d, i) => '<div class="qs"><i>' + (i + 1) + '</i><b>' + esc(d.name) + '</b><span>' + d.rows.length + ' صف، ' + d.heads.length + ' عمود. صف العناوين رقم <input type="number" min="1" data-hr="' + i + '" value="' + (d.hr + 1) + '" style="width:60px"> <button class="btn sm" data-rm="' + i + '">حذف</button></span></div>').join('') + '</div>';
+    h += '<div class="card"><h3>الجداول المحمّلة</h3>' + M.ds.map((d, i) => '<div class="qs"><i>' + (i + 1) + '</i><b>' + esc(nameOf(d)) + '</b><span>' + d.rows.length + ' صف، ' + d.heads.length + ' عمود. صف العناوين رقم <input type="number" min="1" data-hr="' + i + '" value="' + (d.hr + 1) + '" style="width:60px"> <button class="btn sm" data-rm="' + i + '">حذف</button></span></div>').join('') + '</div>';
     h += '<div class="card"><div class="grid2"><div><label>الجدول الأول (الأساس)</label>' + sel('mL', M.ds, M.L) + '<br><label>عمود الربط</label><br>' + cols('l', A, M.lk, 3) + '</div><div><label>الجدول الثاني</label>' + sel('mR', M.ds, M.R) + '<br><label>عمود الربط</label><br>' + cols('r', B, M.rk, 3) + '</div></div>';
     h += '<div style="margin-top:8px"><label>نوع الدمج</label> <select id="mT">' + TYPES.map(t => '<option value="' + t[0] + '"' + (M.type === t[0] ? ' selected' : '') + '>' + t[1] + '</option>').join('') + '</select></div>';
     h += '<div style="margin-top:8px">تنظيف قيمة الربط قبل المقارنة: <label><input type="checkbox" id="mtr"' + (M.trim ? ' checked' : '') + '> حذف المسافات</label> <label><input type="checkbox" id="mci"' + (M.ci ? ' checked' : '') + '> تجاهل حالة الأحرف</label> <label><input type="checkbox" id="mz"' + (M.zeros ? ' checked' : '') + '> تجاهل الأصفار البادئة (0004 = 4)</label> <label><input type="checkbox" id="mn"' + (M.num ? ' checked' : '') + '> توحيد الأرقام العشرية</label></div></div>';
     const R = run(); M.res = R;
     if (R) {
+      if (R.total && (R.matched === 0 || R.matched / R.total < 0.05)) h += '<div class="card" style="border:2px solid #dc2626;background:#fef2f2"><b>تنبيه: لا يوجد تطابق تقريبًا (' + R.matched + ' من ' + R.total + ').</b> غالبًا الملفان لا يشتركان في هذا العمود (مثلاً مراكز التكلفة مع العملاء). جرّب عمودًا آخر، أو استخدم الأزرار الجاهزة في أعلى الصفحة: تنظيف كشف العميل ومراكز التكلفة، أو كشف العميل/المورد + مراكز التكلفة. ربط مراكز التكلفة يكون عبر اسم المشروع أو العميل وليس عبر الكود.</div>';
       h += '<div class="kpis"><div class="kpi"><small>صفوف النتيجة</small><div>' + R.rows.length + '</div></div><div class="kpi ok"><small>صفوف الأول لها مطابق</small><div>' + R.matched + ' / ' + R.total + '</div></div><div class="kpi ' + (R.unmatchedA ? 'bad' : '') + '"><small>الأول بلا مطابق</small><div>' + R.unmatchedA + '</div></div><div class="kpi ' + (R.unmatchedB ? 'bad' : '') + '"><small>الثاني بلا مطابق</small><div>' + R.unmatchedB + '</div></div><div class="kpi"><small>مفاتيح مكررة في الثاني</small><div>' + R.dupB + '</div></div></div>';
       h += '<div class="card"><h3>معاينة النتيجة</h3><div class="tbl"><table><thead><tr>' + R.heads.map(x => '<th>' + esc(x) + '</th>').join('') + '</tr></thead><tbody>' + R.rows.slice(0, 50).map(r => '<tr>' + r.map(v => '<td>' + esc(typeof v === 'number' ? Math.round(v * 100) / 100 : v) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div><div class="hint">تظهر أول 50 صفًا من ' + R.rows.length + '. التحميل يحتوي كل الصفوف.</div><div style="margin-top:8px"><button class="btn" id="mx">تحميل Excel</button> <button class="btn" id="mc">تحميل CSV</button> <button class="btn" id="ma">إضافة النتيجة كجدول جديد</button></div></div>';
     }
