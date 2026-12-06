@@ -14,8 +14,9 @@
     if (loaded.length) h += '<div class="chips">' + loaded.map((f, i) => '<span class="chip">' + (f.state === 'err' ? '⚠ ' : '✓ ') + H().esc(f.name) + (kindName(f.name) ? ' · ' + H().esc(kindName(f.name)) : '') + '</span>').join('') + ' <button class="btn sm" id="gclr">' + T('مسح الكل', 'Clear all') + '</button></div>';
     else h += '<div class="hint">' + T('لا توجد ملفات بعد. كل التبويبات تقرأ من هنا.', 'No files yet. Every tab reads from here.') + '</div>';
     h += '</details>';
-    bar.innerHTML = h; const d = bar.querySelector('details'); d.ontoggle = () => { open = d.open; };
+    bar.innerHTML = '<div class="row"><button class="btn big" id="glink">🔗 ' + T('ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)') + '</button></div>' + h; const d = bar.querySelector('details'); d.ontoggle = () => { open = d.open; };
     const dz = document.getElementById('gdrop'), fi = document.getElementById('gfi');
+    const gl = document.getElementById('glink'); if (gl) gl.onclick = () => { H().S.tab = 'merge'; window.__render(); window.scrollTo(0, 0); };
     dz.onclick = () => fi.click(); fi.onchange = () => { intake([...fi.files]); fi.value = ''; };
     dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); intake([...e.dataTransfer.files]); };
     const c = document.getElementById('gclr'); if (c) c.onclick = () => { loaded.length = 0; const ST2 = window.__ACCT; ST2.files = []; ST2.built = null; ST2.mq = null; window.__MERGE.ds = []; H().S.ds = []; H().S.recon = null; H().S.cur = 0; paint(); window.__render(); };
