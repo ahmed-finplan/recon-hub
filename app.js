@@ -208,7 +208,7 @@
     h += step(2, 'ارفع ' + TY[1] + ' (من الطرف الآخر) واختره');
     if (bi === undefined) return h + '<div class="hint" style="color:#b45309;font-size:15px">ارفع ' + TY[1] + ' (Excel أو CSV أو PDF نصي) من شريط "البيانات المحمّلة" أعلى الصفحة. لم أجد ملفًا مناسبًا بين الملفات المحمّلة، والجداول المسحوبة من البرنامج (دليل الحسابات، الموردين، المدفوعات...) ليست كشف حساب. <button class="b g" id="demo2">جرّب بيانات تجريبية</button></div></div>';
     h += '<div class="row"><label>الملف' + sel('bi', candB.map(i => [i, S.ds[i].name]), bi) + '</label></div>';
-    const bmU = Object.assign({}, C.autoMap(S.ds[bi].headers)); FIELDS.forEach(f => { const v = S.f['b_' + f[0]]; if (v !== undefined) { if (v === '' || v === null) delete bmU[f[0]]; else bmU[f[0]] = +v; } });
+    const bmU = Object.assign({}, C.autoMap(S.ds[bi].headers)); if (bmU.debit !== undefined || bmU.credit !== undefined) delete bmU.type; FIELDS.forEach(f => { const v = S.f['b_' + f[0]]; if (v !== undefined) { if (v === '' || v === null) delete bmU[f[0]]; else bmU[f[0]] = +v; } });
     { const hd = S.ds[bi].headers, nmc = k => bmU[k] !== undefined ? '<b>' + esc(String(hd[bmU[k]])) + '</b>' : '<span style="color:#b91c1c">لم يُحدد</span>'; let np = []; try { np = C.normalize(S.ds[bi], bmU, { debitIsIn: false }); } catch (e) { }
       const dep = np.filter(x => x.amt > 0), wd = np.filter(x => x.amt < 0), sm = a => a.reduce((t, x) => t + x.amt, 0), ds = np.map(x => x.date).filter(Boolean).sort();
       h += '<div class="hint" style="background:#f1f5ff;padding:8px;border-radius:8px"><b>ما فهمته من الكشف:</b> التاريخ: ' + nmc('date') + ' | السحب/المدين: ' + nmc('debit') + ' | الإيداع/الدائن: ' + nmc('credit') + (bmU.amount !== undefined ? ' | مبلغ واحد بإشارة: ' + nmc('amount') : '') + '<br>حركات مقروءة: <b>' + np.length + '</b> من ' + S.ds[bi].rows.length + ' صفًا | إيداعات: <b>' + dep.length + '</b> بإجمالي <b>' + fmt(sm(dep)) + '</b> | سحوبات: <b>' + wd.length + '</b> بإجمالي <b>' + fmt(-sm(wd)) + '</b> | الصافي: <b>' + fmt(sm(np)) + '</b>' + (ds.length ? ' | من ' + ds[0] + ' إلى ' + ds[ds.length - 1] : '') + '</div>' +
@@ -273,7 +273,7 @@
     if (!$('run')) return;
     $('run').onclick = () => {
       const bd = S.ds[+$('bi').value]; let ld = S.ds[+$('li').value]; if (+$('bi').value === +$('li').value) return toast('اختر دفتر/قيود البرنامج في الجانب الثاني (غير كشف البنك).'); const lj2 = acctCol(ld); if (lj2 >= 0 && $('la')) { S.f.la = $('la').value; ld = Object.assign({}, ld, { rows: ld.rows.filter(r => String(r[lj2]) === S.f.la) }); } S.f.bi = +$('bi').value; S.f.li = +$('li').value;
-      const bm = readMap('b_'), lm = readMap('l_'); S.f.td = +$('td').value; S.f.ta = +$('ta').value;
+      const bm = readMap('b_'), lm = readMap('l_'); { const at = C.autoMap(bd.headers); if (at.type !== undefined && bm.debit === undefined && bm.credit === undefined) bm.type = at.type; } S.f.td = +$('td').value; S.f.ta = +$('ta').value;
       if (bm.date === undefined || lm.date === undefined || (bm.debit === undefined && bm.credit === undefined && bm.amount === undefined) || (lm.debit === undefined && lm.credit === undefined && lm.amount === undefined)) return toast('حدد عمود التاريخ وأعمدة المبلغ في الملفين');
       const bank = C.normalize(bd, bm, { debitIsIn: false }), led = C.normalize(ld, lm, { debitIsIn: $('dir').value === 'in' });
       if (!bank.length || !led.length) return toast('ما لقيت حركات صالحة. راجع الأعمدة وصف العناوين.');
