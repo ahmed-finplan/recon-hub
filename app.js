@@ -194,9 +194,26 @@
   }
   function acctCol(d) { if (!d) return -1; return d.headers.findIndex((h, j) => /account|حساب|treasury|خزينة/i.test(String(h)) && !/code|كود|رقم|معرف|id$/i.test(String(h)) && new Set(d.rows.slice(0, 3000).map(r => r[j])).size > 1 && new Set(d.rows.slice(0, 20000).map(r => r[j])).size < (/^(الحساب|account)$/i.test(String(h)) ? 6000 : 400)); }
   function acctVals(d, j) { const set = [...new Set(d.rows.map(r => String(r[j])).filter(Boolean))].sort(); const bank = set.filter(x => /بنك|bank|راجحي|أهلي|الاهلي|الأهلي|الإنماء|inma/i.test(x)); return bank.concat(set.filter(x => !bank.includes(x))); }
-  const TYPES = { bank: ['البنك', 'كشف حساب البنك', 'حساب البنك في Daftra', /^1201/, /بنك|bank|راجحي|أهلي|الاهلي|الأهلي|الإنماء|inma/i], supp: ['مورد', 'كشف حساب المورد', 'حساب المورد في Daftra', /^2211/, null], cust: ['عميل', 'كشف حساب العميل', 'حساب العميل في Daftra', /^12041/, null] };
-  function acctByType(d, j, ty) { const cj = d.headers.findIndex(h => /^(كود الحساب|code|account code)$/i.test(String(h))); const T0 = TYPES[ty]; const m = new Map(); d.rows.forEach(r => { const nm = String(r[j] === undefined ? '' : r[j]); if (!nm) return; const cd = cj >= 0 ? String(r[cj]) : ''; if (!m.has(nm)) m.set(nm, cd); });
-    let out = [...m.entries()].filter(([nm, cd]) => cj >= 0 ? T0[3].test(cd) : (T0[4] ? T0[4].test(nm) : true)).map(x => x[0]).sort(); if (!out.length) out = [...m.keys()].sort(); if (ty === 'bank') { const rk = n => /بنك|مصرف|bank|راجحي|أهلي|الاهلي|الأهلي|إنماء|الانماء|الرياض|inma|riyad|snb|samba|alinma/i.test(n) ? 0 : /صندوق|نقد|خزين|cash/i.test(n) ? 2 : 1; out.sort((a, b) => rk(a) - rk(b) || a.localeCompare(b)); } return out; }
+  const TYPES = { bank: ['البنك', 'كشف حساب البنك', 'حساب البنك (اكتب للبحث)', /^120[12]/, /بنك|bank|راجحي|أهلي|الاهلي|الأهلي|الإنماء|inma/i], supp: ['مورد', 'كشف حساب المورد', 'حساب المورد (اكتب اسمه للبحث)', /^2211/, null], cust: ['عميل', 'كشف حساب العميل', 'حساب العميل (اكتب اسمه للبحث)', /^12041/, null] };
+  function acctByType(d, j, ty) { // ALL accounts that have journal lines; likely ones for the chosen type first
+    const cj = d.headers.findIndex(h => /^(كود الحساب|code|account code)$/i.test(String(h))); const T0 = TYPES[ty]; const m = new Map();
+    d.rows.forEach(r => { const nm = String(r[j] === undefined ? '' : r[j]); if (!nm) return; const cd = cj >= 0 ? String(r[cj]) : ''; if (!m.has(nm)) m.set(nm, cd); });
+    const rk = (nm, cd) => { if (ty === 'bank') { if (/بنك|مصرف|bank|راجحي|أهلي|الاهلي|الأهلي|إنماء|الانماء|الرياض|inma|riyad|snb|samba|alinma/i.test(nm)) return 0; if (/^1202/.test(cd)) return 0; if (/^1201/.test(cd) || /صندوق|نقد|خزين|cash/i.test(nm)) return 1; return 2; } return (cd && T0[3].test(cd)) || (T0[4] && T0[4].test(nm)) ? 0 : 2; };
+    ACCODE = {}; m.forEach((cd, nm) => { ACCODE[nm] = cd; });
+    return [...m.entries()].sort((x, y) => rk(x[0], x[1]) - rk(y[0], y[1]) || String(x[1]).localeCompare(String(y[1])) || x[0].localeCompare(y[0])).map(x => x[0]);
+  }
+  let ACCODE = {}; const acLbl = nm => (ACCODE[nm] ? ACCODE[nm] + ' - ' : '') + nm;
+  const LBL2NM = v => { v = String(v).trim(); if (v in ACCODE) return v; const hit = Object.keys(ACCODE).find(n => acLbl(n) === v); return hit === undefined ? null : hit; };
+  const SUGC = {};
+  function suggestAccts(Ld, lj, bank, lmU) { // score every account by daily-total overlap with the statement (either sign)
+    const key = Ld.name + '|' + Ld.rows.length + '|' + bank.length; if (SUGC[key]) return SUGC[key];
+    const dm = (arr, sg) => { const m = {}; arr.forEach(x => { m[x.date] = (m[x.date] || 0) + sg * x.amt; }); return m; };
+    const bmap = dm(bank, 1), bks = Object.keys(bmap); let all = []; try { all = C.normalize(Ld, lmU, { debitIsIn: true }); } catch (e) { }
+    const by = {}; all.forEach(x => { const nm = String(Ld.rows[x.i][lj]); (by[nm] = by[nm] || []).push(x); });
+    const sc = (a, sg) => { const lm = dm(a, sg); let ok = 0; bks.forEach(k => { if (Math.abs(bmap[k] - (lm[k] || 0)) < 0.01) ok++; }); return bks.length ? ok / bks.length : 0; };
+    const out = Object.entries(by).map(([nm, a]) => { const ld = new Set(a.map(x => x.date)); const ov = bks.filter(k => ld.has(k)).length; return [nm, Math.max(sc(a, 1), sc(a, -1)), ov, a.length]; }).sort((x, y) => y[1] - x[1] || y[2] - x[2]).slice(0, 3);
+    return SUGC[key] = out;
+  }
   function mapUI2(prefix, d, bank) {
     const m = d ? C.autoMap(d.headers) : {};
     return FIELDS.filter(f => !(bank && (f[0] === 'supplier' || f[0] === 'cc'))).map(f => { const key = prefix + f[0]; const cur = S.f[key] !== undefined ? S.f[key] : (m[f[0]] !== undefined ? m[f[0]] : ''); return '<label>' + f[1] + sel(key, colOptsRec(d, true), cur) + '</label>'; }).join('');
@@ -218,10 +235,11 @@
     h += step(3, 'اختر ' + TY[2] + ' من دليل الحسابات');
     if (li === undefined) return h + '<div class="hint" style="color:#b45309;font-size:15px">لا توجد قيود يومية محمّلة. افتح تبويب "ربط مباشر بالبرنامج (API)" واسحب القيود (Journals)، أو ارفع تقرير دفتر/كشف حساب البنك من البرنامج. المدفوعات والخزائن وحدها لا تكفي للمطابقة.</div></div>';
     const lj = acctCol(S.ds[li]), lv = lj >= 0 ? acctByType(S.ds[li], lj, ty) : [], laCur = S.f.la !== undefined && lv.includes(S.f.la) ? S.f.la : lv[0];
-    h += '<div class="row"><label>مصدر القيود (دفتر Daftra)' + sel('li', D.ledC.map(i => [i, S.ds[i].name]), li) + '</label>' + (lj >= 0 ? '<label>' + TY[2] + sel('la', lv.map(x => [x, x]), laCur) + '</label>' : '') + '</div>';
+    h += '<div class="row"><label>مصدر القيود (دفتر Daftra)' + sel('li', D.ledC.map(i => [i, S.ds[i].name]), li) + '</label>' + (lj >= 0 ? '<label>' + TY[2] + '<input type="text" id="la" list="lalist" autocomplete="off" value="' + esc(acLbl(laCur)) + '" placeholder="اكتب جزءًا من الاسم أو الكود" style="min-width:240px"><datalist id="lalist">' + lv.map(x => '<option value="' + esc(acLbl(x)) + '"></option>').join('') + '</datalist></label>' : '') + '</div>';
     if (lj >= 0) { const Ld = S.ds[li], lmU = C.autoMap(Ld.headers); const cur = S.f.la !== undefined && lv.includes(S.f.la) ? S.f.la : laCur; const rowsA = Ld.rows.filter(r => String(r[lj]) === cur); let ln = []; try { ln = C.normalize(Object.assign({}, Ld, { rows: rowsA }), lmU, { debitIsIn: true }); } catch (e) { } const dd = ln.map(x => x.date).filter(Boolean).sort();
       h += '<div class="hint" style="background:#f1f5ff;padding:8px;border-radius:8px"><b>قيود الدفتر لهذا الحساب:</b> ' + esc(cur || '') + ' | صفوف: <b>' + rowsA.length + '</b> | حركات مقروءة: <b>' + ln.length + '</b>' + (dd.length ? ' | من ' + dd[0] + ' إلى ' + dd[dd.length - 1] : '') + '</div>';
       if (!ln.length) { const cnt = {}; Ld.rows.forEach(r => { const k = String(r[lj]); cnt[k] = (cnt[k] || 0) + 1; }); const top = Object.entries(cnt).sort((x, y) => y[1] - x[1]).slice(0, 6).map(x => esc(x[0]) + ' (' + x[1] + ')').join(' ، '); h += '<div class="hint" style="color:#b91c1c;font-size:15px">⚠ لا توجد قيود مقروءة لهذا الحساب. اختر حسابًا آخر. الحسابات الأكثر حركة في القيود المحمّلة: ' + top + '</div>'; } }
+    if (lj >= 0 && ty === 'bank') { let np2 = []; try { np2 = C.normalize(S.ds[bi], bmU, { debitIsIn: false }); } catch (e) { } if (np2.length) { const sg = suggestAccts(S.ds[li], lj, np2, C.autoMap(S.ds[li].headers)); if (sg.length) h += '<div class="hint" style="background:#fff7e0;padding:8px;border-radius:8px"><b>أقرب الحسابات لحركة كشفك (حسب إجماليات الأيام):</b><br>' + sg.map(x => '<button class="b" data-sg="' + esc(x[0]) + '">' + esc(acLbl(x[0])) + ' (' + Math.round(x[1] * 100) + '% أيام متطابقة، ' + x[2] + ' يوم مشترك، ' + x[3] + ' قيد)</button>').join(' ') + '</div>'; } }
     h += step(4, 'شغّل المطابقة') + '<div class="row"><button class="b g" id="run">شغّل المطابقة</button></div>';
     const bm = C.autoMap(S.ds[bi].headers), lm = C.autoMap(S.ds[li].headers); const okm = m => m.date !== undefined && (m.debit !== undefined || m.credit !== undefined || m.amount !== undefined);
     h += '<details' + (okm(bm) && okm(lm) ? '' : ' open') + '><summary>إعدادات متقدمة (الأعمدة والسماحيات)' + (okm(bm) && okm(lm) ? ' ✓ تم تحديد الأعمدة تلقائيًا' : ' ⚠ راجع الأعمدة') + '</summary><div class="grid2"><div><b>كشف البنك</b><div class="row" id="bmap">' + mapUI2('b_', S.ds[bi], true) + '</div></div><div><b>دفتر البرنامج</b><div class="row" id="lmap">' + mapUI2('l_', S.ds[li], false) + '</div></div></div>' +
@@ -268,11 +286,12 @@
     const d2 = $('demo2'); document.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { S.f.rtype = b.dataset.rt; delete S.f.bi; delete S.f.la; S.recon = null; render(); }); if (d2) { d2.onclick = loadDemo; return; }
     document.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => { S.f.rtype = b.dataset.rt; delete S.f.bi; delete S.f.la; S.recon = null; render(); });
     if (!$('bi')) return;
-    if ($('la')) $('la').onchange = e => { S.f.la = e.target.value; };
+    if ($('la')) $('la').onchange = e => { const nm = LBL2NM(e.target.value); if (nm !== null) { S.f.la = nm; render(); } else toast('اختر حسابًا من القائمة المقترحة'); };
+    document.querySelectorAll('[data-sg]').forEach(b => b.onclick = () => { S.f.la = b.dataset.sg; render(); });
     ['bi', 'li'].forEach(id => $(id) && ($(id).onchange = e => { S.f[id] = +e.target.value; FIELDS.forEach(f => { delete S.f['b_' + f[0]]; delete S.f['l_' + f[0]]; }); render(); }));
     if (!$('run')) return;
     $('run').onclick = () => {
-      const bd = S.ds[+$('bi').value]; let ld = S.ds[+$('li').value]; if (+$('bi').value === +$('li').value) return toast('اختر دفتر/قيود البرنامج في الجانب الثاني (غير كشف البنك).'); const lj2 = acctCol(ld); if (lj2 >= 0 && $('la')) { S.f.la = $('la').value; ld = Object.assign({}, ld, { rows: ld.rows.filter(r => String(r[lj2]) === S.f.la) }); } S.f.bi = +$('bi').value; S.f.li = +$('li').value;
+      const bd = S.ds[+$('bi').value]; let ld = S.ds[+$('li').value]; if (+$('bi').value === +$('li').value) return toast('اختر دفتر/قيود البرنامج في الجانب الثاني (غير كشف البنك).'); const lj2 = acctCol(ld); if (lj2 >= 0 && $('la')) { const lnm = LBL2NM($('la').value); if (lnm === null) return toast('اختر الحساب من القائمة المقترحة (اكتب جزءًا من اسمه).'); S.f.la = lnm; ld = Object.assign({}, ld, { rows: ld.rows.filter(r => String(r[lj2]) === S.f.la) }); } S.f.bi = +$('bi').value; S.f.li = +$('li').value;
       const bm = readMap('b_'), lm = readMap('l_'); { const at = C.autoMap(bd.headers); if (at.type !== undefined && bm.debit === undefined && bm.credit === undefined) bm.type = at.type; } S.f.td = +$('td').value; S.f.ta = +$('ta').value;
       if (bm.date === undefined || lm.date === undefined || (bm.debit === undefined && bm.credit === undefined && bm.amount === undefined) || (lm.debit === undefined && lm.credit === undefined && lm.amount === undefined)) return toast('حدد عمود التاريخ وأعمدة المبلغ في الملفين');
       const bank = C.normalize(bd, bm, { debitIsIn: false }), led = C.normalize(ld, lm, { debitIsIn: $('dir').value === 'in' });
