@@ -99,7 +99,7 @@
     if ($('jx')) $('jx').onclick = exportX;
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__STMT = { build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
+  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__JSTCOA = () => { ensurePrefix(); return ST.coa ? { cust: ST.coa.cust, sup: ST.coa.sup } : null; }; window.__STMT = { build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
   // ---- Daftra trial balance (pulled) vs balances computed from the journal lines
   const TC = { to: '', all: false };
   function tbcView() {
@@ -330,4 +330,42 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['flat', 'تنظيف وتسطيح + محوري']); EXT.views.flat = view; EXT.binds.flat = bind; window.__FLAT = { data, flatStmt, flatCost };
+})();
+
+// ===== account statements for any account (bank, cash, custody, customers, suppliers...) built locally from journal lines =====
+(function () {
+  const H = () => window.__H, $ = id => document.getElementById(id), esc = s => H().esc(s), tbl = (a, b, c) => H().tbl(a, b, c), fmt = n => H().fmt(n);
+  const R2 = x => Math.round((+x + Number.EPSILON) * 100) / 100;
+  const AS = { grp: 'bank', q: '', sel: '', from: '', to: '' };
+  const GR = [['bank', 'البنوك'], ['cash', 'النقدية والخزائن'], ['custody', 'العهد'], ['cust', 'العملاء'], ['sup', 'الموردون'], ['all', 'كل الحسابات']];
+  function accts() {
+    const S0 = window.__STMT; if (!S0) return null; const D = S0.build('cust'); if (!D) return null; const c = (window.__JSTCOA && window.__JSTCOA()) || {};
+    const by = {}; D.L.forEach(l => { const k = l.code + ' - ' + l.acct; (by[k] = by[k] || []).push(l); });
+    const test = (code, name) => AS.grp === 'all' ? true : AS.grp === 'bank' ? /^1202/.test(code) || /بنك|مصرف/.test(name) : AS.grp === 'cash' ? /^1201/.test(code) || /نقد|خزين|صندوق/.test(name) : AS.grp === 'custody' ? /عهد/.test(name) : AS.grp === 'cust' ? (c.cust ? code.startsWith(c.cust) : /^1204/.test(code)) : (c.sup ? code.startsWith(c.sup) : /^2211/.test(code));
+    const keys = Object.keys(by).filter(k => { const [code, ...n] = k.split(' - '); return test(code, n.join(' - ')) && (!AS.q || k.includes(AS.q)); }).sort();
+    return { D, by, keys };
+  }
+  function stmt(ls, code) { const credit = /^[234]/.test(code), sg = l => credit ? l.cr - l.dr : l.dr - l.cr; const o = ls.filter(l => AS.from && l.date < AS.from).reduce((t, l) => t + sg(l), 0); const per = ls.filter(l => (!AS.from || l.date >= AS.from) && (!AS.to || l.date <= AS.to)).sort((a, b) => a.date.localeCompare(b.date)); let run = o; const rows = per.map(l => { run += sg(l); return { l, run: R2(run) }; }); return { open: R2(o), dr: R2(per.reduce((t, l) => t + l.dr, 0)), cr: R2(per.reduce((t, l) => t + l.cr, 0)), close: R2(run), rows, credit }; }
+  function view() {
+    const A = accts(); let h = '<div class="card"><h3>كشوف الحسابات (بنوك، نقدية، عهد، عملاء، موردون، أي حساب)</h3><div class="hint">كلها تُبنى محليًا من سطور القيود التي سُحبت مرة واحدة (بدون طلب لكل حساب). حسابات الخصوم والإيرادات تُعرض بالرصيد الدائن، والباقي بالرصيد المدين.</div>';
+    h += '<div class="row">' + GR.map(g => '<button class="btn' + (AS.grp === g[0] ? ' primary' : '') + '" data-ag="' + g[0] + '">' + g[1] + '</button>').join('') + '</div><div class="row"><label>بحث<input id="asq" value="' + esc(AS.q) + '"></label><label>من<input id="asf" value="' + esc(AS.from) + '" placeholder="2026-01-01" dir="ltr"></label><label>إلى<input id="ast" value="' + esc(AS.to) + '" placeholder="2026-12-31" dir="ltr"></label><button class="btn" id="asx">⬇ Excel (كل الحسابات المعروضة)</button></div></div>';
+    if (!A) return h + '<div class="card">ارفع ملف القيود (أو اسحبه من دفترة) أولاً.</div>';
+    const sums = A.keys.map(k => { const s = stmt(A.by[k], k.split(' - ')[0]); return { k, s }; });
+    h += '<div class="card">' + tbl(['الحساب', 'رصيد أول المدة', 'مدين', 'دائن', 'الرصيد الختامي', 'عدد الحركات'], sums.map(x => [x.k, x.s.open, x.s.dr, x.s.cr, x.s.close, x.s.rows.length]), { num: [1, 2, 3, 4, 5] }) + '</div>';
+    const sel = A.keys.includes(AS.sel) ? AS.sel : '';
+    h += '<div class="card"><select id="assel"><option value="">— اختر حسابًا لعرض كشفه —</option>' + A.keys.map(k => '<option' + (k === sel ? ' selected' : '') + '>' + esc(k) + '</option>').join('') + '</select>';
+    if (sel) { const s = stmt(A.by[sel], sel.split(' - ')[0]); h += tbl(['التاريخ', 'رقم القيد', 'البيان', 'مركز التكلفة', 'مدين', 'دائن', 'الرصيد'], [['', '', 'رصيد أول المدة', '', '', '', s.open]].concat(s.rows.map(x => [x.l.date, x.l.no, x.l.ds, A.D.effCc(x.l), R2(x.l.dr), R2(x.l.cr), x.run])), { num: [4, 5, 6] }); }
+    return h + '</div>';
+  }
+  function bind() {
+    document.querySelectorAll('[data-ag]').forEach(b => b.onclick = () => { AS.grp = b.dataset.ag; AS.sel = ''; window.__render(); });
+    const on = (id, f) => { const e = $(id); if (e) e.onchange = () => { f(e.value.trim()); window.__render(); }; };
+    on('asq', v => AS.q = v); on('asf', v => AS.from = v); on('ast', v => AS.to = v); on('assel', v => AS.sel = v);
+    if ($('asx')) $('asx').onclick = () => { const A = accts(); if (!A) return; const sh = [], sums = A.keys.map(k => ({ k, s: stmt(A.by[k], k.split(' - ')[0]) }));
+      sh.push(['الملخص', [['الحساب', 'رصيد أول المدة', 'مدين', 'دائن', 'الرصيد الختامي']].concat(sums.map(x => [x.k, x.s.open, x.s.dr, x.s.cr, x.s.close])), [40, 16, 16, 16, 16]]);
+      sums.slice(0, 40).forEach((x, i) => sh.push([(i + 1) + ' ' + x.k.slice(0, 26).replace(/[\\/:*?\[\]]/g, ' '), [['التاريخ', 'رقم القيد', 'البيان', 'مركز التكلفة', 'مدين', 'دائن', 'الرصيد'], ['', '', 'رصيد أول المدة', '', '', '', x.s.open]].concat(x.s.rows.map(r => [r.l.date, r.l.no, r.l.ds, A.D.effCc(r.l), R2(r.l.dr), R2(r.l.cr), r.run])), [12, 12, 44, 20, 14, 14, 14]]));
+      H().download(sh, 'كشوف-الحسابات.xlsx'); };
+  }
+  window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
+  EXT.tabs.push(['acs', 'كشوف الحسابات (بنك، نقدية، عهد...)']); EXT.views.acs = view; EXT.binds.acs = bind;
 })();
