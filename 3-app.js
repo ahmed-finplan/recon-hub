@@ -1,0 +1,357 @@
+(function () {
+  'use strict';
+  const C = window.Core;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fmt = n => (n === null || n === undefined || n === '') ? '' : Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const S = { tab: 'files', ds: [], cur: 0, undo: [], recon: null, rsub: 'matched', cmp: null, f: {} };
+  const TABS = [['files', '١. الملفات وتجهيز البيانات'], ['recon', '٢. مطابقة البنك'], ['cmp', '٣. فروقات التقارير'], ['sup', '٤. الموردين ومراكز التكلفة'], ['dash', '٥. لوحة وتحليل مالي'], ['api', '٦. الربط (API / Power BI / Odoo / دفترة)']];
+
+  function toast(m) { const t = $('toast'); t.textContent = m; t.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 3200); }
+  function sel(id, opts, val, extra) { return '<select id="' + id + '" ' + (extra || '') + '>' + opts.map(o => { const v = Array.isArray(o) ? o[0] : o, t = Array.isArray(o) ? o[1] : o; return '<option value="' + esc(v) + '"' + (String(v) === String(val) ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>'; }
+  const dsOpts = () => S.ds.map((d, i) => [i, d.name]);
+  const colOpts = (d, none) => (none ? [['', '— بدون —']] : []).concat(d ? d.headers.map((h, j) => [j, h]) : []);
+  function tbl(headers, rows, o) {
+    o = o || {}; const lim = o.limit || 200, numCols = o.num || [];
+    let h = '<div class="tbl"><table><thead><tr>' + headers.map(x => '<th>' + esc(x) + '</th>').join('') + '</tr></thead><tbody>';
+    rows.slice(0, lim).forEach(r => { h += '<tr' + (o.rowCls ? ' class="' + o.rowCls(r) + '"' : '') + '>' + r.map((v, j) => { const isN = typeof v === 'number' || numCols.includes(j); return '<td class="' + (isN ? 'n ' : '') + (typeof v === 'number' ? (v < 0 ? 'neg' : '') : '') + '">' + esc(typeof v === 'number' ? fmt(v) : v) + '</td>'; }).join('') + '</tr>'; });
+    h += '</tbody></table></div>';
+    if (rows.length > lim) h += '<div class="hint">يعرض أول ' + lim + ' صف من ' + rows.length + '. التحميل يحتوي كل الصفوف.</div>';
+    if (!rows.length) h += '<div class="hint">لا توجد صفوف.</div>';
+    return h;
+  }
+  function download(wbSheets, filename) {
+    const wb = XLSX.utils.book_new();
+    wbSheets.forEach(([name, aoa, widths]) => {
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = (widths || aoa[0].map(() => 18)).map(w => ({ wch: w }));
+      XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
+    });
+    wb.Workbook = { Views: [{ RTL: true }] };
+    XLSX.writeFile(wb, filename);
+  }
+
+  // ------------------------------------------------------------ data loading
+  function addDs(name, rows, preparsed) {
+    const raw = preparsed ? rows : C.cleanRows(rows);
+    if (!raw.length) { toast('الملف فاضي: ' + name); return; }
+    const d = { name, raw, hdr: preparsed ? 0 : C.detectHeader(raw) };
+    rebuild(d); S.ds.push(d); S.cur = S.ds.length - 1;
+  }
+  function rebuild(d) {
+    d.headers = C.uniqueHeaders(d.raw[d.hdr] || []);
+    d.rows = d.raw.slice(d.hdr + 1).filter(r => r.some(c => c !== '' && c !== null));
+  }
+  function setTable(d, headers, rows) { d.raw = [headers].concat(rows); d.hdr = 0; rebuild(d); }
+  async function readPdf(file) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
+    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const pages = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const t = await (await doc.getPage(i)).getTextContent();
+      pages.push(t.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width })));
+    }
+    if (!pages.some(p => p.length)) throw new Error('الـ PDF صورة ممسوحة (بدون نص). لازم نسخة نصية من البنك أو Excel.');
+    return C.pdfToRows(pages);
+  }
+  async function loadFile(file) {
+    const n = file.name;
+    try {
+      if (/\.pdf$/i.test(n)) { addDs(n, await readPdf(file)); toast('تم قراءة PDF: ' + n); return; }
+      const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', codepage: 65001 });
+      wb.SheetNames.forEach(sn => {
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' });
+        if (rows.some(r => r.some(c => c !== ''))) addDs(wb.SheetNames.length > 1 ? n + ' ▸ ' + sn : n, rows);
+      });
+      toast('تم تحميل ' + n);
+    } catch (e) { toast('تعذر قراءة ' + n + ': ' + e.message); }
+  }
+  async function loadFiles(list) { for (const f of list) await loadFile(f); render(); }
+  function loadDemo() {
+    const d = Demo.makeDemo();
+    addDs('كشف البنك (تجريبي)', d.bankRows); addDs('دفتر الأستاذ (تجريبي)', d.ledgerRows);
+    toast('تم تحميل بيانات تجريبية. روح تبويب المطابقة.'); render();
+  }
+
+  // ------------------------------------------------------------ tab: files / prep
+  function pushUndo() { const d = S.ds[S.cur]; if (d) { S.undo.push({ i: S.cur, raw: d.raw.map(r => r.slice()), hdr: d.hdr, name: d.name }); if (S.undo.length > 20) S.undo.shift(); } }
+  function viewFiles() {
+    const d = S.ds[S.cur];
+    let h = '<div class="card"><h3>رفع الملفات (Excel / CSV / PDF)</h3>' +
+      '<div class="drop" id="drop">اسحب الملفات هنا أو اضغط للاختيار<br><span class="hint">كشف بنك، دفتر أستاذ، تقرير موردين، ميزان مراجعة... أي عدد من الملفات</span><input id="fi" type="file" multiple accept=".xlsx,.xls,.csv,.pdf,.txt" hidden></div>' +
+      '<div class="row" style="margin-top:10px"><button class="b g" id="demo">جرّب بيانات تجريبية</button></div></div>';
+    if (!d) return h;
+    h += '<div class="card"><h3>تجهيز البيانات (Power Query)</h3><div class="row">' +
+      '<label>الملف الحالي' + sel('cur', dsOpts(), S.cur) + '</label>' +
+      '<label>صف العناوين (من الملف الخام)<input type="number" id="hdr" min="1" max="' + d.raw.length + '" value="' + (d.hdr + 1) + '"></label>' +
+      '<button class="b l" id="rmds">حذف الملف</button><button class="b l" id="undo">تراجع</button>' +
+      '<button class="b l" id="dlx">تحميل Excel</button><button class="b l" id="dlc">تحميل CSV</button></div>' +
+      '<div class="hint">' + d.rows.length + ' صف × ' + d.headers.length + ' عمود. تم تنظيف الفراغات والصفوف الفارغة وتحديد صف العناوين تلقائيًا.</div>' +
+      '<div class="row" style="margin-top:8px"><label>العمود' + sel('opcol', colOpts(d), S.f.opcol || 0) + '</label>' +
+      '<label>العملية' + sel('op', [['num', 'تحويل إلى رقم (يدعم الأرقام العربية والأقواس)'], ['date', 'تحويل إلى تاريخ'], ['text', 'تحويل إلى نص'], ['fill', 'تعبئة للأسفل'], ['rename', 'إعادة تسمية العمود'], ['drop', 'حذف العمود'], ['has', 'إبقاء الصفوف التي تحتوي النص'], ['not', 'حذف الصفوف التي تحتوي النص'], ['filled', 'حذف الصفوف الفارغة في العمود'], ['split', 'تقسيم العمود عند الفاصل'], ['sortd', 'ترتيب تنازلي'], ['sorta', 'ترتيب تصاعدي']], S.f.op || 'num') + '</label>' +
+      '<label>القيمة<input type="text" id="opval" placeholder="النص/الاسم/الفاصل"></label><button class="b" id="apply">تطبيق</button>' +
+      '<button class="b l" id="dedupe">حذف المكرر</button><button class="b l" id="cleanall">تنظيف شامل</button></div>';
+    h += tbl(d.headers, d.rows, { limit: 40 }) + '</div>';
+    if (S.ds.length >= 2) {
+      const A = S.ds[S.f.ja || 0] || S.ds[0], B = S.ds[S.f.jb !== undefined ? S.f.jb : 1] || S.ds[1];
+      h += '<div class="card"><h3>ربط ودمج الملفات (Merge / Append / Group)</h3><div class="row">' +
+        '<label>الأول' + sel('ja', dsOpts(), S.f.ja || 0, 'class="rj"') + '</label><label>عمود الربط' + sel('jka', colOpts(A), S.f.jka || 0) + '</label>' +
+        '<label>الثاني' + sel('jb', dsOpts(), S.f.jb !== undefined ? S.f.jb : 1, 'class="rj"') + '</label><label>عمود الربط' + sel('jkb', colOpts(B), S.f.jkb || 0) + '</label>' +
+        '<label>نوع الربط' + sel('jt', [['left', 'كل الأول + المطابق (Left)'], ['inner', 'المطابق فقط (Inner)'], ['full', 'الكل (Full)'], ['anti', 'غير المطابق في الأول (Anti)']], 'left') + '</label>' +
+        '<button class="b" id="join">ربط</button><button class="b l" id="append">إلحاق الثاني تحت الأول</button></div>' +
+        '<div class="hint">الربط يتجاهل المسافات والأصفار البادئة والفرق بين الأرقام العربية والإنجليزية. مثال: اربط تقرير مبيعات دفترة مع تقرير أودو بنفس رقم الفاتورة، أو اربط الدفاتر بقائمة الموردين لإضافة اسم المورد ومركز التكلفة.</div></div>';
+      const G = S.ds[S.cur];
+      h += '<div class="card"><h3>تجميع (Group By)</h3><div class="row"><label>على الملف الحالي، جمّع حسب' + sel('gk', colOpts(G), S.f.gk || 0) + '</label><label>اجمع عمود' + sel('gv', colOpts(G), S.f.gv || 0) + '</label><button class="b" id="group">تجميع</button></div></div>';
+    }
+    return h;
+  }
+  function bindFiles() {
+    const dz = $('drop'), fi = $('fi');
+    if (dz) {
+      dz.onclick = () => fi.click(); fi.onchange = () => loadFiles(fi.files);
+      dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over');
+      dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); loadFiles(e.dataTransfer.files); };
+      $('demo').onclick = loadDemo;
+    }
+    const d = S.ds[S.cur]; if (!d) return;
+    $('cur').onchange = e => { S.cur = +e.target.value; render(); };
+    $('hdr').onchange = e => { pushUndo(); d.hdr = Math.max(0, Math.min(d.raw.length - 1, (+e.target.value || 1) - 1)); rebuild(d); render(); };
+    $('rmds').onclick = () => { S.ds.splice(S.cur, 1); S.cur = 0; S.recon = null; render(); };
+    $('undo').onclick = () => { const u = S.undo.pop(); if (!u || !S.ds[u.i]) return toast('لا يوجد تراجع'); const x = S.ds[u.i]; x.raw = u.raw; x.hdr = u.hdr; rebuild(x); S.cur = u.i; render(); };
+    $('dlx').onclick = () => download([['البيانات', [d.headers].concat(d.rows)]], d.name.replace(/[^\w\u0600-\u06FF ]+/g, '_') + '.xlsx');
+    $('dlc').onclick = () => { const csv = '\ufeff' + [d.headers].concat(d.rows).map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'data.csv'; a.click(); };
+    $('opcol').onchange = e => S.f.opcol = +e.target.value; $('op').onchange = e => S.f.op = e.target.value;
+    $('apply').onclick = () => {
+      const j = +$('opcol').value, op = $('op').value, v = $('opval').value; S.f.opcol = j; S.f.op = op; pushUndo();
+      let hd = d.headers.slice(), rows = d.rows.map(r => r.slice());
+      if (op === 'num') rows.forEach(r => { const n = C.toNum(r[j]); r[j] = n === null ? r[j] : n; });
+      else if (op === 'date') rows.forEach(r => { r[j] = C.toDate(r[j]) || r[j]; });
+      else if (op === 'text') rows.forEach(r => r[j] = String(r[j]));
+      else if (op === 'fill') { let last = ''; rows.forEach(r => { if (r[j] === '' || r[j] === null) r[j] = last; else last = r[j]; }); }
+      else if (op === 'rename') { if (!v) return toast('اكتب الاسم الجديد'); hd[j] = v; }
+      else if (op === 'drop') { hd.splice(j, 1); rows.forEach(r => r.splice(j, 1)); }
+      else if (op === 'has') rows = rows.filter(r => String(r[j]).includes(v));
+      else if (op === 'not') rows = rows.filter(r => !String(r[j]).includes(v));
+      else if (op === 'filled') rows = rows.filter(r => r[j] !== '' && r[j] !== null);
+      else if (op === 'split') { if (!v) return toast('اكتب الفاصل'); hd.splice(j + 1, 0, hd[j] + ' (2)'); rows.forEach(r => { const p = String(r[j]); const k = p.indexOf(v); r.splice(j + 1, 0, k < 0 ? '' : p.slice(k + v.length).trim()); r[j] = k < 0 ? p : p.slice(0, k).trim(); }); }
+      else if (op === 'sortd' || op === 'sorta') rows.sort((a, b) => { const x = C.toNum(a[j]), y = C.toNum(b[j]); const c = (x !== null && y !== null) ? x - y : String(a[j]).localeCompare(String(b[j])); return op === 'sortd' ? -c : c; });
+      setTable(d, hd, rows); render();
+    };
+    $('dedupe').onclick = () => { pushUndo(); const seen = new Set(), rows = d.rows.filter(r => { const k = JSON.stringify(r); if (seen.has(k)) return false; seen.add(k); return true; }); toast('تم حذف ' + (d.rows.length - rows.length) + ' صف مكرر'); setTable(d, d.headers, rows); render(); };
+    $('cleanall').onclick = () => {
+      pushUndo(); const hd = d.headers.slice(), rows = d.rows.map(r => r.map(c => typeof c === 'string' ? C.normDigits(c) === c ? c : (C.toNum(c) !== null ? C.toNum(c) : C.normDigits(c)) : c));
+      setTable(d, hd, rows); toast('تم توحيد الأرقام العربية'); render();
+    };
+    if (S.ds.length >= 2) {
+      ['ja', 'jb'].forEach(id => $(id).onchange = e => { S.f[id] = +e.target.value; render(); });
+      ['jka', 'jkb', 'gk', 'gv'].forEach(id => $(id).onchange = e => S.f[id] = +e.target.value);
+      $('join').onclick = () => { const A = S.ds[+$('ja').value], B = S.ds[+$('jb').value]; const r = C.join(A, B, +$('jka').value, +$('jkb').value, $('jt').value); addDs('ربط: ' + A.name.slice(0, 18) + ' + ' + B.name.slice(0, 18), [r.headers].concat(r.rows), true); toast('تم الربط: ' + r.rows.length + ' صف'); render(); };
+      $('append').onclick = () => {
+        const A = S.ds[+$('ja').value], B = S.ds[+$('jb').value]; const hd = A.headers.concat(B.headers.filter(h => !A.headers.includes(h)));
+        const rows = A.rows.map(r => hd.map(h => { const k = A.headers.indexOf(h); return k < 0 ? '' : r[k]; })).concat(B.rows.map(r => hd.map(h => { const k = B.headers.indexOf(h); return k < 0 ? '' : r[k]; })));
+        addDs('إلحاق: ' + A.name.slice(0, 18) + ' + ' + B.name.slice(0, 18), [hd].concat(rows), true); render();
+      };
+      $('group').onclick = () => {
+        const G = S.ds[S.cur], k = +$('gk').value, v = +$('gv').value, m = new Map();
+        G.rows.forEach(r => { const key = String(r[k]); const o = m.get(key) || { n: 0, s: 0 }; o.n++; o.s += C.toNum(r[v]) || 0; m.set(key, o); });
+        addDs('تجميع: ' + G.name.slice(0, 20), [[G.headers[k], 'العدد', 'مجموع ' + G.headers[v]]].concat([...m.entries()].map(([a, o]) => [a, o.n, C.r2(o.s)])), true); render();
+      };
+    }
+  }
+
+  // ------------------------------------------------------------ tab: reconcile
+  const FIELDS = [['date', 'التاريخ'], ['desc', 'البيان'], ['ref', 'المرجع/رقم المستند'], ['debit', 'مدين'], ['credit', 'دائن'], ['amount', 'المبلغ (لو عمود واحد)'], ['supplier', 'المورد'], ['cc', 'مركز التكلفة']];
+  function mapUI(prefix, d, bank) {
+    const m = d ? C.autoMap(d.headers) : {};
+    return FIELDS.filter(f => !(bank && (f[0] === 'supplier' || f[0] === 'cc'))).map(f => {
+      const key = prefix + f[0]; const cur = S.f[key] !== undefined ? S.f[key] : (m[f[0]] !== undefined ? m[f[0]] : '');
+      return '<label>' + f[1] + sel(key, colOpts(d, true), cur) + '</label>';
+    }).join('');
+  }
+  function readMap(prefix, bank) { const m = {}; FIELDS.forEach(f => { const e = $(prefix + f[0]); if (e && e.value !== '') m[f[0]] = +e.value; }); return m; }
+  function viewRecon() {
+    if (S.ds.length < 2) return '<div class="card">حمّل ملفين على الأقل (كشف البنك ودفتر البنك من البرنامج المحاسبي) من تبويب الملفات، أو جرّب البيانات التجريبية.</div>';
+    const bi = S.f.bi !== undefined ? S.f.bi : 0, li = S.f.li !== undefined ? S.f.li : 1;
+    let h = '<div class="card"><h3>إعداد المطابقة</h3><div class="grid2"><div><b>كشف البنك</b><div class="row"><label>الملف' + sel('bi', dsOpts(), bi) + '</label></div><div class="row" id="bmap">' + mapUI('b_', S.ds[bi], true) + '</div></div>' +
+      '<div><b>دفتر البنك في البرنامج المحاسبي</b><div class="row"><label>الملف' + sel('li', dsOpts(), li) + '</label></div><div class="row" id="lmap">' + mapUI('l_', S.ds[li], false) + '</div></div></div>' +
+      '<div class="row"><label>فرق التاريخ المسموح (أيام)<input type="number" id="td" value="' + (S.f.td !== undefined ? S.f.td : 3) + '" min="0"></label>' +
+      '<label>فرق مبلغ مسموح (ريال)<input type="number" id="ta" value="' + (S.f.ta !== undefined ? S.f.ta : 0) + '" min="0" step="0.01"></label>' +
+      '<label>في الدفتر، المدين يعني<select id="dir"><option value="in">دخول للبنك (دفتر حساب البنك)</option><option value="out">خروج من البنك (عكس)</option></select></label>' +
+      '<button class="b g" id="run">شغّل المطابقة</button></div>' +
+      '<div class="hint">كشف البنك: الدائن = إيداع، المدين = سحب. المطابقة تمر على مراحل: مبلغ + رقم مرجع، ثم مبلغ + تاريخ قريب، ثم فرق مبلغ بسيط (اختياري)، ثم سطر مقابل سطرين.</div></div>';
+    if (S.recon) h += reconResult();
+    return h;
+  }
+  function reconResult() {
+    const R = S.recon, s = R.res.summary;
+    const rate = s.bankCount ? Math.round(100 * R.res.matches.reduce((a, m) => a + m.bank.length, 0) / s.bankCount) : 0;
+    let h = '<div class="kpis">' +
+      '<div class="kpi ok"><small>نسبة مطابقة سطور البنك</small><div>' + rate + '%</div></div>' +
+      '<div class="kpi"><small>سطور مطابقة</small><div>' + s.matched + '</div></div>' +
+      '<div class="kpi bad"><small>في البنك فقط</small><div>' + s.bankOnlyCount + ' (' + fmt(s.bankOnlyTotal) + ')</div></div>' +
+      '<div class="kpi bad"><small>في الدفاتر فقط</small><div>' + s.ledOnlyCount + ' (' + fmt(s.ledOnlyTotal) + ')</div></div>' +
+      '<div class="kpi"><small>الفرق بين الإجماليين</small><div>' + fmt(s.diff) + '</div></div>' +
+      '<div class="kpi ' + (Math.abs(s.unexplained) < 0.01 ? 'ok' : 'bad') + '"><small>فرق غير مفسر</small><div>' + fmt(s.unexplained) + '</div></div></div>';
+    const subs = [['matched', 'المطابق'], ['bank', 'في البنك فقط'], ['led', 'في الدفاتر فقط'], ['dup', 'مكرر مشبوه'], ['sug', 'اقتراحات (فرق مبلغ)']];
+    h += '<div class="card"><div class="sub2">' + subs.map(x => '<button data-s="' + x[0] + '" class="' + (S.rsub === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>';
+    const B = R.bank, L = R.led;
+    const bRow = b => [b.date, b.desc, b.ref, b.amt], lRow = l => [l.date, l.desc, l.ref, l.amt, l.supplier, l.cc];
+    if (S.rsub === 'matched') h += tbl(['تاريخ البنك', 'بيان البنك', 'مبلغ البنك', 'تاريخ الدفتر', 'بيان الدفتر', 'مبلغ الدفتر', 'المورد', 'مركز التكلفة', 'طريقة المطابقة'], R.res.matches.map(m => [m.bank.map(i => B[i].date).join(' + '), m.bank.map(i => B[i].desc).join(' + '), C.r2(m.bank.reduce((a, i) => a + B[i].amt, 0)), m.led.map(i => L[i].date).join(' + '), m.led.map(i => L[i].desc).join(' + '), C.r2(m.led.reduce((a, i) => a + L[i].amt, 0)), m.led.map(i => L[i].supplier).join(' + '), m.led.map(i => L[i].cc).join(' + '), m.type]));
+    if (S.rsub === 'bank') h += '<div class="hint">حركات ظهرت في كشف البنك ولا يوجد لها قيد في الدفاتر (عمولات، تحويلات لم تُسجل...). تحتاج قيد.</div>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ'], R.res.bankOnly.map(i => bRow(B[i])));
+    if (S.rsub === 'led') h += '<div class="hint">قيود في الدفاتر ولم تظهر في البنك (شيكات لم تُصرف، تحويلات معلقة، أو قيد خاطئ).</div>' + tbl(['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'المورد', 'مركز التكلفة'], R.res.ledOnly.map(i => lRow(L[i])));
+    if (S.rsub === 'dup') { const db = C.dupes(B), dl = C.dupes(L); h += '<div class="hint">نفس التاريخ والمبلغ والبيان مكرر أكثر من مرة.</div>' + tbl(['المصدر', 'التاريخ', 'البيان', 'المبلغ', 'عدد التكرار'], db.map(g => ['البنك', B[g[0]].date, B[g[0]].desc, B[g[0]].amt, g.length]).concat(dl.map(g => ['الدفاتر', L[g[0]].date, L[g[0]].desc, L[g[0]].amt, g.length]))); }
+    if (S.rsub === 'sug') {
+      const sg = []; R.res.bankOnly.forEach(i => { R.res.ledOnly.forEach(j => { const d = Math.abs(B[i].amt - L[j].amt), dd = Math.abs((Date.parse(B[i].date) - Date.parse(L[j].date)) / 86400000); if (B[i].amt * L[j].amt > 0 && d <= Math.max(1, Math.abs(B[i].amt) * 0.05) && dd <= 10) sg.push([B[i].date, B[i].desc, B[i].amt, L[j].date, L[j].desc, L[j].amt, C.r2(B[i].amt - L[j].amt)]); }); });
+      h += '<div class="hint">أسطر غير مطابقة لكنها قريبة جدًا (غالبًا خطأ إدخال في المبلغ أو تاريخ بعيد). الفرق في آخر عمود.</div>' + tbl(['تاريخ البنك', 'بيان البنك', 'مبلغ البنك', 'تاريخ الدفتر', 'بيان الدفتر', 'مبلغ الدفتر', 'الفرق'], sg);
+    }
+    h += '</div><div class="row"><button class="b g" id="xl">تحميل تقرير الفروقات (Excel كامل: مطابق، فروقات، موردين، مراكز تكلفة، شهري)</button></div>';
+    return h;
+  }
+  function bindRecon() {
+    if (S.ds.length < 2) return;
+    ['bi', 'li'].forEach(id => $(id).onchange = e => { S.f[id] = +e.target.value; FIELDS.forEach(f => { delete S.f['b_' + f[0]]; delete S.f['l_' + f[0]]; }); render(); });
+    $('run').onclick = () => {
+      const bd = S.ds[+$('bi').value], ld = S.ds[+$('li').value]; S.f.bi = +$('bi').value; S.f.li = +$('li').value;
+      const bm = readMap('b_'), lm = readMap('l_'); S.f.td = +$('td').value; S.f.ta = +$('ta').value;
+      if (bm.date === undefined || lm.date === undefined || (bm.debit === undefined && bm.credit === undefined && bm.amount === undefined) || (lm.debit === undefined && lm.credit === undefined && lm.amount === undefined)) return toast('حدد عمود التاريخ وأعمدة المبلغ في الملفين');
+      const bank = C.normalize(bd, bm, { debitIsIn: false }), led = C.normalize(ld, lm, { debitIsIn: $('dir').value === 'in' });
+      if (!bank.length || !led.length) return toast('ما لقيت حركات صالحة. راجع الأعمدة وصف العناوين.');
+      const res = C.reconcile(bank, led, { tolDays: S.f.td, tolAmt: S.f.ta });
+      S.recon = { bank, led, res, hasSup: lm.supplier !== undefined, hasCc: lm.cc !== undefined }; S.rsub = 'matched'; render(); toast('تمت المطابقة');
+    };
+    document.querySelectorAll('.sub2 button').forEach(b => b.onclick = () => { S.rsub = b.dataset.s; render(); });
+    const xl = $('xl'); if (xl) xl.onclick = exportRecon;
+  }
+  function exportRecon() {
+    const R = S.recon, B = R.bank, L = R.led, s = R.res.summary;
+    const sheets = [
+      ['الملخص', [['البند', 'القيمة'], ['عدد حركات البنك', s.bankCount], ['عدد قيود الدفاتر', s.ledCount], ['سطور مطابقة', s.matched], ['إجمالي البنك', s.bankTotal], ['إجمالي الدفاتر', s.ledTotal], ['الفرق', s.diff], ['في البنك فقط (عدد)', s.bankOnlyCount], ['في البنك فقط (مبلغ)', s.bankOnlyTotal], ['في الدفاتر فقط (عدد)', s.ledOnlyCount], ['في الدفاتر فقط (مبلغ)', s.ledOnlyTotal], ['فرق غير مفسر', s.unexplained]], [28, 18]],
+      ['المطابق', [['تاريخ البنك', 'بيان البنك', 'مبلغ البنك', 'تاريخ الدفتر', 'بيان الدفتر', 'مبلغ الدفتر', 'المورد', 'مركز التكلفة', 'طريقة المطابقة']].concat(R.res.matches.map(m => [m.bank.map(i => B[i].date).join(' + '), m.bank.map(i => B[i].desc).join(' + '), C.r2(m.bank.reduce((a, i) => a + B[i].amt, 0)), m.led.map(i => L[i].date).join(' + '), m.led.map(i => L[i].desc).join(' + '), C.r2(m.led.reduce((a, i) => a + L[i].amt, 0)), m.led.map(i => L[i].supplier).join(' + '), m.led.map(i => L[i].cc).join(' + '), m.type])), [14, 36, 14, 14, 36, 14, 24, 24, 20]],
+      ['في البنك فقط', [['التاريخ', 'البيان', 'المرجع', 'المبلغ']].concat(R.res.bankOnly.map(i => [B[i].date, B[i].desc, B[i].ref, B[i].amt])), [14, 40, 16, 14]],
+      ['في الدفاتر فقط', [['التاريخ', 'البيان', 'المرجع', 'المبلغ', 'المورد', 'مركز التكلفة']].concat(R.res.ledOnly.map(i => [L[i].date, L[i].desc, L[i].ref, L[i].amt, L[i].supplier, L[i].cc])), [14, 40, 16, 14, 24, 24]],
+      ['حسب المورد', [['المورد', 'عدد القيود', 'الإجمالي', 'المطابق', 'غير المطابق', 'عدد غير المطابق']].concat(C.groupBy(L, 'supplier', R.res.lm).map(g => [g.key, g.count, g.total, g.matched, g.unmatched, g.unmatchedCount])), [30, 12, 16, 16, 16, 14]],
+      ['حسب مركز التكلفة', [['مركز التكلفة', 'عدد القيود', 'الإجمالي', 'المطابق', 'غير المطابق', 'عدد غير المطابق']].concat(C.groupBy(L, 'cc', R.res.lm).map(g => [g.key, g.count, g.total, g.matched, g.unmatched, g.unmatchedCount])), [30, 12, 16, 16, 16, 14]],
+      ['شهري - البنك', [['الشهر', 'داخل', 'خارج', 'الصافي', 'عدد']].concat(C.monthly(B).map(g => [g.month, g.inflow, g.outflow, g.net, g.count])), [12, 16, 16, 16, 10]]
+    ];
+    download(sheets, 'تقرير-مطابقة-البنك.xlsx');
+  }
+
+  // ------------------------------------------------------------ tab: compare reports
+  function viewCmp() {
+    if (S.ds.length < 2) return '<div class="card">حمّل تقريرين (مثلًا تقرير موردين من دفترة وتقرير من أودو أو من إكسل) لمقارنتهم.</div>';
+    const a = S.f.ca || 0, b = S.f.cb !== undefined ? S.f.cb : 1, A = S.ds[a], B = S.ds[b];
+    const g = (D, re) => { const k = D.headers.findIndex(h => re.test(h)); return k < 0 ? 0 : k; };
+    let h = '<div class="card"><h3>مقارنة تقريرين بين برنامجين</h3><div class="row">' +
+      '<label>التقرير الأول' + sel('ca', dsOpts(), a) + '</label><label>عمود المفتاح (رقم فاتورة/اسم مورد/حساب)' + sel('cka', colOpts(A), S.f.cka !== undefined ? S.f.cka : g(A, /مورد|رقم|حساب|supplier|invoice|account|name/i)) + '</label><label>عمود المبلغ' + sel('cva', colOpts(A), S.f.cva !== undefined ? S.f.cva : g(A, /مبلغ|رصيد|إجمالي|اجمالي|قيمة|amount|balance|total/i)) + '</label></div><div class="row">' +
+      '<label>التقرير الثاني' + sel('cb', dsOpts(), b) + '</label><label>عمود المفتاح' + sel('ckb', colOpts(B), S.f.ckb !== undefined ? S.f.ckb : g(B, /مورد|رقم|حساب|supplier|invoice|account|name/i)) + '</label><label>عمود المبلغ' + sel('cvb', colOpts(B), S.f.cvb !== undefined ? S.f.cvb : g(B, /مبلغ|رصيد|إجمالي|اجمالي|قيمة|amount|balance|total/i)) + '</label>' +
+      '<button class="b g" id="cmprun">قارن</button></div><div class="hint">المبالغ بتتجمع لكل مفتاح قبل المقارنة، فتقدر تقارن تقرير تفصيلي بتقرير ملخص.</div></div>';
+    if (S.cmp) {
+      const c = S.cmp, cnt = k => c.filter(x => x.status === k).length;
+      h += '<div class="kpis"><div class="kpi ok"><small>متطابق</small><div>' + cnt('متطابق') + '</div></div><div class="kpi bad"><small>فرق في المبلغ</small><div>' + cnt('فرق في المبلغ') + '</div></div><div class="kpi bad"><small>في الأول فقط</small><div>' + cnt('موجود في التقرير الأول فقط') + '</div></div><div class="kpi bad"><small>في الثاني فقط</small><div>' + cnt('موجود في التقرير الثاني فقط') + '</div></div></div>';
+      h += '<div class="card">' + tbl(['المفتاح', 'التقرير الأول', 'التقرير الثاني', 'الفرق', 'الحالة'], c.map(x => [x.key, x.a, x.b, x.diff, x.status]), { limit: 300 }) + '<div class="row" style="margin-top:8px"><button class="b g" id="cmpx">تحميل Excel</button></div></div>';
+    }
+    return h;
+  }
+  function bindCmp() {
+    if (S.ds.length < 2) return;
+    ['ca', 'cb'].forEach(id => $(id).onchange = e => { S.f[id] = +e.target.value; ['cka', 'cva', 'ckb', 'cvb'].forEach(k => delete S.f[k]); render(); });
+    $('cmprun').onclick = () => {
+      ['cka', 'cva', 'ckb', 'cvb'].forEach(k => S.f[k] = +$(k).value);
+      S.cmp = C.compareReports(S.ds[+$('ca').value], S.ds[+$('cb').value], S.f.cka, S.f.ckb, S.f.cva, S.f.cvb); render();
+    };
+    const x = $('cmpx'); if (x) x.onclick = () => download([['الفروقات', [['المفتاح', 'التقرير الأول', 'التقرير الثاني', 'الفرق', 'الحالة']].concat(S.cmp.map(r => [r.key, r.a, r.b, r.diff, r.status]))]], 'فروقات-التقارير.xlsx');
+  }
+
+  // ------------------------------------------------------------ tab: suppliers & cost centers
+  function bars(items, cls) {
+    const mx = Math.max(1, ...items.map(i => Math.abs(i[1])));
+    return items.map(i => '<div class="bar"><span class="t" title="' + esc(i[0]) + '">' + esc(i[0]) + '</span><div class="f ' + (cls || (i[1] < 0 ? 'o' : 'i')) + '" style="width:' + Math.max(2, Math.abs(i[1]) / mx * 55) + '%"></div><em>' + fmt(i[1]) + '</em></div>').join('');
+  }
+  function viewSup() {
+    if (!S.recon) return '<div class="card">شغّل المطابقة أولًا (تبويب ٢). أعمدة المورد ومركز التكلفة تؤخذ من دفتر الأستاذ. لو الدفتر لا يحتويها، اربطه بتقرير الموردين من تبويب ١.</div>';
+    const R = S.recon, L = R.led;
+    let h = '';
+    if (!R.hasSup && !R.hasCc) h += '<div class="card hint">دفتر الأستاذ لا يحتوي عمود مورد أو مركز تكلفة. اربطه بملف آخر (تبويب ١ ثم ربط) ثم أعد المطابقة.</div>';
+    const gs = C.groupBy(L, 'supplier', R.res.lm), gc = C.groupBy(L, 'cc', R.res.lm);
+    const T = (g, name) => '<div class="card"><h3>' + name + '</h3>' + tbl([name, 'عدد القيود', 'الإجمالي', 'المطابق مع البنك', 'غير المطابق', 'عدد غير المطابق'], g.map(x => [x.key, x.count, x.total, x.matched, x.unmatched, x.unmatchedCount]), { limit: 100 }) + '</div>';
+    h += T(gs, 'المورد') + T(gc, 'مركز التكلفة');
+    const sups = gs.slice(0, 12).map(x => x.key), ccs = gc.slice(0, 8).map(x => x.key);
+    const pv = sups.map(s => [s].concat(ccs.map(c => C.r2(L.filter(l => (l.supplier || '(بدون)') === s && (l.cc || '(بدون)') === c).reduce((a, l) => a + l.amt, 0)))));
+    h += '<div class="card"><h3>جدول محوري: المورد × مركز التكلفة</h3>' + tbl(['المورد'].concat(ccs), pv) + '</div>';
+    return h;
+  }
+
+  // ------------------------------------------------------------ tab: dashboard
+  function viewDash() {
+    if (!S.recon) return '<div class="card">شغّل المطابقة أولًا لتظهر اللوحة.</div>';
+    const R = S.recon, B = R.bank, L = R.led, s = R.res.summary;
+    const mb = C.monthly(B), ml = C.monthly(L);
+    const inflow = C.r2(B.filter(x => x.amt > 0).reduce((a, x) => a + x.amt, 0)), outflow = C.r2(B.filter(x => x.amt < 0).reduce((a, x) => a - x.amt, 0));
+    const types = {}; R.res.matches.forEach(m => types[m.type] = (types[m.type] || 0) + 1);
+    const top = (arr, sign) => arr.filter(x => sign * x.amt > 0).sort((a, b) => sign * (b.amt - a.amt)).slice(0, 5).map(x => [x.date + ' ' + x.desc.slice(0, 28), x.amt]);
+    let h = '<div class="kpis"><div class="kpi i ok"><small>إجمالي الداخل (بنك)</small><div>' + fmt(inflow) + '</div></div><div class="kpi bad"><small>إجمالي الخارج (بنك)</small><div>' + fmt(outflow) + '</div></div><div class="kpi"><small>صافي الحركة</small><div>' + fmt(inflow - outflow) + '</div></div><div class="kpi"><small>متوسط صافي شهري</small><div>' + fmt(mb.length ? (inflow - outflow) / mb.length : 0) + '</div></div><div class="kpi bad"><small>فرق غير مفسر</small><div>' + fmt(s.unexplained) + '</div></div></div>';
+    h += '<div class="grid2"><div class="card"><h3>الحركة الشهرية في البنك</h3>' + mb.map(m => '<div style="margin:8px 0"><b>' + m.month + '</b>' + bars([['داخل', m.inflow], ['خارج', -m.outflow]]) + '</div>').join('') + '</div>' +
+      '<div class="card"><h3>مقارنة شهرية: البنك مقابل الدفاتر (صافي)</h3>' + tbl(['الشهر', 'صافي البنك', 'صافي الدفاتر', 'الفرق'], [...new Set(mb.concat(ml).map(x => x.month))].sort().map(m => { const a = (mb.find(x => x.month === m) || {}).net || 0, b = (ml.find(x => x.month === m) || {}).net || 0; return [m, a, b, C.r2(a - b)]; })) + '</div></div>';
+    h += '<div class="grid2"><div class="card"><h3>أكبر المدفوعات للموردين (دفاتر)</h3>' + bars(C.groupBy(L.filter(x => x.amt < 0), 'supplier').slice(0, 8).map(g => [g.key, g.total])) + '</div>' +
+      '<div class="card"><h3>المصروف حسب مركز التكلفة</h3>' + bars(C.groupBy(L.filter(x => x.amt < 0), 'cc').slice(0, 8).map(g => [g.key, g.total])) + '</div></div>';
+    h += '<div class="grid2"><div class="card"><h3>أكبر 5 مصروفات</h3>' + bars(top(B, -1)) + '<h3 style="margin-top:12px">أكبر 5 إيرادات</h3>' + bars(top(B, 1)) + '</div>' +
+      '<div class="card"><h3>جودة المطابقة</h3>' + Object.keys(types).map(k => '<div class="bar"><span class="t">' + k + '</span><div class="f" style="width:' + (types[k] / s.matched * 55) + '%"></div><em>' + types[k] + '</em></div>').join('') + '<div class="hint" style="margin-top:8px">الفرق الكلي ' + fmt(s.diff) + ' = بنك فقط ' + fmt(s.bankOnlyTotal) + ' ناقص دفاتر فقط ' + fmt(s.ledOnlyTotal) + ' ' + (Math.abs(s.unexplained) < 0.01 ? '(مفسر بالكامل)' : '(باقي ' + fmt(s.unexplained) + ' غير مفسر)') + '</div></div></div>';
+    return h;
+  }
+
+  // ------------------------------------------------------------ tab: API
+  function pyDaftra(sub) { return "# pip install requests pandas openpyxl\nimport requests, pandas as pd\nSUB='" + sub + "'; KEY='ضع_مفتاح_API_هنا'   # دفترة: الإعدادات > API > مفاتيح API\nBASE=f'https://{SUB}.daftra.com/api2'\nH={'apikey':KEY,'Accept':'application/json'}\ndef pull(path):\n    rows=[];p=1\n    while True:\n        r=requests.get(f'{BASE}/{path}.json',headers=H,params={'limit':100,'page':p},timeout=60); r.raise_for_status()\n        d=r.json().get('data',[])\n        if not d: break\n        rows+=d; p+=1\n        if len(d)<100: break\n    return pd.json_normalize(rows)\nwith pd.ExcelWriter('daftra_export.xlsx') as w:\n    for name,path in [('suppliers','suppliers'),('cost_centers','cost_center/list/1'),('journals','journals')]:\n        pull(path).to_excel(w,sheet_name=name,index=False)\nprint('تم: daftra_export.xlsx  (ارفعه في الأداة)')\n"; }
+  function pyOdoo() { return "# Odoo External API (XML-RPC) - مكتبة بايثون القياسية فقط، لا تحتاج تثبيت\n# pip install pandas openpyxl\nimport xmlrpc.client, pandas as pd\nURL='https://your-company.odoo.com'; DB='اسم_قاعدة_البيانات'; USER='email@company.com'; KEY='مفتاح_API'   # Odoo: تفضيلاتي > الأمان > مفتاح API جديد\ncommon=xmlrpc.client.ServerProxy(URL+'/xmlrpc/2/common'); uid=common.authenticate(DB,USER,KEY,{})\nm=xmlrpc.client.ServerProxy(URL+'/xmlrpc/2/object')\ndef q(model,domain,fields,limit=0):\n    return pd.DataFrame(m.execute_kw(DB,uid,KEY,model,'search_read',[domain],{'fields':fields,'limit':limit}))\nwith pd.ExcelWriter('odoo_export.xlsx') as w:\n    q('res.partner',[['supplier_rank','>',0]],['name','vat','phone','email']).to_excel(w,sheet_name='suppliers',index=False)\n    q('account.analytic.account',[],['name','code']).to_excel(w,sheet_name='cost_centers',index=False)\n    q('account.move.line',[['parent_state','=','posted']],['date','move_name','name','ref','partner_id','account_id','debit','credit','analytic_distribution']).to_excel(w,sheet_name='journal_lines',index=False)\nprint('تم: odoo_export.xlsx')\n"; }
+  function mDaftra(sub) { return 'let\n    Base = "https://' + sub + '.daftra.com/api2/",\n    Key = "ضع_مفتاح_API_هنا",\n    GetPage = (path as text, p as number) => Json.Document(Web.Contents(Base, [RelativePath = path & ".json", Query = [limit = "100", page = Number.ToText(p)], Headers = [apikey = Key, Accept = "application/json"]])),\n    Pages = List.Generate(() => [p = 1, d = GetPage("suppliers", 1)], each List.Count([d][data]) > 0, each [p = [p] + 1, d = GetPage("suppliers", [p] + 1)], each [d][data]),\n    All = List.Combine(Pages),\n    T = Table.FromList(All, Splitter.SplitByNothing(), {"Row"}),\n    Expanded = Table.ExpandRecordColumn(T, "Row", {"Supplier"}, {"Supplier"})\nin\n    Expanded'; }
+  function mFile() { return 'let\n    // تقرير الفروقات الذي نزّلته من الأداة\n    Source = Excel.Workbook(File.Contents("C:\\\\Reports\\\\تقرير-مطابقة-البنك.xlsx"), null, true),\n    Matched = Source{[Item = "المطابق", Kind = "Sheet"]}[Data],\n    Promoted = Table.PromoteHeaders(Matched, [PromoteAllScalars = true])\nin\n    Promoted'; }
+  function mOdoo() { return 'let\n    Body = Json.FromValue([jsonrpc = "2.0", method = "call", params = [service = "object", method = "execute_kw", args = {"DB", 2, "API_KEY", "res.partner", "search_read", {{{"supplier_rank", ">", 0}}}, [fields = {"name", "vat"}]}]]),\n    Resp = Json.Document(Web.Contents("https://your-company.odoo.com/jsonrpc", [Content = Body, Headers = [#"Content-Type" = "application/json"]])),\n    T = Table.FromList(Resp[result], Splitter.SplitByNothing(), {"Row"}),\n    Out = Table.ExpandRecordColumn(T, "Row", {"name", "vat"}, {"name", "vat"})\nin\n    Out'; }
+  function viewApi() {
+    return '<div class="card"><h3>ملاحظة مهمة عن الربط المباشر</h3><div class="hint">المتصفح يمنع غالبًا الاتصال المباشر بـ API أي شركة من صفحة على موقع آخر (CORS). لو الاتصال المباشر فشل، استخدم السكربت الجاهز بالأسفل: يسحب الموردين ومراكز التكلفة والقيود في ملف Excel، تسحبه هنا وتكمل. مفاتيح API تبقى في جهازك فقط ولا تُحفظ.</div></div>' +
+      '<div class="grid2"><div class="card"><h3>دفترة (Daftra) - API</h3><div class="row"><label>اسم الحساب (subdomain)<input type="text" id="dsub" placeholder="mycompany"></label><label>مفتاح API<input type="password" id="dkey"></label></div><div class="row"><button class="b" data-d="suppliers">سحب الموردين</button><button class="b" data-d="cost_center/list/1">سحب مراكز التكلفة</button><button class="b" data-d="journals">سحب القيود</button></div><div class="hint">الجداول المسحوبة تظهر كملفات في تبويب ١ وتقدر تدمجها وتطابقها.</div></div>' +
+      '<div class="card"><h3>أودو (Odoo) - JSON-RPC</h3><div class="row"><label>رابط Odoo<input type="text" id="ourl" placeholder="https://company.odoo.com"></label><label>قاعدة البيانات<input type="text" id="odb"></label></div><div class="row"><label>المستخدم<input type="text" id="ouser"></label><label>مفتاح API<input type="password" id="okey"></label></div><div class="row"><button class="b" data-o="res.partner">الموردين</button><button class="b" data-o="account.analytic.account">مراكز التكلفة</button><button class="b" data-o="account.move.line">قيود اليومية</button></div></div></div>' +
+      '<div class="card"><h3>سكربتات جاهزة (انسخ وشغّل مرة، أو جدولها يوميًا)</h3><div class="row"><button class="b l" data-p="pyd">Python - دفترة → Excel</button><button class="b l" data-p="pyo">Python - أودو → Excel</button><button class="b l" data-p="mf">Power BI - قراءة تقرير الفروقات</button><button class="b l" data-p="md">Power BI - دفترة API</button><button class="b l" data-p="mo">Power BI - أودو JSON-RPC</button></div><pre id="code">اختر سكربت من الأزرار.</pre><div class="row"><button class="b g" id="copy">نسخ</button></div>' +
+      '<div class="hint">في Power BI: الصفحة الرئيسية ← تحويل البيانات ← محرر متقدم، والصق كود M. أو افتح "تحميل تقرير الفروقات" وحمّله مباشرة في Power BI كملف Excel. الكودات تحتاج بياناتك (الاسم، المفتاح، قاعدة البيانات) وتم تجهيزها حسب توثيق دفترة وأودو الرسمي، لكن لم تُجرَّب على حساباتك.</div></div>';
+  }
+  async function pullDaftra(path) {
+    const sub = $('dsub').value.trim().replace(/^https?:\/\//, '').replace(/\.daftra\.com.*$/, ''), key = $('dkey').value.trim();
+    if (!sub || !key) return toast('اكتب اسم الحساب ومفتاح API');
+    try {
+      let items = [], p = 1;
+      for (; p <= 30; p++) {
+        const r = await fetch('https://' + sub + '.daftra.com/api2/' + path + '.json?limit=100&page=' + p, { headers: { apikey: key, Accept: 'application/json' } });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const j = await r.json(); const d = j.data || []; items = items.concat(d); if (d.length < 100) break;
+      }
+      const t = C.jsonToTable(items); addDs('دفترة: ' + path.split('/')[0], [t.headers].concat(t.rows), true); toast('تم سحب ' + items.length + ' سجل'); S.tab = 'files'; render();
+    } catch (e) { toast('فشل الاتصال المباشر (غالبًا CORS). استخدم سكربت بايثون بالأسفل. ' + e.message); }
+  }
+  async function pullOdoo(model) {
+    const url = $('ourl').value.trim().replace(/\/$/, ''), db = $('odb').value.trim(), user = $('ouser').value.trim(), key = $('okey').value.trim();
+    if (!url || !db || !user || !key) return toast('اكمل بيانات أودو');
+    const rpc = async (service, method, args) => { const r = await fetch(url + '/jsonrpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { service, method, args }, id: 1 }) }); const j = await r.json(); if (j.error) throw new Error(j.error.data ? j.error.data.message : 'Odoo error'); return j.result; };
+    try {
+      const uid = await rpc('common', 'login', [db, user, key]);
+      const dom = model === 'res.partner' ? [['supplier_rank', '>', 0]] : model === 'account.move.line' ? [['parent_state', '=', 'posted']] : [];
+      const rows = await rpc('object', 'execute_kw', [db, uid, key, model, 'search_read', [dom], { limit: 5000 }]);
+      const flat = rows.map(r => { const o = {}; Object.keys(r).forEach(k => { const v = r[k]; o[k] = Array.isArray(v) ? (v.length === 2 && typeof v[1] === 'string' ? v[1] : JSON.stringify(v)) : (v === false ? '' : (typeof v === 'object' && v ? JSON.stringify(v) : v)); }); return o; });
+      const t = C.jsonToTable(flat); addDs('أودو: ' + model, [t.headers].concat(t.rows), true); toast('تم سحب ' + rows.length + ' سجل'); S.tab = 'files'; render();
+    } catch (e) { toast('فشل الاتصال المباشر (غالبًا CORS). استخدم سكربت بايثون بالأسفل. ' + e.message); }
+  }
+  function bindApi() {
+    document.querySelectorAll('[data-d]').forEach(b => b.onclick = () => pullDaftra(b.dataset.d));
+    document.querySelectorAll('[data-o]').forEach(b => b.onclick = () => pullOdoo(b.dataset.o));
+    document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const sub = ($('dsub').value.trim() || 'mycompany'); const m = { pyd: pyDaftra(sub), pyo: pyOdoo(), mf: mFile(), md: mDaftra(sub), mo: mOdoo() }; $('code').textContent = m[b.dataset.p]; });
+    $('copy').onclick = () => { navigator.clipboard.writeText($('code').textContent).then(() => toast('تم النسخ')); };
+  }
+
+  // ------------------------------------------------------------ router
+  function render() {
+    $('tabs').innerHTML = TABS.map(t => '<button data-t="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('');
+    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; render(); });
+    const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi }[S.tab];
+    $('view').innerHTML = v();
+    ({ files: bindFiles, recon: bindRecon, cmp: bindCmp, api: bindApi }[S.tab] || (() => { }))();
+  }
+  window.__S = S; window.__render = render;
+  render();
+})();
