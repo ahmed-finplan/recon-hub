@@ -69,10 +69,10 @@
   const need = (...ks) => ks.every(k => ST.built && ST.built[k]);
 
   // ------------------------------------------------------------ main view
-  const SUBS = [['overview', 'الرئيسية والملفات'], ['steps', 'خطوات Power Query'], ['tb', 'تحليل ميزان المراجعة'], ['cls', 'الميزانية وقائمة الدخل المصنفة'], ['bs', 'الميزانية'], ['is', 'قائمة الدخل'], ['ratios', 'النسب والتحليل'], ['dep', 'الإهلاك'], ['notes', 'الإيضاحات'], ['cust', 'العملاء'], ['sup', 'الموردون'], ['proj', 'ربحية المشاريع'], ['sales', 'المبيعات'], ['pay', 'مدفوعات العملاء ↔ المشاريع'], ['tax', 'الضريبة والزكاة'], ['exp', 'تصدير Excel / PDF']];
+  const SUBS = [['overview', 'الرئيسية والملفات'], ['steps', 'خطوات Power Query'], ['tb', 'تحليل ميزان المراجعة'], ['cls', 'الميزانية وقائمة الدخل المصنفة'], ['bs', 'الميزانية'], ['is', 'قائمة الدخل'], ['ratios', 'النسب والتحليل'], ['dep', 'الإهلاك'], ['notes', 'الإيضاحات'], ['cust', 'العملاء'], ['sup', 'الموردون'], ['cc', 'تقرير مركز التكلفة'], ['proj', 'ربحية المشاريع'], ['sales', 'المبيعات'], ['pay', 'مدفوعات العملاء ↔ المشاريع'], ['tax', 'الضريبة والزكاة'], ['exp', 'تصدير Excel / PDF']];
   function view() {
     let h = '<div class="card"><div class="sub2">' + SUBS.map(s => '<button data-sub="' + s[0] + '" class="' + (ST.sub === s[0] ? 'on' : '') + '">' + s[1] + '</button>').join('') + '</div></div>';
-    const f = { overview, steps, tb: tbview, cls, bs, is: isv, ratios, dep, notes, cust, sup, proj, sales, pay, tax, exp }[ST.sub];
+    const f = { overview, steps, tb: tbview, cls, bs, is: isv, ratios, dep, notes, cust, sup, cc: ccrep, proj, sales, pay, tax, exp }[ST.sub];
     return h + f();
   }
   function drop() {
@@ -273,6 +273,32 @@
     const B = ST.built; const names = (B.cust || []).map(c => c.name); const links = A.linkProjects(B.proj, names, ST.link);
     return A.profitability(B.proj, links, B.cust || []).map(p => { const ex = +ST.extra[p.project] || 0; const cost = p.cost + ex; return Object.assign(p, { extra: ex, costAll: cost, profitAll: p.sales - cost, marginAll: p.sales ? (p.sales - cost) / p.sales * 100 : null }); });
   }
+  // ------------------------------------------------------------ cost-center report from journal lines
+  function ccData() {
+    const S = H().S; const d = (S.ds || []).find(x => x.headers.includes('مركز التكلفة') && x.headers.includes('مدين') && x.headers.includes('دائن') && x.headers.includes('كود الحساب')); if (!d) return null;
+    const hx = n => d.headers.indexOf(n), n = x => parseFloat(String(x).replace(/,/g, '')) || 0;
+    const dt = x => { if (typeof x === 'number' || /^\d{5}(\.\d+)?$/.test(String(x))) return new Date(Math.round((+x - 25569) * 86400000)).toISOString().slice(0, 10); return String(x || '').slice(0, 10); };
+    const L = d.rows.map(r => ({ date: dt(r[hx('التاريخ')]), no: hx('رقم القيد') >= 0 ? r[hx('رقم القيد')] : '', ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || ''), code: String(r[hx('كود الحساب')] || ''), acct: hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '') : '', dr: n(r[hx('مدين')]), cr: n(r[hx('دائن')]), cc: String(r[hx('مركز التكلفة')] || '').trim(), src: hx('نوع المصدر') >= 0 ? String(r[hx('نوع المصدر')] || '') : '' }));
+    const names = {}; L.forEach(l => { if (l.cc) names[l.cc] = (names[l.cc] || 0) + 1; });
+    return { L, names: Object.keys(names).sort((a, b) => names[b] - names[a]), counts: names, untagged: L.filter(l => !l.cc).length };
+  }
+  function ccrep() {
+    const D = ccData(); let h = drop(); if (!D) return h + noData('لا توجد قيود يومية بعمود «مركز التكلفة». اسحب القيود من دفترة أو ارفع ملف القيود (يجب أن يحوي: التاريخ، كود الحساب، مدين، دائن، مركز التكلفة).');
+    if (!D.names.length) return h + noData('القيود المحمّلة لا تحمل أي مركز تكلفة (' + D.untagged + ' سطر بلا مركز).');
+    const cur = ST.ccSel && D.names.includes(ST.ccSel) ? ST.ccSel : D.names[0]; ST.ccSel = cur;
+    const L = D.L.filter(l => l.cc === cur), sum = f => L.reduce((t, l) => t + f(l), 0);
+    const rev = sum(l => /^4/.test(l.code) ? l.cr - l.dr : 0), cost = sum(l => /^[5-9]/.test(l.code) ? l.dr - l.cr : 0), td = sum(l => l.dr), tc = sum(l => l.cr);
+    h += '<div class="card"><h3>تقرير مركز التكلفة</h3><div class="row"><label>مركز التكلفة<select id="ccsel">' + D.names.map(x => '<option value="' + esc(x) + '"' + (x === cur ? ' selected' : '') + '>' + esc(x) + ' (' + D.counts[x] + ' سطر)</option>').join('') + '</select></label><button class="b g" id="ccx">تحميل Excel لهذا المركز</button></div>';
+    h += '<div class="kpis">' + kpi('عدد السطور', L.length) + kpi('إجمالي المدين', fmt(R2(td))) + kpi('إجمالي الدائن', fmt(R2(tc))) + kpi('إيرادات (حسابات 4)', fmt(R2(rev))) + kpi('تكاليف ومصروفات (حسابات 5 إلى 9)', fmt(R2(cost))) + kpi('الربح / (الخسارة)', fmt(R2(rev - cost))) + '</div>';
+    const by = {}; L.forEach(l => { const k = l.code + ' - ' + l.acct; const o = by[k] || (by[k] = { dr: 0, cr: 0, n: 0 }); o.dr += l.dr; o.cr += l.cr; o.n++; });
+    h += '<h4>حسب الحساب</h4>' + tbl(['الحساب', 'عدد السطور', 'مدين', 'دائن', 'الصافي (مدين − دائن)'], Object.keys(by).sort().map(k => [k, by[k].n, R2(by[k].dr), R2(by[k].cr), R2(by[k].dr - by[k].cr)]), { num: [1, 2, 3, 4] });
+    h += '<h4>قيود اليومية لهذا المركز (' + L.length + ')</h4>' + tbl(['التاريخ', 'رقم القيد', 'الحساب', 'البيان', 'مدين', 'دائن', 'نوع المصدر'], L.slice().sort((a, b) => a.date.localeCompare(b.date)).map(l => [l.date, l.no, l.code + ' - ' + l.acct, l.ds, R2(l.dr), R2(l.cr), l.src]), { num: [4, 5], limit: 1000 });
+    const B = ST.built; if (B && B.sales && B.sales.rows.length) { const ks = Object.keys(B.sales.rows[0]).filter(k => /مشروع|مركز|project|cost/i.test(k)); const inv = ks.length ? B.sales.rows.filter(r => ks.some(k => String(r[k]).trim() === cur)) : [];
+      h += '<h4>فواتير مبيعات مرتبطة بالمركز (' + inv.length + ')</h4>' + (ks.length ? tbl(Object.keys(B.sales.rows[0]).slice(0, 10), inv.slice(0, 500).map(r => Object.keys(B.sales.rows[0]).slice(0, 10).map(k => r[k])), {}) : '<div class="hint">تقرير المبيعات المحمّل لا يحوي عمود مشروع أو مركز تكلفة.</div>'); }
+    h += '<div class="hint">المصدر: عمود مركز التكلفة في قيود اليومية. سطور بلا مركز تكلفة: ' + D.untagged + ' (غير مشمولة). الإيرادات والتكاليف تُحسب بأول رقم من كود الحساب (4 إيرادات، 5 إلى 9 تكاليف ومصروفات) وهذا افتراض راجعه. لم يُختبر على قيود دفترة الحقيقية بعد.</div></div>';
+    return h;
+  }
+  function ccExport() { const D = ccData(); if (!D) return; const L = D.L.filter(l => l.cc === ST.ccSel); H().download([['قيود المركز', [['التاريخ', 'رقم القيد', 'كود الحساب', 'الحساب', 'البيان', 'مدين', 'دائن', 'نوع المصدر']].concat(L.map(l => [l.date, l.no, l.code, l.acct, l.ds, R2(l.dr), R2(l.cr), l.src])), [14, 12, 12, 26, 36, 14, 14, 14]]], 'مركز-تكلفة-' + String(ST.ccSel).replace(/[\\/:*?"<>|]/g, '_') + '.xlsx'); }
   function proj() {
     const B = ST.built; if (!B || !B.proj) return drop() + noData('ارفع تقرير مراكز التكلفة.'); const P = projData(); const names = (B.cust || []).map(c => c.name).sort();
     const tot = k => P.reduce((a, p) => a + (p[k] || 0), 0); const win = P.filter(p => p.profitAll > 0).length;
@@ -432,6 +458,7 @@
   function bind() {
     payBind();
     document.querySelectorAll('[data-dref]').forEach(i => i.onchange = () => { ST.dref = ST.dref || {}; ST.dref[i.dataset.dref] = i.value; window.__render(); });
+    if ($('ccsel')) $('ccsel').onchange = e => { ST.ccSel = e.target.value; window.__render(); }; if ($('ccx')) $('ccx').onclick = ccExport;
     document.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { ST.sub = b.dataset.sub; window.__render(); });
     const dz = $('adrop'), fi = $('afi');
     if (dz) { dz.onclick = () => fi.click(); fi.onchange = () => addFiles([...fi.files]); dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); addFiles([...e.dataTransfer.files]); }; }
