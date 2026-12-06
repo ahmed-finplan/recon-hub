@@ -6,6 +6,17 @@
   const ST = { kind: 'cust', from: '', to: '', pc: '1204', ps: '2211', sel: '' };
   const num = x => parseFloat(String(x).replace(/,/g, '')) || 0;
   const dt = x => { if (typeof x === 'number' || /^\d{5}(\.\d+)?$/.test(String(x))) return new Date(Math.round((+x - 25569) * 86400000)).toISOString().slice(0, 10); const s = String(x || '').trim(); const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : s.slice(0, 10); };
+  // ---- classify from the chart of accounts hierarchy (parent / sub-account), not from fixed code guesses
+  function coaInfo() {
+    const d = (H().S.ds || []).find(x => x.headers.includes('كود الحساب') && x.headers.includes('اسم الحساب') && !x.headers.includes('مدين') && !x.headers.includes('دائن') && x.rows.length > 3); if (!d) return null;
+    const ic = d.headers.indexOf('كود الحساب'), inm = d.headers.indexOf('اسم الحساب'), il = d.headers.indexOf('مستوى الحساب');
+    const acc = d.rows.map(r => ({ code: String(r[ic]).trim(), name: String(r[inm]).trim(), main: il >= 0 && /رئيسي/.test(String(r[il])) })).filter(a => a.code);
+    const codes = acc.map(a => a.code); const kids = a => codes.filter(c => c !== a.code && c.startsWith(a.code)).length;
+    const parents = acc.filter(a => (a.main || kids(a) > 0) && kids(a) >= 0).map(a => Object.assign({ n: kids(a) }, a));
+    const pick = (re1, re2, dig) => { const ps = parents.filter(p => p.code[0] === dig && p.n > 0); const ex = ps.filter(p => re1.test(p.name)).sort((a, b) => a.code.length - b.code.length || b.n - a.n)[0]; return (ex || ps.filter(p => re2.test(p.name)).sort((a, b) => a.code.length - b.code.length || b.n - a.n)[0] || {}).code || ''; };
+    return { parents, cust: pick(/^(ال)?عملاء$/, /عملاء|مدينون|ذمم\s*مدين|receivable|customer/i, '1'), sup: pick(/^(ال)?موردون$/, /موردون|دائنون|ذمم\s*دائن|payable|supplier/i, '2') };
+  }
+  function ensurePrefix() { const c = coaInfo(); ST.coa = c; if (c) { if (!ST.pcSet && c.cust) ST.pc = c.cust; if (!ST.psSet && c.sup) ST.ps = c.sup; } }
   function jds() { return (H().S.ds || []).find(d => ['التاريخ', 'كود الحساب', 'مدين', 'دائن'].every(h => d.headers.includes(h)) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد'))); }
   function lines() {
     const d = jds(); if (!d) return null; const hx = n => d.headers.indexOf(n);
@@ -33,12 +44,13 @@
     });
     return { L, rows, cust, from, to, effCc, byEntry };
   }
+  function pfx(id, label, val, dig) { const c = ST.coa; if (!c) return '<label>' + label + ' (كود)<input id="' + id + '" value="' + esc(val) + '" style="min-width:80px"></label>'; const ps = c.parents.filter(p => p.code[0] === dig && p.n > 0); return '<label>' + label + '<select id="' + id + '">' + ps.map(p => '<option value="' + esc(p.code) + '"' + (p.code === val ? ' selected' : '') + '>' + esc(p.code + ' - ' + p.name + ' (' + p.n + ' حساب تحته)') + '</option>').join('') + '</select></label>'; }
   const AGH = ['0-30 يوم', '31-60 يوم', '61-90 يوم', 'أكثر من 90 يوم'];
   function view() {
-    const D = build(); let h = '';
-    h += '<div class="card"><h3>كشوف العملاء والموردين والتقرير المدمج (من قيود اليومية)</h3><div class="hint">كل الأرقام من قيود اليومية على حسابات العملاء والموردين، حتى لو الموردون مسجلون كقيود وليس فواتير. العميل = كود يبدأ بـ ' + esc(ST.pc) + '، المورد = كود يبدأ بـ ' + esc(ST.ps) + ' (غيّرهما إن اختلف دليلك). الأعمار بطريقة الأقدم أولًا (FIFO). مسودة مساعدة، راجعها قبل الاعتماد.</div>';
+    ensurePrefix(); const D = build(); let h = '';
+    h += '<div class="card"><h3>كشوف العملاء والموردين والتقرير المدمج (من قيود اليومية)</h3><div class="hint">كل الأرقام من قيود اليومية على حسابات العملاء والموردين، حتى لو الموردون مسجلون كقيود وليس فواتير. العميل = كل حساب تحت الحساب الرئيسي ' + esc(ST.pc) + '، المورد = كل حساب تحت ' + esc(ST.ps) + (ST.coa ? ' (مقروءان من هرم دليل الحسابات)' : ' (لا يوجد دليل حسابات محمّل، افتراض مؤقت)') + ' (غيّرهما إن اختلف دليلك). الأعمار بطريقة الأقدم أولًا (FIFO). مسودة مساعدة، راجعها قبل الاعتماد.</div>';
     h += '<div class="sub2">' + [['cust', 'العملاء (مستحق لنا)'], ['sup', 'الموردون (مستحق علينا)'], ['merged', 'التقرير المدمج']].map(x => '<button data-jk="' + x[0] + '" class="' + (ST.kind === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>';
-    h += '<div class="row"><label>من تاريخ<input type="text" id="jf" value="' + esc(ST.from) + '" placeholder="YYYY-MM-DD"></label><label>إلى تاريخ<input type="text" id="jt" value="' + esc(ST.to) + '" placeholder="YYYY-MM-DD"></label><label>بادئة كود العملاء<input id="jpc" value="' + esc(ST.pc) + '" style="min-width:80px"></label><label>بادئة كود الموردين<input id="jps" value="' + esc(ST.ps) + '" style="min-width:80px"></label></div></div>';
+    h += '<div class="row"><label>من تاريخ<input type="text" id="jf" value="' + esc(ST.from) + '" placeholder="YYYY-MM-DD"></label><label>إلى تاريخ<input type="text" id="jt" value="' + esc(ST.to) + '" placeholder="YYYY-MM-DD"></label>' + pfx('jpc', 'حساب العملاء الرئيسي', ST.pc, '1') + pfx('jps', 'حساب الموردين الرئيسي', ST.ps, '2') + '</div></div>';
     if (!D) return h + '<div class="card">لا توجد قيود يومية محمّلة. اسحبها من دفترة (الصفحة الرئيسية، الخيار ٢) أو ارفع ملف القيود (التاريخ، رقم القيد، كود الحساب، الحساب، مدين، دائن).</div>';
     if (ST.kind === 'merged') return h + merged();
     const label = D.cust ? 'العميل' : 'المورد', Rw = D.rows;
@@ -82,7 +94,7 @@
   }
   function bind() {
     document.querySelectorAll('[data-jk]').forEach(b => b.onclick = () => { ST.kind = b.dataset.jk; ST.sel = ''; window.__render(); });
-    [['jf', 'from'], ['jt', 'to'], ['jpc', 'pc'], ['jps', 'ps']].forEach(([id, k]) => { if ($(id)) $(id).onchange = e => { ST[k] = e.target.value.trim(); ST.sel = ''; window.__render(); }; });
+    [['jf', 'from'], ['jt', 'to'], ['jpc', 'pc'], ['jps', 'ps']].forEach(([id, k]) => { if ($(id)) $(id).onchange = e => { ST[k] = e.target.value.trim(); if (k === 'pc') ST.pcSet = 1; if (k === 'ps') ST.psSet = 1; ST.sel = ''; window.__render(); }; });
     if ($('jsel')) $('jsel').onchange = e => { ST.sel = e.target.value; window.__render(); };
     if ($('jx')) $('jx').onclick = exportX;
   }
