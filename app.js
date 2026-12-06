@@ -4,7 +4,7 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmt = n => (n === null || n === undefined || n === '') ? '' : Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const S = { tab: 'files', ds: [], cur: 0, undo: [], recon: null, rsub: 'matched', cmp: null, f: {} };
+  const S = { tab: 'home', ds: [], cur: 0, undo: [], recon: null, rsub: 'matched', cmp: null, f: {} };
   const TABS = [['files', '١. الملفات وتجهيز البيانات'], ['recon', '٢. مطابقة البنك'], ['cmp', '٣. فروقات التقارير'], ['sup', '٤. الموردين ومراكز التكلفة'], ['dash', '٥. لوحة وتحليل مالي'], ['api', '٦. الربط (API / Power BI / Odoo / دفترة)'], ['bi', '٧. Power BI']];
 
   function toast(m) { const t = $('toast'); t.textContent = (window.I18N && I18N.en()) ? I18N.T(m) : m; t.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 3200); }
@@ -432,7 +432,8 @@
 
   // ------------------------------------------------------------ router
   function render() {
-    $('tabs').innerHTML = TABS.map(t => '<button data-t="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('');
+    const MENU = window.EXT && EXT.menu; const VIS = MENU ? MENU.map(m => [m[0], I18N.en() ? m[2] : m[1]]) : TABS;
+    $('tabs').innerHTML = VIS.map(t => '<button data-t="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('');
     document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; render(); });
     const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab] || (window.EXT && EXT.views[S.tab]);
     $('view').innerHTML = v();
