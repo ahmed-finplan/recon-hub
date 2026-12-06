@@ -5,7 +5,7 @@
   const loaded = []; // {name, size, state}
   const bar = document.createElement('div'); bar.id = 'databar'; const main = document.getElementById('view'); main.parentNode.insertBefore(bar, main);
   let open = true;
-  const kindName = n => { const A = window.Acct, ST = window.__ACCT; const f = ST && ST.files.find(x => x.name === n); return f && f.kind ? (A.KIND_AR[f.kind] || f.kind) : ''; };
+  const kindName = n => { const dd = (H().S.ds || []).find(x => x.name === n); const ak = window.__arKind && dd ? window.__arKind(dd.name, dd.headers) : ''; if (ak) return ak; const A = window.Acct, ST = window.__ACCT; const f = ST && ST.files.find(x => x.name === n); return f && f.kind ? (A.KIND_AR[f.kind] || f.kind) : ''; };
   function paint() {
     const ST = window.__ACCT, M = window.__MERGE, S = H().S;
     const nds = S && S.ds ? S.ds.length : 0;
@@ -41,4 +41,26 @@
   const orig = window.__render; window.__render = function () { orig(); if (!document.getElementById('gdrop')) paint(); else { const ch = bar.querySelector('.chips'); } };
   paint();
   const lb = document.getElementById('lang'); if (lb) lb.addEventListener('click', () => setTimeout(paint, 0));
+})();
+
+// ===== every table in every report: search box + Excel button =====
+(function () {
+  const H = () => window.__H; const view = document.getElementById('view'); if (!view) return; let busy = false, timer = null, n = 0;
+  function enhance() {
+    if (busy) return; busy = true;
+    try {
+      view.querySelectorAll('table').forEach(t => {
+        if (t.dataset.flt || t.closest('[data-noflt]')) return; const rows = t.querySelectorAll('tbody tr'); if (rows.length < 3) return; t.dataset.flt = '1';
+        const bar = document.createElement('div'); bar.className = 'row tbar'; bar.dataset.noflt = '1'; const id = 'tf' + (++n);
+        bar.innerHTML = '<input id="' + id + '" placeholder="🔍 بحث في هذا الجدول (اسم، رقم...)" style="min-width:200px;flex:1"><button class="btn sm" type="button">⬇ Excel</button><span class="hint"></span>';
+        t.parentNode.insertBefore(bar, t);
+        const inp = bar.querySelector('input'), cnt = bar.querySelector('span');
+        const run = () => { const q = inp.value.trim().toLowerCase(); let v = 0; t.querySelectorAll('tbody tr').forEach(r => { const ok = !q || r.innerText.toLowerCase().includes(q); r.style.display = ok ? '' : 'none'; if (ok) v++; }); cnt.textContent = q ? v + ' / ' + rows.length : ''; };
+        inp.oninput = run;
+        bar.querySelector('button').onclick = () => { const head = [...t.querySelectorAll('thead th')].map(x => x.innerText.trim()); const body = [...t.querySelectorAll('tbody tr')].filter(r => r.style.display !== 'none').map(r => [...r.children].map(c => { const s = c.innerText.trim(), x = s.replace(/,/g, ''); return /^-?\d+(\.\d+)?$/.test(x) ? parseFloat(x) : s; })); const h2 = view.querySelector('h3,h4'); const nm = ((h2 && h2.innerText) || 'تقرير').replace(/[\\/:*?\[\]]/g, ' ').slice(0, 28); H().download([[nm || 'تقرير', [head].concat(body), head.map(() => 18)]], nm.trim() + '.xlsx'); };
+      });
+    } finally { busy = false; }
+  }
+  new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(enhance, 150); }).observe(view, { childList: true, subtree: true });
+  setTimeout(enhance, 500);
 })();
