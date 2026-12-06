@@ -171,11 +171,23 @@
     }).join('');
   }
   function readMap(prefix, bank) { const m = {}; FIELDS.forEach(f => { const e = $(prefix + f[0]); if (e && e.value !== '') m[f[0]] = +e.value; }); return m; }
+  // tab 2: only transaction-like tables can be a bank statement or ledger; pulled master tables (suppliers, clients...) never qualify
+  const isTxn = d => { try { const m = C.autoMap(d.headers); return m.date !== undefined && (m.debit !== undefined || m.credit !== undefined || m.amount !== undefined) && d.rows.length > 0; } catch (e) { return false; } };
+  const txnIdx = () => S.ds.map((d, i) => i).filter(i => isTxn(S.ds[i]));
+  const BANKNAME = /account[_ ]?statement|bank|بنك|راجحي|أهلي|الاهلي|الأهلي|inma|الإنماء|riyad|الرياض|كشف حساب بنك|كشف بنك/i, NOTBANK = /عميل|عملاء|customer|client|project|مشروع|مشاريع|cost|تكلفة|sales|مبيعات|pivot|piv|invoice|فاتورة/i, LEDNAME = /journal|ledger|قيود|يومية|دفتر|general/i;
+  function recDefaults() {
+    const t = txnIdx(); let bi = t.find(i => BANKNAME.test(S.ds[i].name) && !NOTBANK.test(S.ds[i].name)); if (bi === undefined) bi = t.find(i => !NOTBANK.test(S.ds[i].name)); if (bi === undefined) bi = t[0];
+    let li = t.find(i => i !== bi && LEDNAME.test(S.ds[i].name)); if (li === undefined) li = t.find(i => i !== bi && !NOTBANK.test(S.ds[i].name)); if (li === undefined) li = t.find(i => i !== bi);
+    return { t, bi, li };
+  }
+  function acctCol(d) { if (!d) return -1; return d.headers.findIndex((h, j) => /account|حساب|treasury|خزينة/i.test(String(h)) && !/code|كود|رقم/i.test(String(h)) && new Set(d.rows.slice(0, 3000).map(r => r[j])).size > 1 && new Set(d.rows.slice(0, 3000).map(r => r[j])).size < 400); }
+  function acctVals(d, j) { const set = [...new Set(d.rows.map(r => String(r[j])).filter(Boolean))].sort(); const bank = set.filter(x => /بنك|bank|راجحي|أهلي|الاهلي|الأهلي|الإنماء|inma/i.test(x)); return bank.concat(set.filter(x => !bank.includes(x))); }
   function viewRecon() {
-    if (S.ds.length < 2) return '<div class="card">حمّل ملفين على الأقل (كشف البنك ودفتر البنك من البرنامج المحاسبي) من تبويب الملفات، أو جرّب البيانات التجريبية.</div>';
-    const bi = S.f.bi !== undefined ? S.f.bi : 0, li = S.f.li !== undefined ? S.f.li : 1;
-    let h = '<div class="card"><h3>إعداد المطابقة</h3><div class="grid2"><div><b>كشف البنك</b><div class="row"><label>الملف' + sel('bi', dsOpts(), bi) + '</label></div><div class="row" id="bmap">' + mapUI('b_', S.ds[bi], true) + '</div></div>' +
-      '<div><b>دفتر البنك في البرنامج المحاسبي</b><div class="row"><label>الملف' + sel('li', dsOpts(), li) + '</label></div><div class="row" id="lmap">' + mapUI('l_', S.ds[li], false) + '</div></div></div>' +
+    const D = recDefaults(); const guard = (D.t.length < 1 || (D.t.length < 2 && D.li === undefined)) ;
+    if (D.bi === undefined) return '<div class="card"><h3>مطابقة البنك</h3>ارفع كشف البنك (Excel / CSV / PDF نصي) من شريط الملفات أعلى الصفحة. الجداول المسحوبة (موردين، عملاء...) لا تظهر هنا لأنها ليست كشف حساب. <button class="b g" id="demo2">جرّب بيانات تجريبية</button></div>';
+    const bi = S.f.bi !== undefined && D.t.includes(S.f.bi) ? S.f.bi : D.bi, li = S.f.li !== undefined && D.t.includes(S.f.li) ? S.f.li : (D.li !== undefined ? D.li : D.bi); const bList = D.t.map(i => [i, S.ds[i].name]); const bOnly = D.t.filter(i => !NOTBANK.test(S.ds[i].name) || i === bi), bListB = bOnly.map(i => [i, S.ds[i].name]); const lj = acctCol(S.ds[li]); const lv = lj >= 0 ? acctVals(S.ds[li], lj) : []; const laCur = S.f.la !== undefined && lv.includes(S.f.la) ? S.f.la : (lv[0] || '');
+    let h = '<div class="card"><h3>إعداد المطابقة</h3><div class="grid2"><div><b>كشف البنك</b><div class="row"><label>الملف' + sel('bi', bListB, bi) + '</label></div><div class="row" id="bmap">' + mapUI('b_', S.ds[bi], true) + '</div></div>' +
+      '<div><b>دفتر البنك في البرنامج المحاسبي (قيود/دفتر الأستاذ)</b><div class="row"><label>الملف' + sel('li', bList, li) + '</label>' + (lj >= 0 ? '<label>حساب البنك من دليل الحسابات / الأعمدة (' + esc(S.ds[li].headers[lj]) + ')' + sel('la', lv.map(x => [x, x]), laCur) + '</label>' : '') + '</div>' + (li === bi ? '<div class="hint" style="color:#b45309">لا يوجد جدول قيود أو دفتر أستاذ محمّل غير كشف البنك. ارفع تقرير دفتر/كشف حساب البنك من البرنامج، أو اسحب القيود من تبويب الربط المباشر (API).</div>' : '') + '<div class="row" id="lmap">' + mapUI('l_', S.ds[li], false) + '</div></div></div>' +
       '<div class="row"><label>فرق التاريخ المسموح (أيام)<input type="number" id="td" value="' + (S.f.td !== undefined ? S.f.td : 3) + '" min="0"></label>' +
       '<label>فرق مبلغ مسموح (ريال)<input type="number" id="ta" value="' + (S.f.ta !== undefined ? S.f.ta : 0) + '" min="0" step="0.01"></label>' +
       '<label>في الدفتر، المدين يعني<select id="dir"><option value="in">دخول للبنك (دفتر حساب البنك)</option><option value="out">خروج من البنك (عكس)</option></select></label>' +
@@ -213,10 +225,12 @@
     return h;
   }
   function bindRecon() {
-    if (S.ds.length < 2) return;
+    const d2 = $('demo2'); if (d2) { d2.onclick = loadDemo; return; }
+    if (!$('bi')) return;
+    if ($('la')) $('la').onchange = e => { S.f.la = e.target.value; };
     ['bi', 'li'].forEach(id => $(id).onchange = e => { S.f[id] = +e.target.value; FIELDS.forEach(f => { delete S.f['b_' + f[0]]; delete S.f['l_' + f[0]]; }); render(); });
     $('run').onclick = () => {
-      const bd = S.ds[+$('bi').value], ld = S.ds[+$('li').value]; S.f.bi = +$('bi').value; S.f.li = +$('li').value;
+      const bd = S.ds[+$('bi').value]; let ld = S.ds[+$('li').value]; if (+$('bi').value === +$('li').value) return toast('اختر دفتر/قيود البرنامج في الجانب الثاني (غير كشف البنك).'); const lj2 = acctCol(ld); if (lj2 >= 0 && $('la')) { S.f.la = $('la').value; ld = Object.assign({}, ld, { rows: ld.rows.filter(r => String(r[lj2]) === S.f.la) }); } S.f.bi = +$('bi').value; S.f.li = +$('li').value;
       const bm = readMap('b_'), lm = readMap('l_'); S.f.td = +$('td').value; S.f.ta = +$('ta').value;
       if (bm.date === undefined || lm.date === undefined || (bm.debit === undefined && bm.credit === undefined && bm.amount === undefined) || (lm.debit === undefined && lm.credit === undefined && lm.amount === undefined)) return toast('حدد عمود التاريخ وأعمدة المبلغ في الملفين');
       const bank = C.normalize(bd, bm, { debitIsIn: false }), led = C.normalize(ld, lm, { debitIsIn: $('dir').value === 'in' });
