@@ -405,7 +405,7 @@
     const lb = $('lang'); if (lb) { lb.textContent = I18N.en() ? 'العربية' : 'English'; lb.onclick = () => { localStorage.setItem('lang', I18N.en() ? 'ar' : 'en'); render(); }; }
     I18N.apply();
   }
-  window.__S = S; window.__render = render; window.__H = { esc, fmt, tbl, download, toast, sel, S };
+  window.__S = S; window.__render = render; window.__H = { esc, fmt, tbl, download, toast, sel, S, loadFiles };
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   (window.EXT.tabs || []).forEach(t => { if (!TABS.some(x => x[0] === t[0])) TABS.push(t); });
   render();
