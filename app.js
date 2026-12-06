@@ -20,7 +20,13 @@
     if (!rows.length) h += '<div class="hint">لا توجد صفوف.</div>';
     return h;
   }
+  // IFRS / SOCPA wording for display and exports (internal keys keep the program's own names)
+  const TERMS = [['الخصوم وحقوق الملكية', 'الالتزامات وحقوق الملكية'], ['الخصوم طويلة الأجل', 'الالتزامات غير المتداولة'], ['الخصوم غير المتداولة', 'الالتزامات غير المتداولة'], ['الخصوم المتداولة', 'الالتزامات المتداولة'], ['الأصول الثابتة (صافي)', 'الممتلكات والآلات والمعدات (صافي)'], ['الأصول الثابتة', 'الممتلكات والآلات والمعدات'], ['أصول ثابتة', 'ممتلكات وآلات ومعدات'], ['الخصوم', 'الالتزامات'], ['خصوم', 'التزامات']];
+  const term = x => { if (typeof x !== 'string') return x; for (const [a, b] of TERMS) if (x.indexOf(a) >= 0) x = x.split(a).join(b); return x; };
+  window.__term = term;
+  function termDom(root) { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { const v = n.nodeValue; if (/خصوم|أصول ثابتة|الأصول الثابتة/.test(v)) { const t = term(v); if (t !== v) n.nodeValue = t; } } root.querySelectorAll('option').forEach(o => { if (/خصوم|ثابتة/.test(o.text)) o.text = term(o.text); }); }
   function download(wbSheets, filename) {
+    wbSheets = wbSheets.map(([nm, aoa, wd]) => [term(nm), aoa.map(r => r.map(c => typeof c === 'string' ? term(c) : c)), wd]);
     const wb = XLSX.utils.book_new();
     const en = window.I18N && I18N.en();
     wbSheets.forEach(([name, aoa, widths]) => {
@@ -463,6 +469,7 @@
     ({ files: bindFiles, recon: bindRecon, cmp: bindCmp, api: bindApi, bi: bindBI }[S.tab] || (window.EXT && EXT.binds[S.tab]) || (() => { }))();
     const lb = $('lang'); if (lb) { lb.textContent = I18N.en() ? 'العربية' : 'English'; lb.onclick = () => { localStorage.setItem('lang', I18N.en() ? 'ar' : 'en'); render(); }; }
     I18N.apply();
+    if (!I18N.en()) termDom(document.body);
   }
   window.__S = S; window.__render = render; window.__H = { esc, fmt, tbl, download, toast, sel, S, loadFiles };
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
