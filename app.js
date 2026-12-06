@@ -66,7 +66,7 @@
     const n = file.name;
     try {
       if (/\.pdf$/i.test(n)) { addDs(n, await readPdf(file)); toast('تم قراءة PDF: ' + n); return; }
-      const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', codepage: 65001 });
+      let wb; if (/\.csv$/i.test(n)) { let tx = new TextDecoder('utf-8').decode(new Uint8Array(await file.arrayBuffer())).replace(/^\ufeff+/, ''); tx = tx.replace(/\\"(?![,\r\n])/g, '""'); wb = XLSX.read(tx, { type: 'string', raw: true }); wb.SheetNames.forEach(sn => { const ws = wb.Sheets[sn]; Object.keys(ws).forEach(k => { if (k[0] === '!') return; const c = ws[k]; if (c && c.t === 's' && /^-?\d+(\.\d+)?$/.test(String(c.v).trim())) { c.t = 'n'; c.v = parseFloat(c.v); } }); }); } else wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', codepage: 65001 });
       wb.SheetNames.forEach(sn => {
         const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' });
         if (rows.some(r => r.some(c => c !== ''))) addDs(wb.SheetNames.length > 1 ? n + ' ▸ ' + sn : n, rows);
