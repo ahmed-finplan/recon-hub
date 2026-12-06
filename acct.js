@@ -266,6 +266,78 @@
     return projects.map(p => { const l = lmap[p.project] || {}; const c = cmap[l.customer]; return Object.assign({}, p, { customer: l.customer || '', linkScore: l.score || 0, invoiced: c ? c.invoiced : null, collected: c ? c.collected : null, custBalance: c ? c.balance : null, collectPct: c && c.invoiced ? c.collected / c.invoiced * 100 : null }); });
   }
 
+
+  // ---- payment allocation: customer payments -> invoices -> projects
+  const STOP = new Set(['مشروع','شركه','شركة','مؤسسه','مؤسسة','المحدوده','المحدودة','للمقاولات','حوالة','حواله','واردة','واردة','وارده','دفعه','دفعة','من','الي','الى','في','علي','على','عن','بنك','رقم','فاتوره','فاتورة','حساب','قيمه','قيمة','تحصيل','سداد','مدفوعات','العميل','تحويل','مقابل','مبلغ','بناء','طلب','خدمات','اعمال','أعمال','التجاريه','التجارية','والتجاره','للتجاره','العالميه','العالمية','الرياض','الاهلي','الأهلي','الراجحي','حي']);
+  function nrm(t) { return String(t || '').replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').toLowerCase(); }
+  function toks(t) { return nrm(t).split(/[^a-z0-9\u0600-\u06FF]+/).filter(w => w.length >= 3 && !STOP.has(w) && !STOP.has(w.replace(/^ال/, ''))).map(w => w.replace(/^ال/, '')); }
+  function invNums(text) {
+    const out = []; const t = String(text || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+    const re = /(?:فاتور[ةه]|فواتير|inv(?:oice)?)\s*(?:رقم|no\.?)?\s*#?\s*(\d{1,10})(?:\s*(?:و|,|،)\s*#?(\d{1,10}))*/gi; let m;
+    while ((m = re.exec(t))) { (m[0].match(/\d{1,10}/g) || []).forEach(x => out.push(x)); }
+    return out;
+  }
+  function allocatePayments(stmtRows, projects, manual, opts) {
+    opts = opts || {}; manual = manual || {};
+    const by = {}; stmtRows.forEach(r => { (by[r['Customer Name']] = by[r['Customer Name']] || []).push(r); });
+    const pj = projects.map(p => ({ name: p.project || p.name || p, tk: toks(p.project || p.name || p) }));
+    const df = {}; pj.forEach(p => new Set(p.tk).forEach(w => df[w] = (df[w] || 0) + 1));
+    const idf = w => Math.log(1 + pj.length / (df[w] || 1));
+    const payments = [], invoices = [];
+    Object.keys(by).forEach(cust => {
+      const rows = by[cust].slice().sort((a, b) => String(a.Date).localeCompare(String(b.Date)));
+      const ctk = toks(cust);
+      const invs = []; const pays = [];
+      rows.forEach((r, i) => {
+        const d = r['مدين'] || 0, c = r['دائن'] || 0;
+        const text = r['الوصف'] || '';
+        const isOpen = /الرصيد الافتتاحي/.test(text);
+        if (d > 0.5 || (isOpen && d > 0)) invs.push({ cust, no: isOpen ? 'OPEN' : String(r['رقم الفاتورة'] || (text.match(/#(\d+)/) || [])[1] || '').replace(/^0+/, ''), label: isOpen ? 'رصيد افتتاحي' : ('#' + (r['رقم الفاتورة'] || '')), date: r.Date, amount: d, open: d, paid: [], project: '' });
+        else if (c > 0.5) pays.push({ key: cust + '|' + i, cust, date: r.Date, amount: c, text, type: r['نوع الدفع'] || (/مرتجع/.test(text) ? 'مرتجع' : ''), alloc: [], rule: '', conf: '', project: '', ptype: '' });
+      });
+      // project candidates per customer: tokens in customer name help
+      const projScore = (text, withCust) => {
+        const tt = new Set(toks(text)); let best = null, bs = 0, second = 0;
+        pj.forEach(p => { let s = 0; p.tk.forEach(w => { if (tt.has(w)) s += idf(w); else if (withCust && ctk.includes(w)) s += idf(w) * 0.5; }); const norm = s / (1 + 0.15 * Math.max(0, p.tk.length - 2)); if (norm > bs) { second = bs; bs = norm; best = p; } else if (norm > second) second = norm; });
+        return { best, bs, second };
+      };
+      pays.forEach(p => {
+        const open = invs.filter(v => v.open > 0.5 && v.date <= p.date || v.open > 0.5 && v.no === 'OPEN');
+        const take = (v, amt) => { amt = Math.min(amt, v.open); if (amt <= 0) return 0; v.open -= amt; v.paid.push({ pay: p.key, amount: amt, date: p.date }); p.alloc.push({ inv: v.label, amount: amt }); return amt; };
+        let rem = p.amount;
+        const man = manual[p.key];
+        const nums = invNums(p.text);
+        if (nums.length) { nums.forEach(n => { const v = invs.find(x => x.no === String(Number(n)) && x.open > 0.5); if (v && rem > 0.5) rem -= take(v, rem); }); if (p.alloc.length) { p.rule = 'رقم الفاتورة في الوصف'; p.conf = 'high'; } }
+        if (rem > 0.5 && !p.alloc.length) { const ex = open.filter(v => Math.abs(v.open - rem) <= 1.5); if (ex.length === 1) { rem -= take(ex[0], rem); p.rule = 'مطابقة المبلغ لفاتورة مفتوحة'; p.conf = 'high'; } else if (ex.length > 1) { rem -= take(ex[0], rem); p.rule = 'مبلغ مطابق لأكثر من فاتورة (الأقدم)'; p.conf = 'med'; } }
+        if (rem > 0.5) { const fifo = invs.filter(v => v.open > 0.5).sort((a, b) => (a.no === 'OPEN' ? -1 : b.no === 'OPEN' ? 1 : String(a.date).localeCompare(String(b.date)))); const had = p.alloc.length; for (const v of fifo) { if (rem <= 0.5) break; rem -= take(v, rem); } if (p.alloc.length > had) { if (!p.rule) { p.rule = 'تخصيص FIFO على الأقدم'; p.conf = 'low'; } else p.rule += ' + FIFO'; } }
+        p.unallocated = Math.max(0, rem); if (p.unallocated > 0.5 && !p.rule) { p.rule = 'دفعة مقدمة / لا فواتير مفتوحة'; p.conf = 'low'; }
+        p.ptype = p.type;
+      });
+      // project attribution for invoices and payments
+      const custProj = projScore(cust, false);
+      pays.forEach(p => {
+        if (manual[p.key] !== undefined) { p.project = manual[p.key]; p.rule = 'يدوي'; p.conf = 'manual'; return; }
+        const r = projScore(p.text, true);
+        if (r.best && r.bs >= 1.0 && r.bs > r.second * 1.1) { p.project = r.best.name; p.projRule = 'كلمات الوصف'; }
+        else if (custProj.best && custProj.bs >= 1.2 && custProj.bs > custProj.second * 1.1) { p.project = custProj.best.name; p.projRule = 'اسم العميل'; }
+        else p.projRule = '';
+      });
+      // invoices inherit project from the payments that settled them (most weight), else customer project
+      invs.forEach(v => {
+        const w = {}; v.paid.forEach(x => { const p = pays.find(q => q.key === x.pay); if (p && p.project) w[p.project] = (w[p.project] || 0) + x.amount; });
+        const top = Object.keys(w).sort((a, b) => w[b] - w[a])[0];
+        v.project = top || (custProj.best && custProj.bs >= 1.2 ? custProj.best.name : '');
+      });
+      // unmatched payment inherits project from its invoices
+      pays.forEach(p => { if (!p.project) { const v = invs.filter(x => x.paid.some(y => y.pay === p.key) && x.project)[0]; if (v) { p.project = v.project; p.projRule = 'مشروع الفاتورة المسددة'; } } });
+      invs.forEach(v => invoices.push(v)); pays.forEach(p => payments.push(p));
+    });
+    const byProj = {}; payments.forEach(p => { const k = p.project || '(بدون مشروع - يحتاج ربط)'; const o = byProj[k] = byProj[k] || { project: k, collected: 0, n: 0 }; o.collected += p.amount; o.n++; });
+    invoices.forEach(v => { const k = v.project || '(بدون مشروع - يحتاج ربط)'; const o = byProj[k] = byProj[k] || { project: k, collected: 0, n: 0 }; o.invoiced = (o.invoiced || 0) + v.amount; o.open = (o.open || 0) + v.open; });
+    const stat = { payments: payments.length, total: payments.reduce((s, p) => s + p.amount, 0), high: payments.filter(p => p.conf === 'high').length, med: payments.filter(p => p.conf === 'med').length, low: payments.filter(p => p.conf === 'low').length, manual: payments.filter(p => p.conf === 'manual').length, withProject: payments.filter(p => p.project).length, openInvoices: invoices.filter(v => v.open > 0.5).length, openAmt: invoices.reduce((s, v) => s + (v.open > 0.5 ? v.open : 0), 0) };
+    return { payments, invoices, byProject: Object.values(byProj).sort((a, b) => (b.collected || 0) - (a.collected || 0)), stat };
+  }
+
   // ---- feasibility study engine
   function irr(cf) { let lo = -0.99, hi = 10; const f = r => cf.reduce((a, c, i) => a + c / Math.pow(1 + r, i), 0); if (f(lo) * f(hi) > 0) return null; for (let k = 0; k < 200; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; } return (lo + hi) / 2; }
   function feasibility(a) {
@@ -385,6 +457,6 @@
     return { equity, lt, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, feasibility, irr, num, isoDate, similarity };
+  const api = { vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);
