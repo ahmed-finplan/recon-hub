@@ -8,6 +8,8 @@
     ['acct', 'notes', '📝', 'الإيضاحات وجدول الإهلاك', 'Notes & depreciation'],
     ['acct', 'cust', '👥', 'كشف العملاء', 'Customer statements'],
     ['acct', 'sup', '🏭', 'كشف الموردين', 'Supplier statements'],
+    ['tbc', null, '⚖️', 'مقارنة ميزان دفترة بالقيود (فروقات الحسابات)', 'Daftra trial balance vs journals (per-account differences)'],
+    ['jst', null, '🧾', 'كشوف العملاء والموردين والتقرير المدمج', 'Customer & supplier statements, merged report'],
     ['acct', 'cc', '🏷️', 'تقرير مركز التكلفة', 'Cost-center report'],
     ['acct', 'proj', '🏗️', 'ربحية المشاريع', 'Project profitability'],
     ['recon', null, '🏦', 'مطابقة الحسابات', 'Account reconciliation'],
