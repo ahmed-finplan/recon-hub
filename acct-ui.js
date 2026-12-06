@@ -6,7 +6,7 @@
   const $ = id => document.getElementById(id);
   const esc = s => H().esc(s), fmt = n => H().fmt(n), tbl = (a, b, c) => H().tbl(a, b, c);
   const R2 = x => Math.round(x * 100) / 100;
-  const ST = { files: [], sub: 'overview', step: {}, co: { name: '', period: '', vat: '' }, vat: { from: '', to: '', credit: 0, corr: 0, b7: null, b7v: null, b8: 0, b8v: 0, b9: 0, b9v: 0, b2: 0, b3: 0, b4: 0, b5: 0, b10: 0, b11: 0 }, zk: { days: 365, saudi: 100, addBack: 0, prov: 0, otherAdd: 0, otherDed: 0, priorLoss: 0 }, dep: {}, extra: {}, link: {}, unclass: {}, built: null, mq: null, bank: '' };
+  const ST = { files: [], sub: 'overview', step: {}, co: { name: '', period: '', vat: '' }, vat: { from: '', to: '', credit: 0, corr: 0, b7: null, b7v: null, b8: 0, b8v: 0, b9: 0, b9v: 0, b2: 0, b3: 0, b4: 0, b5: 0, b10: 0, b11: 0 }, zk: { days: 365, saudi: 100, addBack: 0, prov: 0, otherAdd: 0, otherDed: 0, priorLoss: 0 }, dep: {}, payman: {}, extra: {}, link: {}, unclass: {}, built: null, mq: null, bank: '' };
   const KIND_OPTS = [['coa', A.KIND_AR.coa], ['tb', A.KIND_AR.tb], ['tbg', A.KIND_AR.tbg], ['clients', A.KIND_AR.clients], ['suppliers', A.KIND_AR.suppliers], ['stmt', A.KIND_AR.stmt], ['cc', A.KIND_AR.cc], ['sales', A.KIND_AR.sales], ['', '— تجاهل —']];
 
   // ------------------------------------------------------------ loading
@@ -69,10 +69,10 @@
   const need = (...ks) => ks.every(k => ST.built && ST.built[k]);
 
   // ------------------------------------------------------------ main view
-  const SUBS = [['overview', 'الرئيسية والملفات'], ['steps', 'خطوات Power Query'], ['tb', 'تحليل ميزان المراجعة'], ['bs', 'الميزانية'], ['is', 'قائمة الدخل'], ['ratios', 'النسب والتحليل'], ['dep', 'الإهلاك'], ['notes', 'الإيضاحات'], ['cust', 'العملاء'], ['sup', 'الموردون'], ['proj', 'ربحية المشاريع'], ['sales', 'المبيعات'], ['tax', 'الضريبة والزكاة'], ['exp', 'تصدير Excel / PDF']];
+  const SUBS = [['overview', 'الرئيسية والملفات'], ['steps', 'خطوات Power Query'], ['tb', 'تحليل ميزان المراجعة'], ['bs', 'الميزانية'], ['is', 'قائمة الدخل'], ['ratios', 'النسب والتحليل'], ['dep', 'الإهلاك'], ['notes', 'الإيضاحات'], ['cust', 'العملاء'], ['sup', 'الموردون'], ['proj', 'ربحية المشاريع'], ['sales', 'المبيعات'], ['pay', 'مدفوعات العملاء ↔ المشاريع'], ['tax', 'الضريبة والزكاة'], ['exp', 'تصدير Excel / PDF']];
   function view() {
     let h = '<div class="card"><div class="sub2">' + SUBS.map(s => '<button data-sub="' + s[0] + '" class="' + (ST.sub === s[0] ? 'on' : '') + '">' + s[1] + '</button>').join('') + '</div></div>';
-    const f = { overview, steps, tb: tbview, bs, is: isv, ratios, dep, notes, cust, sup, proj, sales, tax, exp }[ST.sub];
+    const f = { overview, steps, tb: tbview, bs, is: isv, ratios, dep, notes, cust, sup, proj, sales, pay, tax, exp }[ST.sub];
     return h + f();
   }
   function drop() {
@@ -362,7 +362,32 @@
   window.addEventListener('afterprint', () => { document.body.classList.remove('printing'); const r = $('printroot'); if (r) r.innerHTML = ''; });
 
   // ------------------------------------------------------------ bind
+
+  // ------------------------------------------------------------ payments -> invoices -> projects
+  function payData() {
+    const B = ST.built; if (!B || !B.stmt) return null; const P = projData ? projData() : [];
+    return A.allocatePayments(B.stmt.t.rows, P, ST.payman);
+  }
+  function pay() {
+    const R = payData(); if (!R) return drop() + noData('ارفع كشف حساب العملاء (والمشاريع من مراكز التكلفة) أولًا.');
+    const S = R.stat, P = projData(); const names = P.map(p => p.project);
+    const conf = { high: 'عالية', med: 'متوسطة', low: 'منخفضة (راجعها)', manual: 'يدوي' };
+    let h = '<div class="card"><h3>ربط المدفوعات والتحويلات بالعملاء والمشاريع</h3><div class="hint">لكل دفعة دائنة في كشف العميل: (١) رقم الفاتورة المذكور في الوصف، (٢) مطابقة المبلغ لفاتورة مفتوحة، (٣) وإلا تخصيص FIFO على الأقدم. ثم يُحدَّد المشروع من كلمات الوصف أو اسم العميل أو الفاتورة المسددة. أي ربط تراه خطأ غيّره يدويًا من القائمة وتتحدث الأرقام فورًا.</div></div>';
+    h += '<div class="kpis">' + kpi('عدد المدفوعات', S.payments) + kpi('إجمالي المحصّل', fmt(S.total)) + kpi('ثقة عالية', S.high, 'ok') + kpi('ثقة منخفضة', S.low, S.low ? 'bad' : '') + kpi('مرتبطة بمشروع', S.withProject + ' / ' + S.payments) + kpi('فواتير مفتوحة', S.openInvoices, '', fmt(S.openAmt)) + '</div>';
+    h += '<div class="card"><h3>المحصّل حسب المشروع</h3>' + tbl(['المشروع', 'عدد الدفعات', 'المحصّل', 'المفوتر (فواتير مرتبطة)', 'المتبقي'], R.byProject.map(x => [x.project, x.n, R2(x.collected), R2(x.invoiced || 0), R2(x.open || 0)]), { num: [1, 2, 3, 4], limit: 100 }) + '</div>';
+    h += '<div class="card"><h3>كل دفعة وتخصيصها</h3><div class="tbl"><table><thead><tr><th>التاريخ</th><th>العميل</th><th>المبلغ</th><th>الوصف</th><th>الفواتير المسددة</th><th>طريقة الربط</th><th>الثقة</th><th>المشروع (قابل للتعديل)</th></tr></thead><tbody>';
+    R.payments.slice(0, 400).forEach((p, i) => {
+      h += '<tr class="' + (p.conf === 'low' ? 'warn' : '') + '"><td>' + esc(p.date) + '</td><td>' + esc(p.cust) + '</td><td class="n">' + fmt(p.amount) + '</td><td>' + esc((p.text || '').slice(0, 90)) + '</td><td>' + esc(p.alloc.map(a => a.inv).join('، ')) + '</td><td>' + esc(p.rule || '') + '</td><td>' + (conf[p.conf] || '') + '</td><td><select data-pm="' + esc(p.key) + '"><option value="">' + (p.project ? '' : '(غير محدد)') + '</option>' + (p.project && names.indexOf(p.project) < 0 ? '<option selected>' + esc(p.project) + '</option>' : '') + names.map(n => '<option' + (n === p.project ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select></td></tr>';
+    });
+    h += '</tbody></table></div><div style="margin-top:8px"><button class="btn" id="payx">تحميل Excel (المدفوعات + الفواتير + حسب المشروع)</button></div></div>';
+    return h;
+  }
+  function payBind() {
+    document.querySelectorAll('select[data-pm]').forEach(s => s.onchange = () => { ST.payman[s.dataset.pm] = s.value; const y = window.scrollY; window.__render(); window.scrollTo(0, y); });
+    const b = $('payx'); if (b) b.onclick = () => { const R = payData(); H().download([['المدفوعات', [['التاريخ', 'العميل', 'المبلغ', 'الوصف', 'الفواتير', 'الطريقة', 'الثقة', 'المشروع']].concat(R.payments.map(p => [p.date, p.cust, p.amount, p.text, p.alloc.map(a => a.inv).join(' '), p.rule, p.conf, p.project])), [12, 30, 14, 60, 20, 28, 10, 30]], ['الفواتير', [['العميل', 'الفاتورة', 'التاريخ', 'المبلغ', 'المتبقي', 'المشروع']].concat(R.invoices.map(v => [v.cust, v.label, v.date, v.amount, v.open, v.project])), [30, 12, 12, 14, 14, 30]], ['حسب المشروع', [['المشروع', 'عدد الدفعات', 'المحصّل', 'المفوتر', 'المتبقي']].concat(R.byProject.map(x => [x.project, x.n, x.collected, x.invoiced || 0, x.open || 0])), [34, 12, 14, 14, 14]]], 'مدفوعات-العملاء-والمشاريع.xlsx'); };
+  }
   function bind() {
+    payBind();
     document.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { ST.sub = b.dataset.sub; window.__render(); });
     const dz = $('adrop'), fi = $('afi');
     if (dz) { dz.onclick = () => fi.click(); fi.onchange = () => addFiles([...fi.files]); dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); addFiles([...e.dataTransfer.files]); }; }
