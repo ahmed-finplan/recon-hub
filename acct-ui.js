@@ -409,5 +409,5 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['acct', '٨. المحاسبة والتقارير']); EXT.views.acct = view; EXT.binds.acct = bind;
-  window.__ACCT = ST; window.__acctBuild = build; window.__acctAdd = addFiles;
+  window.__ACCT = ST; window.__acctBuild = build; window.__acctSheets = () => sheetsAll(); window.__acctAdd = addFiles;
 })();
