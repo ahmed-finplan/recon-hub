@@ -67,11 +67,12 @@
     balance: /رصيد|balance/i,
     supplier: /مورد|supplier|vendor|partner|الطرف|اسم\s*(ال)?(مورد|عميل)|payee|beneficiary|مستفيد/i,
     cc: /مركز\s*(ال)?تكلف|cost\s*cent|analytic|تكلفة|project|مشروع|فرع|branch|cost_center/i,
-    account: /حساب|account/i
+    account: /حساب|account/i,
+    type: /نوع\s*(ال)?(عملية|حركة|قيد)|^\s*type\s*$|transaction\s*type|dr\s*\/\s*cr|d\s*\/\s*c|مدين\s*\/\s*دائن|indicator/i
   };
   function autoMap(headers) {
     const map = {}, used = new Set();
-    ['date', 'debit', 'credit', 'supplier', 'cc', 'balance', 'amount', 'desc', 'ref'].forEach(k => {
+    ['date', 'debit', 'credit', 'supplier', 'cc', 'balance', 'amount', 'type', 'desc', 'ref'].forEach(k => {
       for (let j = 0; j < headers.length; j++) {
         if (used.has(j)) continue;
         if (KEYS[k].test(headers[j])) { map[k] = j; used.add(j); break; }
@@ -116,7 +117,7 @@
         const d = toNum(g('debit')) || 0, c = toNum(g('credit')) || 0;
         if (d || c) amt = opt.debitIsIn ? d - c : c - d;
       }
-      if (amt === null && map.amount !== undefined && map.amount !== '') amt = toNum(g('amount'));
+      if (amt === null && map.amount !== undefined && map.amount !== '') { amt = toNum(g('amount')); if (amt !== null && map.type !== undefined && map.type !== '' && !hasDC) { const tv = String(g('type')); const isIn = /دائن|credit|\bcr\b|ايداع|إيداع|deposit|وارد|incoming|received/i.test(tv), isOut = /مدين|debit|\bdr\b|سحب|خصم|withdraw|صادر|outgoing|paid|دفع/i.test(tv); if (isOut && !isIn) amt = -Math.abs(amt); else if (isIn && !isOut) amt = Math.abs(amt); } }
       if (amt === null || amt === 0) return;
       if (!date && !opt.allowNoDate) return;
       if (opt.invert) amt = -amt;
