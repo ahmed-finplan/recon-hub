@@ -69,10 +69,10 @@
   const need = (...ks) => ks.every(k => ST.built && ST.built[k]);
 
   // ------------------------------------------------------------ main view
-  const SUBS = [['overview', 'الرئيسية والملفات'], ['steps', 'خطوات Power Query'], ['tb', 'تحليل ميزان المراجعة'], ['bs', 'الميزانية'], ['is', 'قائمة الدخل'], ['ratios', 'النسب والتحليل'], ['dep', 'الإهلاك'], ['notes', 'الإيضاحات'], ['cust', 'العملاء'], ['sup', 'الموردون'], ['proj', 'ربحية المشاريع'], ['sales', 'المبيعات'], ['pay', 'مدفوعات العملاء ↔ المشاريع'], ['tax', 'الضريبة والزكاة'], ['exp', 'تصدير Excel / PDF']];
+  const SUBS = [['overview', 'الرئيسية والملفات'], ['steps', 'خطوات Power Query'], ['tb', 'تحليل ميزان المراجعة'], ['cls', 'الميزانية وقائمة الدخل المصنفة'], ['bs', 'الميزانية'], ['is', 'قائمة الدخل'], ['ratios', 'النسب والتحليل'], ['dep', 'الإهلاك'], ['notes', 'الإيضاحات'], ['cust', 'العملاء'], ['sup', 'الموردون'], ['proj', 'ربحية المشاريع'], ['sales', 'المبيعات'], ['pay', 'مدفوعات العملاء ↔ المشاريع'], ['tax', 'الضريبة والزكاة'], ['exp', 'تصدير Excel / PDF']];
   function view() {
     let h = '<div class="card"><div class="sub2">' + SUBS.map(s => '<button data-sub="' + s[0] + '" class="' + (ST.sub === s[0] ? 'on' : '') + '">' + s[1] + '</button>').join('') + '</div></div>';
-    const f = { overview, steps, tb: tbview, bs, is: isv, ratios, dep, notes, cust, sup, proj, sales, pay, tax, exp }[ST.sub];
+    const f = { overview, steps, tb: tbview, cls, bs, is: isv, ratios, dep, notes, cust, sup, proj, sales, pay, tax, exp }[ST.sub];
     return h + f();
   }
   function drop() {
@@ -159,6 +159,22 @@
   function bs() { if (!need('fin')) return drop() + noData(); const F = ST.built.fin; return '<div class="card"><h3>قائمة المركز المالي (الميزانية العمومية)</h3>' + coHead() + bsHTML(F) + '<div class="hint">مبنية من الحسابات الفرعية في ميزان المراجعة وتصنيفات ملفك (المستوى الأول والثاني). صافي ربح الفترة يُضاف لحقوق الملكية لأن الميزان لم يُقفل.</div></div>' + '<div class="card"><h3>توزيع الأصول والخصوم</h3>' + bars(F.bs.assetsFixed.items.concat(F.bs.assetsCurrent.items).filter(i => Math.abs(i.v) > 1).sort((a, b) => b.v - a.v).slice(0, 10).map(i => [i.name, i.v])) + '</div>'; }
   function isv() { if (!need('fin')) return drop() + noData(); const F = ST.built.fin; return '<div class="card"><h3>قائمة الدخل</h3>' + coHead() + isHTML(F) + '</div><div class="card"><h3>أعلى المصروفات</h3>' + bars(F.items.exp.items.concat(F.items.cogs.items).sort((a, b) => b.v - a.v).slice(0, 10).map(i => [i.name, i.v])) + '</div>'; }
   function coHead() { return '<div class="row"><label>اسم الشركة<input type="text" id="coName" value="' + esc(ST.co.name) + '"></label><label>الفترة / السنة المالية<input type="text" id="coPeriod" value="' + esc(ST.co.period) + '" placeholder="مثال: من 1/1/2026 إلى 31/12/2026"></label><label>الرقم الضريبي<input type="text" id="coVat" value="' + esc(ST.co.vat) + '"></label></div>'; }
+  // ---- classified statements built by this tool from the trial balance (side by side with Daftra's own totals)
+  const ONC = /استثمار|شهرة|غير ملموس|وديعة|ودائع|تأمينات مستردة|مصروفات مؤجلة|تأسيس|طويلة الأجل|برمجيات|علامة تجارية/;
+  function cls() {
+    if (!need('fin')) return drop() + noData(); const F = ST.built.fin, b = F.bs; ST.dref = ST.dref || {};
+    const mk = (title, items) => ({ title, items, total: R2(items.reduce((a, i) => a + i.v, 0)) });
+    const fixed = mk('الأصول الثابتة (صافي)', b.assetsFixed.items.filter(i => !ONC.test(i.name))), onc = mk('أصول غير متداولة أخرى', b.assetsFixed.items.filter(i => ONC.test(i.name)));
+    const ca = mk('الأصول المتداولة', b.assetsCurrent.items), cl = mk('الخصوم المتداولة', b.liabCurrent.items), ncl = mk('الخصوم غير المتداولة', b.liabLong.items), eq = mk('حقوق الملكية', b.equity.items);
+    const tA = R2(fixed.total + onc.total + ca.total), tL = R2(cl.total + ncl.total), tE = R2(eq.total + F.net), chk = R2(tA - tL - tE);
+    const sec = x => '<tr class="hd"><td colspan="3">' + esc(x.title) + '</td></tr>' + x.items.map(i => '<tr><td>' + esc(i.code) + '</td><td>' + esc(i.name) + '</td><td class="n">' + fmt(i.v) + '</td></tr>').join('') + '<tr class="tot"><td></td><td>إجمالي ' + esc(x.title) + '</td><td class="n">' + fmt(x.total) + '</td></tr>';
+    const BS = '<div class="fs"><table><thead><tr><th>الكود</th><th>البند</th><th>المبلغ</th></tr></thead><tbody>' + sec(fixed) + sec(onc) + sec(ca) + '<tr class="tot big"><td></td><td>إجمالي الأصول</td><td class="n">' + fmt(tA) + '</td></tr>' + sec(cl) + sec(ncl) + '<tr class="tot"><td></td><td>إجمالي الخصوم</td><td class="n">' + fmt(tL) + '</td></tr>' + sec(eq) + '<tr><td></td><td>صافي ربح (خسارة) الفترة</td><td class="n">' + fmt(F.net) + '</td></tr><tr class="tot"><td></td><td>إجمالي حقوق الملكية</td><td class="n">' + fmt(tE) + '</td></tr><tr class="tot big"><td></td><td>إجمالي الخصوم وحقوق الملكية</td><td class="n">' + fmt(R2(tL + tE)) + '</td></tr></tbody></table></div>';
+    const rows = [['إجمالي الأصول', tA, 'assets'], ['إجمالي الخصوم', tL, 'liab'], ['إجمالي حقوق الملكية (شامل ربح الفترة)', tE, 'equity'], ['صافي الربح (الخسارة)', R2(F.net), 'net'], ['إجمالي الإيرادات', R2(F.revenue + F.otherRev), 'rev']];
+    const cmp = '<div class="hint">أدخل الأرقام كما تظهر في تقرير Daftra نفسه (الميزانية وقائمة الدخل) لتظهر الفروقات. لا أستطيع سحب تقرير الميزانية الجاهز من Daftra عبر الـ API الموثّق، فالإدخال يدوي.</div><div class="fs"><table><thead><tr><th>البند</th><th>حسب أداتنا (من الميزان)</th><th>حسب تقرير Daftra</th><th>الفرق</th></tr></thead><tbody>' + rows.map(r => { const dv = ST.dref[r[2]]; const has = dv !== undefined && dv !== ''; return '<tr><td>' + r[0] + '</td><td class="n">' + fmt(r[1]) + '</td><td><input type="number" step="0.01" data-dref="' + r[2] + '" value="' + (has ? dv : '') + '" style="width:130px"></td><td class="n">' + (has ? fmt(R2(r[1] - +dv)) : '—') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    const line = (n, v, c) => '<tr class="' + (c || '') + '"><td></td><td>' + n + '</td><td class="n">' + fmt(v) + '</td></tr>';
+    const IS = '<div class="fs"><table><thead><tr><th></th><th>البند</th><th>المبلغ</th></tr></thead><tbody>' + sectHTML(F.items.rev) + line('إجمالي الإيرادات', F.revenue + F.otherRev, 'tot') + sectHTML(F.items.cogs) + line('مجمل الربح', F.gross, 'tot big') + '<tr class="hd"><td colspan="3">المصروفات التشغيلية</td></tr>' + line('مصروفات إدارية وعمومية', F.adminExp) + line('مصروفات الإهلاك', F.dep) + line('مصروفات بيعية وتسويقية', F.sellExp) + line('مصروفات أخرى وتشغيلية', F.otherExp) + line('إجمالي المصروفات التشغيلية', F.opex, 'tot') + line('إيرادات أخرى', F.otherRev) + line('صافي الربح (الخسارة)', F.net, 'tot big') + '</tbody></table></div>';
+    return '<div class="card"><h3>الميزانية المصنفة (مبنية من ميزان المراجعة)</h3>' + coHead() + '<div class="hint">التصنيف من أكواد الحسابات وأسمائها ودليل الحسابات. فحص التوازن (أصول - خصوم - حقوق): <b>' + fmt(chk) + '</b>' + (Math.abs(chk) < 1 ? ' ✓' : ' ⚠ راجع تصنيف الحسابات') + '. بند «أصول غير متداولة أخرى» يعتمد على كلمات في اسم الحساب (استثمار، شهرة، وديعة...) ويحتاج مراجعتك.</div>' + BS + '</div><div class="card"><h3>قائمة الدخل المصنفة</h3>' + IS + '</div><div class="card"><h3>مقارنة مع تقرير Daftra</h3>' + cmp + '</div>';
+  }
   function ratios() {
     if (!need('fin')) return drop() + noData(); const F = ST.built.fin; const notes = {
       'نسبة التداول (Current ratio)': 'الأصول المتداولة ÷ الخصوم المتداولة', 'نسبة التداول بعد استبعاد جاري الشركاء': '(الأصول المتداولة − جاري الشركاء) ÷ الخصوم المتداولة. مهمة لو جاري الشركاء مدين كبير.', 'النسبة السريعة (Quick ratio)': '(الأصول المتداولة − المخزون − جاري الشركاء) ÷ الخصوم المتداولة', 'نسبة النقدية (Cash ratio)': 'النقدية والبنك ÷ الخصوم المتداولة', 'رأس المال العامل (Working capital)': 'الأصول المتداولة − الخصوم المتداولة',
@@ -389,6 +405,7 @@
   }
   function bind() {
     payBind();
+    document.querySelectorAll('[data-dref]').forEach(i => i.onchange = () => { ST.dref = ST.dref || {}; ST.dref[i.dataset.dref] = i.value; window.__render(); });
     document.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { ST.sub = b.dataset.sub; window.__render(); });
     const dz = $('adrop'), fi = $('afi');
     if (dz) { dz.onclick = () => fi.click(); fi.onchange = () => addFiles([...fi.files]); dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); addFiles([...e.dataTransfer.files]); }; }
