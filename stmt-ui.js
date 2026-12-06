@@ -231,3 +231,103 @@
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['cclink', 'ربط كشف الحساب بمراكز التكلفة']); EXT.views.cclink = view; EXT.binds.cclink = bind; window.__CCL = { ccData, CL };
 })();
+
+// ===== clean + flatten (unpivot) + pivot: customer statement and cost-center report in grouped layout =====
+(function () {
+  const H = () => window.__H, $ = id => document.getElementById(id), esc = s => H().esc(s), tbl = (a, b, c) => H().tbl(a, b, c), fmt = n => H().fmt(n);
+  const R2 = x => Math.round((+x + Number.EPSILON) * 100) / 100, num = x => parseFloat(String(x).replace(/,/g, '')) || 0;
+  const dt = x => { if (typeof x === 'number' || /^\d{5}(\.\d+)?$/.test(String(x))) return new Date(Math.round((+x - 25569) * 86400000)).toISOString().slice(0, 10); const s = String(x || '').trim(); const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : s.slice(0, 10); };
+  const FL = { cust: '', vat: 15, mapKey: 'rh_pcmap_v1', map: {} }; try { FL.map = JSON.parse(localStorage.getItem(FL.mapKey) || '{}'); } catch (e) { }
+  const saveMap = () => { try { localStorage.setItem(FL.mapKey, JSON.stringify(FL.map)); } catch (e) { } };
+  const emp = v => v === '' || v === null || v === undefined;
+  const isNum = v => typeof v === 'number' || /^\d+$/.test(String(v).trim());
+  function findRaw() {
+    const ds = H().S.ds || []; let st = null, cc = null;
+    ds.forEach(d => { const r = d.raw; if (!r || !r.length) return; const h = (r[0] || []).map(String);
+      if (!cc && h.includes('الحساب الفرعي') && h.includes('نسبة')) cc = d;
+      else if (!st && h.includes('رقم القيد') && h.some(x => /موظف/.test(x)) && h.some(x => /معّ?رف|تحويل/.test(x))) st = d; });
+    return { st, cc };
+  }
+  function flatStmt(raw) {
+    const out = []; let sec = null;
+    raw.forEach(r => {
+      const c0 = r[0]; if (emp(c0)) return;
+      const rest = r.slice(1).every(emp);
+      if (!isNum(c0) && rest) { const s = String(c0).trim(); if (/^(المجموع|الرصيد)/.test(s)) return; const m = s.match(/^(.*?)\s*(\d{4,})\s*$/); sec = m ? { name: m[1].trim(), code: m[2] } : { name: s, code: '' }; return; }
+      if (!sec || !isNum(c0) || emp(r[3])) return;
+      const ds = String(r[5] || ''), dr = num(r[6]), cr = num(r[7]); const im = ds.match(/فاتور[ةه][^\d]{0,25}(\d{3,})/);
+      out.push({ code: sec.code, name: sec.name, idx: +c0, no: String(r[1]), tr: String(r[2]), date: dt(r[3]), emp: String(r[4] || ''), ds, dr: R2(dr), cr: R2(cr), kind: /افتتاح/.test(ds) ? 'رصيد افتتاحي' : cr > 0 && dr === 0 ? 'تحصيل' : 'مستخلص / فاتورة', inv: im ? im[1] : '' });
+    });
+    out.forEach(x => { x.year = x.date.slice(0, 4); x.month = x.date.slice(5, 7); });
+    return out;
+  }
+  function flatCost(raw) {
+    const out = []; let proj = null;
+    raw.forEach(r => {
+      const c0 = r[0]; if (emp(c0)) return; const rest = r.slice(1).every(emp);
+      if (!isNum(c0) && rest) { const s = String(c0).trim(); if (!/^(المجموع|الرصيد)/.test(s)) proj = s; return; }
+      if (!proj || !isNum(c0) || emp(r[1])) return;
+      const dr = num(r[7]), cr = num(r[8]), code = String(r[2] || '');
+      out.push({ proj, id: +c0, date: dt(r[1]), code, acct: String(r[3] || ''), no: String(r[4]), ds: String(r[5] || ''), pct: String(r[6] || ''), dr: R2(dr), cr: R2(cr), net: R2(dr - cr), type: /^4/.test(code) ? 'مبيعات' : 'تكلفة' });
+    });
+    out.forEach(x => { x.year = x.date.slice(0, 4); x.month = x.date.slice(5, 7); });
+    return out;
+  }
+  const STOP = new Set(['مشروع', 'شركة', 'شركه', 'مؤسسة', 'مؤسسه', 'المحدودة', 'المحدوده', 'محدودة', 'للمقاولات', 'والمقاولات', 'للتجارة', 'التجارية', 'و', 'ال', 'مصنع', 'ش', 'م', 'م.م']);
+  const toks = s => String(s || '').replace(/[ًٌٍَُِّْ،,.\-()]/g, ' ').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').split(/\s+/).map(x => x.replace(/^ال/, '')).filter(x => x.length > 1 && !STOP.has(x));
+  function guess(proj, custs) { const pt = toks(proj); if (!pt.length) return ''; let best = '', bs = 0; custs.forEach(c => { const ct = new Set(toks(c)); const sc = pt.filter(t => ct.has(t)).length / pt.length; if (sc > bs) { bs = sc; best = c; } }); return bs >= 0.5 ? best : ''; }
+  function data() {
+    const f = findRaw(); if (!f.st && !f.cc) return { f };
+    const S = f.st ? flatStmt(f.st.raw) : [], C = f.cc ? flatCost(f.cc.raw) : [];
+    const custs = [...new Set(S.map(x => x.name))].sort(), projs = [...new Set(C.map(x => x.proj))];
+    const pmap = {}; projs.forEach(p => { pmap[p] = FL.map[p] !== undefined ? FL.map[p] : guess(p, custs); });
+    C.forEach(x => x.cust = pmap[x.proj] || '');
+    const vat = 1 + (+FL.vat || 0) / 100, cs = JSON.parse(localStorage.getItem('rh_contracts_v1') || '{}');
+    const contractOf = n => { const k = Object.keys(cs).find(k => k.includes(n)); return k ? +cs[k].value || 0 : 0; };
+    const rows = custs.map(n => {
+      const L = S.filter(x => x.name === n), pj = projs.filter(p => pmap[p] === n), CL = C.filter(x => x.cust === n);
+      const inv = R2(L.filter(x => x.kind === 'مستخلص / فاتورة').reduce((t, x) => t + x.dr, 0)), col = R2(L.reduce((t, x) => t + x.cr, 0)), open = R2(L.filter(x => x.kind === 'رصيد افتتاحي').reduce((t, x) => t + x.dr - x.cr, 0));
+      const bal = R2(L.reduce((t, x) => t + x.dr - x.cr, 0)), cost = R2(CL.filter(x => x.type === 'تكلفة').reduce((t, x) => t + x.net, 0)), sales = R2(CL.filter(x => x.type === 'مبيعات').reduce((t, x) => t - x.net, 0));
+      return { name: n, code: (L[0] || {}).code, projs: pj, inv, col, open, bal, cost, sales, contract: contractOf(n), profit: R2(inv / vat - cost) };
+    }).filter(r => r.projs.length || Math.abs(r.bal) > 0.005 || r.inv || r.col);
+    return { f, S, C, custs, projs, pmap, rows };
+  }
+  function view() {
+    const D = data(); let h = '<div class="card"><h3>تنظيف وتسطيح كشف العميل وتقرير مراكز التكلفة + جدول محوري</h3><div class="hint">ارفع الملفين كما نزلا من البرنامج (كشف حساب العميل، تقرير مراكز التكلفة). البرنامج يحوّل كل ملف إلى جدول مرتب (سطر لكل حركة: العميل أو المشروع في عمود، والبند والمبلغ بجانبه)، ثم يربط المشروع بالعميل ويعرض الملخص والتفاصيل. لا تختار أعمدة.</div>';
+    const f = D.f; h += '<div class="row"><span>كشف حساب العميل: <b>' + (f.st ? '✓ ' + esc(f.st.name) : '✗ لم يُرفع') + '</b></span><span>مراكز التكلفة: <b>' + (f.cc ? '✓ ' + esc(f.cc.name) : '✗ لم يُرفع') + '</b></span></div></div>';
+    if (!D.rows) return h + '<div class="card">ارفع الملفين في شريط الملفات بالأعلى.</div>';
+    h += '<div class="card"><div class="row"><label>ضريبة القيمة المضافة % (لحساب الربح قبل الضريبة)<input id="flvat" type="number" value="' + FL.vat + '" style="width:70px"></label><button class="btn" id="flx">⬇ Excel (الجدولان المسطحان + الملخص + المحوري)</button></div></div>';
+    h += '<div class="card"><h4>الملخص لكل عميل</h4><div class="hint">الفواتير والتحصيل من كشف العميل. التكلفة من مراكز مشاريعه. الربح = الفواتير ÷ (1 + الضريبة) − التكلفة. التحصيل مرتبط بالعميل وليس بالمركز.</div>' + tbl(['العميل', 'المشاريع', 'قيمة العقد', 'فواتير', 'تحصيل', 'الرصيد', 'التكلفة', 'الربح'], D.rows.map(r => [r.name, r.projs.join('، '), r.contract || '', r.inv, r.col, r.bal, r.cost, r.profit]), { num: [2, 3, 4, 5, 6, 7] }) + '</div>';
+    const sel = FL.cust && D.rows.find(r => r.name === FL.cust) ? FL.cust : ''; FL.cust = sel;
+    h += '<div class="card"><h4>اختر عميلًا لرؤية التفاصيل (محوري)</h4><select id="flsel"><option value="">— اختر —</option>' + D.rows.map(r => '<option' + (r.name === sel ? ' selected' : '') + '>' + esc(r.name) + '</option>').join('') + '</select>';
+    if (sel) {
+      const r = D.rows.find(x => x.name === sel), CL = D.C.filter(x => x.cust === sel), L = D.S.filter(x => x.name === sel);
+      h += '<div class="kpis">' + [['الرصيد', r.bal], ['فواتير', r.inv], ['تحصيل', r.col], ['التكلفة', r.cost], ['الربح', r.profit]].map(k => '<div class="kpi"><b>' + fmt(k[1]) + '</b><br><small>' + k[0] + '</small></div>').join('') + '</div>';
+      const items = {}; CL.filter(x => x.type === 'تكلفة').forEach(x => { const k = x.code + ' - ' + x.acct; const o = items[k] || (items[k] = {}); o[x.proj] = (o[x.proj] || 0) + x.net; });
+      const ps = r.projs, ks = Object.keys(items).sort();
+      h += '<h4>التكلفة حسب البند (والمشروع)</h4>' + (ks.length ? tbl(['البند'].concat(ps, ['الإجمالي']), ks.map(k => [k].concat(ps.map(p => R2(items[k][p] || 0)), [R2(ps.reduce((t, p) => t + (items[k][p] || 0), 0))])).concat([['الإجمالي'].concat(ps.map(p => R2(ks.reduce((t, k) => t + (items[k][p] || 0), 0))), [r.cost])]), { num: ps.map((_, i) => i + 1).concat([ps.length + 1]) }) : '<div class="hint">لا توجد تكاليف مربوطة (اربط المشروع بالعميل بالأسفل).</div>');
+      h += '<h4>حركات كشف الحساب</h4>' + tbl(['التاريخ', 'رقم القيد', 'النوع', 'البيان', 'مدين', 'دائن'], L.slice(0, 200).map(x => [x.date, x.no, x.kind, x.ds, x.dr, x.cr]), { num: [4, 5] });
+    }
+    h += '</div>';
+    h += '<div class="card"><details><summary>ربط المشروع بالعميل (تلقائي بتشابه الأسماء، عدّله إن لزم)</summary>' + D.projs.map((p, i) => '<div class="row"><b style="min-width:220px">' + esc(p) + '</b><select data-pm="' + i + '"><option value="">— بدون —</option>' + D.custs.map(c => '<option' + (D.pmap[p] === c ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select></div>').join('') + '</details></div>';
+    h += '<div class="card"><h4>معاينة الجدول المسطح: مراكز التكلفة (أول 40 سطرًا)</h4>' + tbl(['المشروع', 'العميل', 'التاريخ', 'الكود', 'البند', 'الوصف', 'مدين', 'دائن'], D.C.slice(0, 40).map(x => [x.proj, x.cust, x.date, x.code, x.acct, x.ds.slice(0, 60), x.dr, x.cr]), { num: [6, 7] }) + '</div>';
+    return h;
+  }
+  function bind() {
+    const D = data(); if (!D.rows) return;
+    if ($('flvat')) $('flvat').onchange = e => { FL.vat = +e.target.value || 0; window.__render(); };
+    if ($('flsel')) $('flsel').onchange = e => { FL.cust = e.target.value; window.__render(); };
+    document.querySelectorAll('[data-pm]').forEach(s => s.onchange = () => { FL.map[D.projs[+s.dataset.pm]] = s.value; saveMap(); window.__render(); });
+    if ($('flx')) $('flx').onclick = () => {
+      const sh = [];
+      sh.push(['ملخص العملاء', [['العميل', 'الكود', 'المشاريع', 'قيمة العقد', 'رصيد افتتاحي', 'فواتير', 'تحصيل', 'الرصيد', 'التكلفة', 'الربح']].concat(D.rows.map(r => [r.name, r.code, r.projs.join('، '), r.contract, r.open, r.inv, r.col, r.bal, r.cost, r.profit])), [34, 12, 34, 14, 14, 14, 14, 14, 14, 14]]);
+      if (D.S.length) sh.push(['كشف العميل مسطح', [['رقم', 'رقم القيد', 'رقم التحويل', 'التاريخ', 'الموظف', 'الوصف', 'مدين', 'دائن', 'اسم العميل', 'كود العميل', 'النوع', 'السنة', 'الشهر', 'رقم الفاتورة']].concat(D.S.map(x => [x.idx, x.no, x.tr, x.date, x.emp, x.ds, x.dr, x.cr, x.name, x.code, x.kind, x.year, x.month, x.inv])), [6, 10, 10, 12, 22, 50, 14, 14, 30, 12, 16, 8, 8, 14]]);
+      if (D.C.length) sh.push(['مراكز التكلفة مسطح', [['م', 'التاريخ', 'الكود', 'البند', 'الوصف', 'النسبة', 'مدين', 'دائن', 'المشروع', 'العميل', 'النوع', 'السنة', 'الشهر', 'رقم القيد']].concat(D.C.map(x => [x.id, x.date, x.code, x.acct, x.ds, x.pct, x.dr, x.cr, x.proj, x.cust, x.type, x.year, x.month, x.no])), [6, 12, 8, 26, 50, 8, 14, 14, 30, 30, 10, 8, 8, 10]]);
+      const pv = {}; D.C.filter(x => x.type === 'تكلفة').forEach(x => { const k = x.proj + '|' + x.code + ' - ' + x.acct; pv[k] = (pv[k] || 0) + x.net; });
+      sh.push(['محوري تكلفة', [['المشروع', 'البند', 'المبلغ']].concat(Object.keys(pv).sort().map(k => [k.split('|')[0], k.split('|')[1], R2(pv[k])])), [34, 34, 16]]);
+      H().download(sh, 'كشف-العميل-ومراكز-التكلفة-مسطح.xlsx');
+    };
+  }
+  window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
+  EXT.tabs.push(['flat', 'تنظيف وتسطيح + محوري']); EXT.views.flat = view; EXT.binds.flat = bind; window.__FLAT = { data, flatStmt, flatCost };
+})();
