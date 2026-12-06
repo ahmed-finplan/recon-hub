@@ -99,7 +99,7 @@
     if ($('jx')) $('jx').onclick = exportX;
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing };
+  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__STMT = { build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
   // ---- Daftra trial balance (pulled) vs balances computed from the journal lines
   const TC = { to: '', all: false };
   function tbcView() {
@@ -186,4 +186,48 @@
     return out;
   }
   EXT.tabs.push(['projd', 'لوحة العميل / المشروع']); EXT.views.projd = pdView; EXT.binds.projd = pdBind; window.__PD = { CS, pdData, contractFromText };
+})();
+
+// ===== ready-made link: customer / supplier statement + cost centers, grouped by customer with expense items =====
+(function () {
+  const H = () => window.__H, $ = id => document.getElementById(id), esc = s => H().esc(s), tbl = (a, b, c) => H().tbl(a, b, c);
+  const R2 = x => Math.round((+x + Number.EPSILON) * 100) / 100;
+  const CL = { kind: 'cust', split: false, only: true };
+  function ccData() {
+    const J = window.__JST; if (!J) return null; const S0 = window.__STMT; if (!S0) return null;
+    const D = S0.build(CL.kind); if (!D) return null; const cust = CL.kind === 'cust';
+    const out = D.rows.map(r => {
+      const items = {}; let total = 0; const ccSet = new Set(r.ccs);
+      const addL = (l, cc) => { if (!/^[5-9]/.test(l.code)) return; const amt = l.dr - l.cr; const k = l.code + ' - ' + l.acct; const o = items[k] || (items[k] = { all: 0, by: {} }); o.all += amt; o.by[cc || '—'] = (o.by[cc || '—'] || 0) + amt; total += amt; };
+      if (cust) { // costs of the cost centers linked to this customer
+        D.L.forEach(l => { const e = D.effCc(l); if (!e) return; const hit = e.split(' + ').filter(x => ccSet.has(x)); if (hit.length) addL(l, hit.join(' + ')); });
+      } else { // costs inside the supplier's own entries
+        const seen = new Set(); r.lines.forEach(sl => { if (!sl.no || seen.has(sl.no)) return; seen.add(sl.no); (D.byEntry[sl.no] || []).forEach(l => addL(l, D.effCc(l))); });
+      }
+      return { key: r.key, ccs: [...ccSet], close: r.close, items, total: R2(total), nItems: Object.keys(items).length };
+    }).filter(x => x.nItems || x.ccs.length || Math.abs(x.close) > 0.005);
+    return { rows: out, cust, shared: cust ? (() => { const m = {}; out.forEach(x => x.ccs.forEach(c => (m[c] = m[c] || []).push(x.key))); return Object.keys(m).filter(c => m[c].length > 1).map(c => c + ' (' + m[c].length + ' عملاء)'); })() : [] };
+  }
+  function view() {
+    const D = ccData(); let h = '<div class="card"><h3>ربط كشف الحساب بمراكز التكلفة (جاهز، بدون اختيار أعمدة)</h3><div class="hint">يعتمد على ملف قيود اليومية فقط (فيه مركز التكلفة). العميل: نأخذ مراكز تكلفته من قيوده ثم نعرض مصروفات هذه المراكز مجمّعة حسب البند. المورد: نعرض البنود التي في قيود المورد نفسها.</div><div class="row"><button class="btn' + (CL.kind === 'cust' ? ' primary' : '') + '" data-ck="cust">العملاء + مراكز التكلفة</button><button class="btn' + (CL.kind === 'sup' ? ' primary' : '') + '" data-ck="sup">الموردون + مراكز التكلفة</button><label><input type="checkbox" id="cksp"' + (CL.split ? ' checked' : '') + '> تفصيل حسب مركز التكلفة</label><button class="btn" id="ckx">⬇ Excel</button></div></div>';
+    if (!D) return h + '<div class="card">ارفع ملف قيود اليومية (أو اسحبه من دفترة) أولاً.</div>';
+    if (D.shared.length) h += '<div class="card" style="border-color:#b45309"><div class="hint">تنبيه: هذه المراكز مشتركة بين أكثر من عميل، فمصروفاتها تظهر عند كل منهم (قد تتكرر في المجموع): ' + esc(D.shared.slice(0, 15).join('، ')) + '</div></div>';
+    if (!D.rows.length) return h + '<div class="card">لا توجد بيانات.</div>';
+    D.rows.forEach(x => {
+      h += '<div class="card"><h4>' + esc(x.key) + '</h4><div class="hint">الرصيد: ' + H().fmt(x.close) + ' · مراكز التكلفة: ' + (x.ccs.length ? esc(x.ccs.join('، ')) : 'لا يوجد') + ' · إجمالي المصروفات: ' + H().fmt(x.total) + '</div>';
+      const ks = Object.keys(x.items).sort();
+      if (!ks.length) { h += '<div class="hint">لا توجد مصروفات مرتبطة.</div></div>'; return; }
+      if (CL.split) { const rows = []; ks.forEach(k => Object.keys(x.items[k].by).sort().forEach(c => rows.push([k, c, R2(x.items[k].by[c])]))); h += tbl(['البند', 'مركز التكلفة', 'المبلغ'], rows, { num: [2] }); }
+      else h += tbl(['البند', 'المبلغ', '%'], ks.map(k => [k, R2(x.items[k].all), x.total ? R2(x.items[k].all / x.total * 100) + '%' : '']).concat([['الإجمالي', x.total, '']]), { num: [1] });
+      h += '</div>';
+    });
+    return h;
+  }
+  function bind() {
+    document.querySelectorAll('[data-ck]').forEach(b => b.onclick = () => { CL.kind = b.dataset.ck; window.__render(); });
+    if ($('cksp')) $('cksp').onchange = e => { CL.split = e.target.checked; window.__render(); };
+    if ($('ckx')) $('ckx').onclick = () => { const D = ccData(); if (!D) return; const rows = [[D.cust ? 'العميل' : 'المورد', 'الرصيد', 'مراكز التكلفة', 'البند', 'مركز التكلفة', 'المبلغ']]; D.rows.forEach(x => { const ks = Object.keys(x.items).sort(); if (!ks.length) rows.push([x.key, x.close, x.ccs.join('، '), '', '', 0]); let first = true; ks.forEach(k => Object.keys(x.items[k].by).sort().forEach(c => { rows.push([first ? x.key : '', first ? x.close : '', first ? x.ccs.join('، ') : '', k, c, R2(x.items[k].by[c])]); first = false; })); if (ks.length) rows.push(['', '', '', 'إجمالي ' + x.key, '', x.total]); }); H().download([[D.cust ? 'عميل-مراكز-تكلفة' : 'مورد-مراكز-تكلفة', rows, [30, 14, 24, 34, 18, 16]]], (D.cust ? 'العملاء' : 'الموردون') + '-ومراكز-التكلفة.xlsx'); };
+  }
+  window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
+  EXT.tabs.push(['cclink', 'ربط كشف الحساب بمراكز التكلفة']); EXT.views.cclink = view; EXT.binds.cclink = bind; window.__CCL = { ccData, CL };
 })();
