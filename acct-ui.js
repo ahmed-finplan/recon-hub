@@ -300,13 +300,29 @@
 
   // ------------------------------------------------------------ tax: VAT return + report, zakat
   const inp = (id, v, w) => '<input type="number" id="' + id + '" value="' + (v === null || v === undefined ? '' : v) + '" step="0.01" style="min-width:' + (w || 110) + 'px">';
+  // VAT from journal lines (when sales invoices are missing or the company books sales/purchases by journal): revenue 4xxx, output VAT 215001, input VAT 215002
+  const SETL = /تسوية|تسويه|إقفال|اقفال|سداد|هيئة الزكاة|zatca|settle/i;
+  function jrnDs() { const S = window.__H.S; return (S.ds || []).find(d => d.headers.includes('كود الحساب') && d.headers.includes('مدين') && d.headers.includes('دائن') && d.headers.includes('التاريخ')); }
+  function vatJournals(from, to) {
+    const d = jrnDs(); if (!d) return null; const hx = n => d.headers.indexOf(n), iD = hx('التاريخ'), iC = hx('كود الحساب'), iN = hx('الحساب'), iDb = hx('مدين'), iCr = hx('دائن'), iNo = hx('رقم القيد'), iDs = Math.max(hx('بيان القيد'), hx('بيان السطر'));
+    const n = x => parseFloat(String(x).replace(/,/g, '')) || 0, dt = x => { if (typeof x === 'number' || /^\d{5}(\.\d+)?$/.test(String(x))) return new Date(Math.round((+x - 25569) * 86400000)).toISOString().slice(0, 10); const s = String(x || '').trim(); const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : s.slice(0, 10); }, within = (x, a, b) => (!a || x >= a) && (!b || x <= b);
+    const lines = d.rows.map(r => ({ date: dt(r[iD]), code: String(r[iC] || ''), acct: iN >= 0 ? String(r[iN] || '') : '', dr: n(r[iDb]), cr: n(r[iCr]), no: iNo >= 0 ? r[iNo] : '', ds: iDs >= 0 ? String(r[iDs] || '') : '' })).filter(l => l.date);
+    const isRev = l => /^4/.test(l.code), isOut = l => /^215001/.test(l.code), isIn = l => /^215002/.test(l.code);
+    const calc = (a, b) => { const L = lines.filter(l => within(l.date, a, b)); const rev = L.filter(isRev), out = L.filter(isOut), inn = L.filter(isIn); const sum = (arr, f) => arr.reduce((t, l) => t + f(l), 0);
+      return { rev, out, inn, salesBase: sum(rev, l => l.cr - l.dr), outVat: sum(out, l => l.cr - l.dr), inVat: sum(inn, l => l.dr - l.cr), accts: [...new Set(rev.concat(out, inn).map(l => l.code + ' - ' + l.acct))] }; };
+    const cur = calc(from, to), y = (from || to || '2026').slice(0, 4);
+    const qs = [1, 2, 3, 4].map(q => { const a = y + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(+y, q * 3, 0)).toISOString().slice(0, 10); const c = calc(a, b); const net = c.outVat - c.inVat; const after = lines.filter(l => (isOut(l) || isIn(l)) && l.date > b && SETL.test(l.ds)); const inQ = lines.filter(l => (isOut(l) || isIn(l)) && within(l.date, a, b) && SETL.test(l.ds)); const setl = after.concat(inQ).reduce((t, l) => t + (isOut(l) ? l.dr - l.cr : 0) + (isIn(l) ? -(l.cr - l.dr) : 0), 0); const st = Math.abs(net) < 0.5 ? 'لا ضريبة' : Math.abs(setl - net) < 1 ? 'تم تسويته' : setl > 0.5 ? 'تسوية جزئية' : 'لم يتم تسويته'; return { q, a, b, c, net, setl, st }; });
+    return { cur, qs, lines: lines.length };
+  }
   function vatCompute() {
     const B = ST.built, V = ST.vat; const rep = A.vatReport(B.sales ? B.sales.rows : [], B.clients ? B.clients.t.rows : [], V.from, V.to);
     const tbIn = B.merged ? -sumNet(B.merged.t.rows.filter(r => r.posting && /^215002/.test(r['كود الحساب']))) * -1 : 0; // debit balance = input VAT
     const tbOut = B.merged ? -sumNet(B.merged.t.rows.filter(r => r.posting && /^215001/.test(r['كود الحساب']))) : 0;
-    const inVat = V.b7v === null ? Math.max(tbIn, 0) : V.b7v; const inBase = V.b7 === null ? inVat / 0.15 : V.b7;
-    const ret = A.vatReturn({ b1: rep.b1, b2: { amount: V.b2 }, b3: { amount: V.b3 }, b4: { amount: V.b4 }, b5: { amount: V.b5 }, b7: { amount: inBase, vat: inVat }, b8: { amount: V.b8, vat: V.b8v }, b9: { amount: V.b9, vat: V.b9v }, b10: { amount: V.b10 }, b11: { amount: V.b11 }, corrections: V.corr, credit: V.credit });
-    return { rep, ret, tbIn, tbOut, inVat, inBase };
+    const jr = vatJournals(V.from, V.to); const useJ = jr && !rep.count && (jr.cur.salesBase || jr.cur.outVat); const jIn = jr && V.from && V.to ? Math.max(jr.cur.inVat, 0) : null;
+    const inVat = V.b7v === null ? (jIn !== null ? jIn : Math.max(tbIn, 0)) : V.b7v; const inBase = V.b7 === null ? inVat / 0.15 : V.b7;
+    const b1 = useJ ? { amount: jr.cur.salesBase, adj: 0, vat: jr.cur.outVat } : rep.b1;
+    const ret = A.vatReturn({ b1, b2: { amount: V.b2 }, b3: { amount: V.b3 }, b4: { amount: V.b4 }, b5: { amount: V.b5 }, b7: { amount: inBase, vat: inVat }, b8: { amount: V.b8, vat: V.b8v }, b9: { amount: V.b9, vat: V.b9v }, b10: { amount: V.b10 }, b11: { amount: V.b11 }, corrections: V.corr, credit: V.credit });
+    return { rep, ret, tbIn, tbOut, inVat, inBase, jr, useJ };
   }
   const BOXN = { 1: 'المبيعات الخاضعة للنسبة الأساسية', 2: 'مبيعات التعليم الأهلي / الرعاية الصحية الأهلية / المسكن الأول للمواطنين', 3: 'المبيعات المحلية الخاضعة لنسبة الصفر', 4: 'الصادرات', 5: 'المبيعات المعفاة', 6: 'إجمالي المبيعات', 7: 'المشتريات المحلية الخاضعة للنسبة الأساسية', 8: 'الواردات الخاضعة للضريبة المدفوعة في الجمارك', 9: 'الواردات الخاضعة لآلية الاحتساب العكسي', 10: 'المشتريات الخاضعة لنسبة الصفر', 11: 'المشتريات المعفاة', 12: 'إجمالي المشتريات' };
   function tax() {
@@ -316,7 +332,7 @@
       const C = vatCompute(), V = ST.vat, rt = C.ret; const bx = k => rt.boxes[k];
       h += '<div class="card"><h3>إقرار ضريبة القيمة المضافة (مسودة)</h3><div class="row"><label>من تاريخ<input type="text" id="vf" value="' + esc(V.from) + '" placeholder="YYYY-MM-DD"></label><label>إلى تاريخ<input type="text" id="vt" value="' + esc(V.to) + '" placeholder="YYYY-MM-DD"></label><button class="b l" id="vq" data-q="1">ربع 1</button><button class="b l" id="vq2" data-q="2">ربع 2</button><button class="b l" id="vq3" data-q="3">ربع 3</button><button class="b l" id="vq4" data-q="4">ربع 4</button></div>';
       h += '<div class="tbl"><table><thead><tr><th>الخانة</th><th>البند</th><th>المبلغ (بدون ضريبة)</th><th>التعديلات</th><th>مبلغ الضريبة</th><th>مصدر / معادلة</th></tr></thead><tbody>';
-      const src = { 1: 'من سطور المبيعات: مجموع قبل الضريبة للفواتير، والمرتجعات في التعديلات', 7: 'من ميزان المراجعة: حساب 215002 (ضريبة مدفوعة)، والمبلغ = الضريبة ÷ 15%. قابل للتعديل', 6: 'مجموع الخانات 1 إلى 5', 12: 'مجموع الخانات 7 إلى 11' };
+      const src = { 1: (C.useJ ? 'من قيود اليومية: دائن − مدين لحسابات الإيرادات (4xxx) والضريبة من 215001 خلال الفترة (لا توجد فواتير مبيعات محمّلة)' : 'من سطور المبيعات: مجموع قبل الضريبة للفواتير، والمرتجعات في التعديلات'), 7: (C.jr ? 'من قيود اليومية: حساب 215002 خلال الفترة، والمبلغ = الضريبة ÷ 15%. قابل للتعديل' : 'من ميزان المراجعة: حساب 215002 (ضريبة مدفوعة)، والمبلغ = الضريبة ÷ 15%. قابل للتعديل'), 6: 'مجموع الخانات 1 إلى 5', 12: 'مجموع الخانات 7 إلى 11' };
       const editable = { 2: 'b2', 3: 'b3', 4: 'b4', 5: 'b5', 10: 'b10', 11: 'b11' };
       for (let k = 1; k <= 12; k++) {
         const b = bx(k), tot = k === 6 || k === 12;
@@ -327,6 +343,11 @@
         '<tr><td>15</td><td>رصيد دائن مرحل من فترة سابقة</td><td></td><td></td><td class="n">' + inp('v_credit', V.credit) + '</td><td></td></tr>' +
         '<tr class="tot big"><td>16</td><td>صافي الضريبة المستحقة (أو المستردة)</td><td></td><td></td><td class="n">' + fmt(rt.b16) + '</td><td class="hint">(13) + (14) − (15). السالب = رصيد مستحق الاسترداد أو الترحيل</td></tr></tbody></table></div>';
       h += '<div class="hint">مطابقة مع الميزان: ضريبة المخرجات في الميزان (215001) = ' + fmt(C.tbOut) + ' مقابل ضريبة مبيعات الإقرار ' + fmt(bx(6).vat) + '. ضريبة المدخلات في الميزان (215002) = ' + fmt(C.tbIn) + '. تختلف الأرقام إن كانت فترة الميزان غير فترة الإقرار.</div></div>';
+      if (C.jr) { const J = C.jr, fm = x => fmt(R2(x)); const L2 = J.cur;
+        h += '<div class="card"><h3>ضريبة القيمة المضافة من قيود اليومية</h3><div class="hint">الحسابات المستخدمة (راجعها): ' + (L2.accts.length ? L2.accts.map(esc).join(' ، ') : 'لا توجد قيود على 4xxx أو 215001 أو 215002 في هذه الفترة') + '. المبيعات = دائن − مدين على حسابات تبدأ بـ 4. ضريبة المخرجات = حساب 215001. ضريبة المدخلات = حساب 215002. حالة التسوية تُستنتج من قيود على حسابات الضريبة وصفها يحتوي (تسوية، سداد، هيئة الزكاة...) وتحتاج مراجعتك.</div>' +
+          tbl(['الربع', 'من', 'إلى', 'مبيعات قبل الضريبة', 'ضريبة المخرجات', 'ضريبة المدخلات', 'الصافي المستحق', 'مسدد/مسوّى', 'الحالة'], J.qs.map(q => ['ربع ' + q.q, q.a, q.b, R2(q.c.salesBase), R2(q.c.outVat), R2(q.c.inVat), R2(q.net), R2(q.setl), q.st]), { num: [3, 4, 5, 6, 7], rowCls: r => r[8] === 'تم تسويته' || r[8] === 'لا ضريبة' ? 'stG' : r[8] === 'تسوية جزئية' ? 'stO' : 'stR' }) + '</div>';
+        const ln = (arr, t) => '<h4>' + t + ' (' + arr.length + ')</h4>' + tbl(['التاريخ', 'رقم القيد', 'الحساب', 'البيان', 'مدين', 'دائن'], arr.slice(0, 400).map(l => [l.date, l.no, l.code + ' - ' + l.acct, l.ds, R2(l.dr), R2(l.cr)]), { num: [4, 5], limit: 400 });
+        h += '<div class="card"><h3>تفاصيل قيود الفترة المحددة (' + esc(V.from) + ' إلى ' + esc(V.to) + ')</h3>' + ln(L2.rev, 'قيود الإيرادات') + ln(L2.out, 'قيود ضريبة المخرجات 215001') + ln(L2.inn, 'قيود ضريبة المدخلات 215002') + '</div>'; }
       const rep = C.rep;
       if (rep.count) {
         h += '<div class="card"><h3>التقرير الضريبي التفصيلي (مبيعات)</h3>' + tbl(['الشهر', 'عدد الفواتير', 'مبيعات قبل الضريبة', 'ضريبة المبيعات', 'مرتجعات قبل الضريبة', 'ضريبة المرتجعات', 'صافي الضريبة'], rep.months.map(m => [m.month, m.n, R2(m.base), R2(m.vat), R2(m.retBase), R2(m.retVat), R2(m.vat + m.retVat)]), { num: [1, 2, 3, 4, 5, 6] }) + '</div>';
