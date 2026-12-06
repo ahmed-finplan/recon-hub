@@ -137,8 +137,16 @@
       tbDebit: merged.t.rows.filter(r => r.posting).reduce((a, r) => a + r['مدين (SAR)'], 0), tbCredit: merged.t.rows.filter(r => r.posting).reduce((a, r) => a + r['دائن (SAR)'], 0),
       parents: ['1', '2', '3', '4', '5'].map(k => ({ code: k, name: L1[k], parent: byCode[k] ? byCode[k].net : 0, posting: st(k) }))
     };
-    const cash = l3sum('البنك') + rows.filter(r => /^1201/.test(r['كود الحساب'])).reduce((a, r) => a + r.net, 0);
-    const arNet = l3sum('العملاء'), ar = rows.filter(r => r['المستوى الثالث'] === 'العملاء' && r.net > 0).reduce((a, r) => a + r.net, 0), advances = -(arNet - ar), partners = l3sum('جاري الشركاء'), inv = l3sum('المخزون'), ap = -l3sum('الموردون');
+    let cash = l3sum('البنك') + rows.filter(r => /^1201/.test(r['كود الحساب'])).reduce((a, r) => a + r.net, 0);
+    let arNet = l3sum('العملاء'), ar = rows.filter(r => r['المستوى الثالث'] === 'العملاء' && r.net > 0).reduce((a, r) => a + r.net, 0), advances = -(arNet - ar), partners = l3sum('جاري الشركاء'), inv = l3sum('المخزون'), ap = -l3sum('الموردون');
+    const nm = r => String(r['اسم الحساب'] || ''), cd = r => String(r['كود الحساب'] || '');
+    const curA = rows.filter(r => r['المستوى الثاني'] === 'الأصول المتداولة'), liabR = rows.filter(r => r['المستوى الأول'] === 'الخصوم');
+    const rx = (arr, re, cre) => arr.filter(r => re.test(nm(r)) || (cre && cre.test(cd(r))));
+    if (!inv) inv = rx(curA, /مخزون|بضاع|inventory|stock/i).reduce((a, r) => a + r.net, 0);
+    if (!partners) partners = rx(curA, /جاري\s*(ال)?(شرك|شريك|مالك|مدير)|partner|current account.*(owner|partner)/i).reduce((a, r) => a + r.net, 0);
+    if (!ar) ar = rx(curA, /عميل|عملاء|مدينو|customer|receivable/i, /^12041/).filter(r => r.net > 0 && !/جاري/.test(nm(r))).reduce((a, r) => a + r.net, 0);
+    if (!ap) ap = -rx(liabR, /مورد|دائنو|supplier|payable/i, /^2211/).reduce((a, r) => a + r.net, 0);
+    if (!cash) cash = rx(curA, /بنك|مصرف|صندوق|نقد|خزين|bank|cash/i, /^1201|^1202/).reduce((a, r) => a + r.net, 0);
     const ca = bs.assetsCurrent.total, cl = bs.liabCurrent.total;
     const ratios = {
       'نسبة التداول (Current ratio)': cl ? ca / cl : null,
@@ -156,7 +164,18 @@
       'أيام السداد DPO (على التكلفة)': cogs ? ap / cogs * 365 : null,
       'أيام المخزون DIO': cogs ? inv / cogs * 365 : null
     };
-    return { revenue, otherRev, cogs, gross, adminExp, dep, otherExp, sellExp, opex, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['كود الحساب'].startsWith('4'), -1), cogs: sect('تكلفة المبيعات', r => r['كود الحساب'].startsWith('51'), 1), exp: sect('المصروفات', r => /^5[2-9]/.test(r['كود الحساب']), 1) } };
+    const sanity = []; const pf = (c, m) => c && sanity.push(m);
+    pf(cl && ca / cl > 20, 'نسبة التداول ' + (ca / cl).toFixed(1) + ' مرتفعة جدًا: الخصوم المتداولة (' + Math.round(cl) + ') صغيرة مقابل الأصول المتداولة (' + Math.round(ca) + '). راجع تصنيف الخصوم وهل مورّدون وعملاء مقدّمون مسجّلون في حسابات مصنفة خطأً، أو أن الدفاتر لا تحمل التزامات فعلًا.');
+    pf(!cl, 'لا توجد خصوم متداولة في الميزان: نسب التداول غير قابلة للحساب.');
+    pf(!inv && cogs > 0, 'لا يوجد مخزون مصنف رغم وجود تكلفة مبيعات: DIO والنسبة السريعة غير دقيقين.');
+    pf(!ar && revenue > 0, 'لا توجد أرصدة عملاء مدينة مكتشفة (كود 12041 أو اسم عميل/عملاء): DSO غير دقيق. إن كانت ذمم العملاء في قيود يومية فاسحب القيود.');
+    pf(!ap && cogs > 0, 'لا توجد أرصدة موردين مكتشفة (كود 2211 أو اسم مورد): DPO غير دقيق.');
+    pf(!cogs, 'لا توجد تكلفة مبيعات (51x): DPO وDIO ومجمل الربح غير ذات معنى لهذه الشركة.');
+    pf(bs.assetsFixed.total < 0, 'مجموع الأصول الثابتة سالب (' + Math.round(bs.assetsFixed.total) + '): غالبًا مجمع إهلاك أكبر من الأصل أو تصنيف خاطئ.');
+    pf(ca && partners > 0.5 * ca, 'جاري الشركاء (' + Math.round(partners) + ') أكثر من نصف الأصول المتداولة: غالبًا رأس مال غير مسدد أو مسحوبات. هذا يضخم نسب التداول، فاستخدم النسبة بعد استبعاده.');
+    pf(bs.liabLong.total < 0 || cl < 0, 'رصيد خصوم بالسالب (مدين) في ' + (cl < 0 ? 'الخصوم المتداولة' : 'الخصوم طويلة الأجل') + ': راجع الحسابات، قد تكون دفعات مقدمة لموردين أو أخطاء تصنيف.');
+    pf(ap < 0, 'رصيد الموردين مدين (' + Math.round(ap) + '): دفعات مقدمة أو تصنيف حساب غير مورد.');
+    return { sanity, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, sellExp, opex, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['كود الحساب'].startsWith('4'), -1), cogs: sect('تكلفة المبيعات', r => r['كود الحساب'].startsWith('51'), 1), exp: sect('المصروفات', r => /^5[2-9]/.test(r['كود الحساب']), 1) } };
   }
 
   // ---- 4. Clients / suppliers
