@@ -57,3 +57,5 @@ body.menu-open #databar{padding-inline-start:266px;max-width:none}@media(max-wid
 .homebtn{background:#fff;border:1px solid #c9d3ee;border-radius:12px;padding:14px 8px;font-size:15px;font-weight:700;color:#0f1b3d;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px;min-height:88px}
 .homebtn span{font-size:26px}.homebtn:hover{background:#eef3ff}
 .btn.big{padding:14px 12px;font-size:16px;flex:1}
+tr.stG td{background:#e6f6ea}tr.stR td{background:#fde6e6}tr.stO td{background:#fff0d9}
+.legend{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0;font-size:14px}.lg.stG{color:#15803d}.lg.stR{color:#b91c1c}.lg.stO{color:#b45309}
