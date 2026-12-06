@@ -5,9 +5,9 @@
   const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmt = n => (n === null || n === undefined || n === '') ? '' : Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const S = { tab: 'files', ds: [], cur: 0, undo: [], recon: null, rsub: 'matched', cmp: null, f: {} };
-  const TABS = [['files', '١. الملفات وتجهيز البيانات'], ['recon', '٢. مطابقة البنك'], ['cmp', '٣. فروقات التقارير'], ['sup', '٤. الموردين ومراكز التكلفة'], ['dash', '٥. لوحة وتحليل مالي'], ['api', '٦. الربط (API / Power BI / Odoo / دفترة)']];
+  const TABS = [['files', '١. الملفات وتجهيز البيانات'], ['recon', '٢. مطابقة البنك'], ['cmp', '٣. فروقات التقارير'], ['sup', '٤. الموردين ومراكز التكلفة'], ['dash', '٥. لوحة وتحليل مالي'], ['api', '٦. الربط (API / Power BI / Odoo / دفترة)'], ['bi', '٧. Power BI']];
 
-  function toast(m) { const t = $('toast'); t.textContent = m; t.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 3200); }
+  function toast(m) { const t = $('toast'); t.textContent = (window.I18N && I18N.en()) ? I18N.T(m) : m; t.className = 'on'; clearTimeout(toast.t); toast.t = setTimeout(() => t.className = '', 3200); }
   function sel(id, opts, val, extra) { return '<select id="' + id + '" ' + (extra || '') + '>' + opts.map(o => { const v = Array.isArray(o) ? o[0] : o, t = Array.isArray(o) ? o[1] : o; return '<option value="' + esc(v) + '"' + (String(v) === String(val) ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>'; }
   const dsOpts = () => S.ds.map((d, i) => [i, d.name]);
   const colOpts = (d, none) => (none ? [['', '— بدون —']] : []).concat(d ? d.headers.map((h, j) => [j, h]) : []);
@@ -22,7 +22,9 @@
   }
   function download(wbSheets, filename) {
     const wb = XLSX.utils.book_new();
+    const en = window.I18N && I18N.en();
     wbSheets.forEach(([name, aoa, widths]) => {
+      if (en) { name = I18N.T(name); aoa = aoa.map(r => r.map(c => typeof c === 'string' ? I18N.T(c) : c)); }
       const ws = XLSX.utils.aoa_to_sheet(aoa);
       ws['!cols'] = (widths || aoa[0].map(() => 18)).map(w => ({ wch: w }));
       XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
@@ -344,13 +346,53 @@
     $('copy').onclick = () => { navigator.clipboard.writeText($('code').textContent).then(() => toast('تم النسخ')); };
   }
 
+
+  // ------------------------------------------------------------ tab: Power BI
+  const DAX = "// Paste into Power BI Desktop: Modeling > New measure (one by one)\nBank Total = SUM(Fact_Bank[Amount])\nBank Inflow = CALCULATE(SUM(Fact_Bank[Amount]), Fact_Bank[Amount] > 0)\nBank Outflow = -CALCULATE(SUM(Fact_Bank[Amount]), Fact_Bank[Amount] < 0)\nLedger Total = SUM(Fact_Ledger[Amount])\nDifference = [Bank Total] - [Ledger Total]\nMatched % = DIVIDE(CALCULATE(COUNTROWS(Fact_Bank), Fact_Bank[Status] = \"Matched\"), COUNTROWS(Fact_Bank))\nUnmatched Bank Amount = CALCULATE(SUM(Fact_Bank[Amount]), Fact_Bank[Status] = \"Unmatched\")\nUnmatched Ledger Amount = CALCULATE(SUM(Fact_Ledger[Amount]), Fact_Ledger[Status] = \"Unmatched\")\nSpend by Supplier = -CALCULATE(SUM(Fact_Ledger[Amount]), Fact_Ledger[Amount] < 0)\n\n// Relationships (Model view): Dim_Date[Date] 1-* Fact_Bank[Date], Dim_Date[Date] 1-* Fact_Ledger[Date],\n// Dim_Supplier[Supplier] 1-* Fact_Ledger[Supplier], Dim_CostCenter[CostCenter] 1-* Fact_Ledger[CostCenter]\n";
+  const MBI = "let\n    Source = Excel.Workbook(File.Contents(\"C:\\\\Reports\\\\PowerBI-pack.xlsx\"), null, true),\n    Fact_Bank = Source{[Item = \"Fact_Bank\", Kind = \"Sheet\"]}[Data],\n    Promoted = Table.PromoteHeaders(Fact_Bank, [PromoteAllScalars = true]),\n    Typed = Table.TransformColumnTypes(Promoted, {{\"Date\", type date}, {\"Amount\", type number}})\nin\n    Typed\n// Repeat for Fact_Ledger, Dim_Date, Dim_Supplier, Dim_CostCenter, Matches, Monthly.\n// Refresh: replace the file with a new download from the tool, then Refresh in Power BI.";
+  function dimDate(recs) {
+    const ds = recs.map(r => r.date).filter(Boolean).sort(); if (!ds.length) return [];
+    const out = [], a = new Date(ds[0] + 'T00:00:00Z'), b = new Date(ds[ds.length - 1] + 'T00:00:00Z');
+    for (let d = a; d <= b; d = new Date(d.getTime() + 86400000)) { const i = d.toISOString().slice(0, 10); out.push([i, d.getUTCFullYear(), d.getUTCMonth() + 1, d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' }), 'Q' + (Math.floor(d.getUTCMonth() / 3) + 1), i.slice(0, 7)]); }
+    return out;
+  }
+  function exportBI() {
+    const R = S.recon, B = R.bank, L = R.led, mid = {};
+    R.res.matches.forEach(m => { m.bank.forEach(i => mid['b' + i] = m.id + 1); m.led.forEach(i => mid['l' + i] = m.id + 1); });
+    const noT = rows => rows;
+    const sheets = [
+      ['Fact_Bank', [['Date', 'Description', 'Reference', 'Amount', 'Status', 'MatchID']].concat(B.map((b, i) => [b.date, b.desc, b.ref, b.amt, R.res.bm[i] >= 0 ? 'Matched' : 'Unmatched', mid['b' + i] || ''])), [12, 40, 16, 14, 12, 10]],
+      ['Fact_Ledger', [['Date', 'Description', 'Reference', 'Amount', 'Supplier', 'CostCenter', 'Status', 'MatchID']].concat(L.map((l, i) => [l.date, l.desc, l.ref, l.amt, l.supplier || '(none)', l.cc || '(none)', R.res.lm[i] >= 0 ? 'Matched' : 'Unmatched', mid['l' + i] || ''])), [12, 40, 16, 14, 24, 24, 12, 10]],
+      ['Matches', [['MatchID', 'Method', 'BankAmount', 'LedgerAmount']].concat(R.res.matches.map(m => [m.id + 1, m.type, C.r2(m.bank.reduce((a, i) => a + B[i].amt, 0)), C.r2(m.led.reduce((a, i) => a + L[i].amt, 0))])), [10, 24, 14, 14]],
+      ['Dim_Supplier', [['Supplier', 'Entries', 'Total', 'Matched', 'Unmatched']].concat(C.groupBy(L, 'supplier', R.res.lm).map(g => [g.key === '(بدون)' ? '(none)' : g.key, g.count, g.total, g.matched, g.unmatched])), [30, 10, 14, 14, 14]],
+      ['Dim_CostCenter', [['CostCenter', 'Entries', 'Total', 'Matched', 'Unmatched']].concat(C.groupBy(L, 'cc', R.res.lm).map(g => [g.key === '(بدون)' ? '(none)' : g.key, g.count, g.total, g.matched, g.unmatched])), [30, 10, 14, 14, 14]],
+      ['Dim_Date', [['Date', 'Year', 'Month', 'MonthName', 'Quarter', 'YearMonth']].concat(dimDate(B.concat(L))), [12, 8, 8, 10, 8, 10]],
+      ['Monthly', [['Month', 'Inflow', 'Outflow', 'Net', 'Count']].concat(C.monthly(B).map(g => [g.month, g.inflow, g.outflow, g.net, g.count])), [12, 14, 14, 14, 10]]
+    ];
+    const wb = XLSX.utils.book_new();
+    sheets.forEach(([n, a, w]) => { const ws = XLSX.utils.aoa_to_sheet(a); ws['!cols'] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, n); });
+    XLSX.writeFile(wb, 'PowerBI-pack.xlsx');
+  }
+  function viewBI() {
+    return '<div class="card"><h3>حزمة Power BI</h3><div class="hint">Power BI Desktop مجاني. الأداة تجهز لك ملف Excel بجداول نظيفة جاهزة (جدول حقائق للبنك، جدول حقائق للدفاتر، المطابقات، الموردين، مراكز التكلفة، جدول تواريخ، وشهري) بأسماء إنجليزية ثابتة. تفتحه في Power BI وتبني تقارير احترافية بدون تنظيف إضافي. (ملف pbix جاهز لا يمكن توليده من المتصفح، لذلك الأداة تعطيك الجداول وقياسات DAX والعلاقات.)</div>' +
+      '<div class="row" style="margin-top:10px">' + (S.recon ? '<button class="b g" id="bipack">تحميل حزمة بيانات Power BI (جداول جاهزة)</button>' : '<span class="hint">شغّل المطابقة أولًا (تبويب ٢) لتتولد الجداول.</span>') + '<button class="b l" id="bidax">تحميل قياسات DAX</button></div></div>' +
+      '<div class="grid2"><div class="card"><h3>الخطوات</h3><ol class="hint"><li>حمّل حزمة البيانات (PowerBI-pack.xlsx) واحفظها في مكان ثابت على الجهاز.</li><li>افتح Power BI Desktop ثم Get data ثم Excel workbook، واختر كل الجداول السبعة ثم Load.</li><li>من Model view اربط الجداول حسب العلاقات في ملف DAX (تاريخ، مورد، مركز تكلفة).</li><li>أنشئ القياسات من ملف DAX (Modeling ثم New measure).</li><li>ابنِ الصفحات: بطاقات (Bank Total, Difference, Matched %)، عمود شهري من Monthly، شريط للموردين ومراكز التكلفة، وجدول للبنود Unmatched.</li><li>للتحديث: نزّل حزمة جديدة بنفس الاسم فوق القديمة، ثم Refresh في Power BI.</li></ol></div>' +
+      '<div class="card"><h3>كود Power Query (M)</h3><pre>' + esc(MBI) + '</pre><h3 style="margin-top:12px">قياسات DAX</h3><pre>' + esc(DAX) + '</pre></div></div>';
+  }
+  function bindBI() {
+    const p = $('bipack'); if (p) p.onclick = exportBI;
+    $('bidax').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([DAX], { type: 'text/plain' })); a.download = 'measures.dax.txt'; a.click(); };
+  }
+
   // ------------------------------------------------------------ router
   function render() {
     $('tabs').innerHTML = TABS.map(t => '<button data-t="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('');
     document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; render(); });
-    const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi }[S.tab];
+    const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab];
     $('view').innerHTML = v();
-    ({ files: bindFiles, recon: bindRecon, cmp: bindCmp, api: bindApi }[S.tab] || (() => { }))();
+    ({ files: bindFiles, recon: bindRecon, cmp: bindCmp, api: bindApi, bi: bindBI }[S.tab] || (() => { }))();
+    const lb = $('lang'); if (lb) { lb.textContent = I18N.en() ? 'العربية' : 'English'; lb.onclick = () => { localStorage.setItem('lang', I18N.en() ? 'ar' : 'en'); render(); }; }
+    I18N.apply();
   }
   window.__S = S; window.__render = render;
   render();
