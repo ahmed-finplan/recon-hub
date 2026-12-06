@@ -8,6 +8,7 @@
     ['acct', 'notes', '📝', 'الإيضاحات وجدول الإهلاك', 'Notes & depreciation'],
     ['acct', 'cust', '👥', 'كشف العملاء', 'Customer statements'],
     ['acct', 'sup', '🏭', 'كشف الموردين', 'Supplier statements'],
+    ['merge', null, '🔗', 'ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)'],
     ['tbc', null, '⚖️', 'مقارنة ميزان دفترة بالقيود (فروقات الحسابات)', 'Daftra trial balance vs journals (per-account differences)'],
     ['jst', null, '🧾', 'كشوف العملاء والموردين والتقرير المدمج', 'Customer & supplier statements, merged report'],
     ['acct', 'cc', '🏷️', 'تقرير مركز التكلفة', 'Cost-center report'],
@@ -36,5 +37,5 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.menu = [['home', '🏠 التقارير', '🏠 Reports'], ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'], ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'], ['acct', '📒 المحاسبة والتقارير', '📒 Accounting & reports'], ['pbi3', '🔌 Power BI', '🔌 Power BI']];
+  EXT.menu = [['home', '🏠 التقارير', '🏠 Reports'], ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'], ['merge', '🔗 ربط بين الملفات', '🔗 Link files'], ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'], ['acct', '📒 المحاسبة والتقارير', '📒 Accounting & reports'], ['pbi3', '🔌 Power BI', '🔌 Power BI']];
 })();
