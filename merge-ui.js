@@ -5,9 +5,20 @@
   const M = { ds: [], L: 0, R: 1, lk: [0], rk: [0], type: 'left', trim: true, ci: true, zeros: true, num: true, hdr: {}, res: null, name: '' };
   const TYPES = [['inner', 'Inner: المتطابق فقط'], ['left', 'Left Outer: كل الأول + المتطابق من الثاني'], ['right', 'Right Outer: كل الثاني + المتطابق من الأول'], ['full', 'Full Outer: الكل'], ['leftanti', 'Left Anti: في الأول وليس في الثاني'], ['rightanti', 'Right Anti: في الثاني وليس في الأول']];
   function mk(name, aoa, hr) {
-    aoa = aoa.filter(r => r.some(c => String(c).trim() !== '')); hr = hr || 0; const hd = (aoa[hr] || []).map((c, i) => String(c).trim() || ('Column' + (i + 1)));
-    const seen = {}; const heads = hd.map(h => { seen[h] = (seen[h] || 0) + 1; return seen[h] > 1 ? h + '.' + seen[h] : h; });
-    return { name, aoa, hr, heads, rows: aoa.slice(hr + 1) };
+    aoa = aoa.filter(r => r.some(c => String(c).trim() !== '')); hr = hr || 0;
+    const isNum = c => typeof c === 'number' || /^-?[\d,.]+$/.test(String(c).trim());
+    let top = (aoa[hr] || []).map(c => String(c).trim()), start = hr + 1;
+    const nx = aoa[hr + 1];
+    if (nx && nx.some(c => String(c).trim() !== '') && !nx.some(c => isNum(c) && String(c).trim() !== '') && nx.filter(c => String(c).trim() !== '').length < top.length) {
+      let carry = ''; const sub = nx.map(c => String(c).trim());
+      top = top.map((t, i) => { if (t) carry = t; const u = t || (sub[i] ? carry : ''); return u && sub[i] && u !== sub[i] ? u + ' / ' + sub[i] : (u || sub[i]); });
+      start = hr + 2;
+    }
+    let rows = aoa.slice(start); let keep = top.map((h, i) => !(h === '' && rows.every(r => String(r[i] === undefined ? '' : r[i]).trim() === '')));
+    const idx = keep.map((k, i) => k ? i : -1).filter(i => i >= 0);
+    const seen = {}; const heads = idx.map(i => { let h = top[i] || ('Column' + (i + 1)); seen[h] = (seen[h] || 0) + 1; return seen[h] > 1 ? h + '.' + seen[h] : h; });
+    rows = rows.map(r => idx.map(i => r[i] === undefined ? '' : r[i]));
+    return { name, aoa, hr, heads, rows };
   }
   async function add(files) {
     for (const f of files) {
