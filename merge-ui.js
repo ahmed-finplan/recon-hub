@@ -74,7 +74,7 @@
   }
   function view() {
     let h = '<div class="card"><h3>دمج وربط الملفات (مثل Merge Queries في Power Query)</h3><div class="hint">ارفع أي ملفات CSV أو Excel (كل ورقة تظهر كجدول مستقل). اختر الملفين وعمود الربط (حتى 3 أعمدة)، ونوع الدمج، وشاهد النتيجة ثم حمّلها. النتيجة يمكن إضافتها كجدول جديد لدمجها مع ملف ثالث. كل شيء داخل المتصفح.</div><div class="drop" id="mdrop">اسحب الملفات هنا أو اضغط للاختيار</div><input type="file" id="mfi" multiple accept=".csv,.txt,.xls,.xlsx" hidden></div>';
-    h = '<div class="card" style="border:2px solid #16a34a"><h3>الأسهل: ربط جاهز بدون اختيار أعمدة</h3><div class="row"><button class="btn big" data-goto="cclink">كشف العميل / المورد + مراكز التكلفة (مجمّع بالعميل وبنود المصروفات)</button></div></div>' + h;
+    h = '<div class="card" style="border:2px solid #16a34a"><h3>الأسهل: ربط جاهز بدون اختيار أعمدة</h3><div class="row"><button class="btn big" data-goto="flat">تنظيف الكشفين الخام وربطهما (كشف حساب العميل + تقرير مراكز التكلفة) + محوري</button><button class="btn big" data-goto="cclink">كشف العميل / المورد + مراكز التكلفة (مجمّع بالعميل وبنود المصروفات)</button></div></div>' + h;
     h += appendCard() + suggestCard();
     if (M.ds.length < 2) return h + '<div class="card">' + (M.ds.length ? 'ملف واحد محمّل: ' + esc(M.ds[0].name) + '. ارفع ملفًا ثانيًا للدمج.' : 'لم يتم رفع ملفات بعد.') + '</div>';
     const A = M.ds[M.L], B = M.ds[M.R];
