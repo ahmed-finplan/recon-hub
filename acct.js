@@ -424,6 +424,8 @@
     // parent/leaf detection from the code hierarchy: a code is a parent when another code in the same file starts with it and is longer
     (function () {
       const all = p.t.rows; all.forEach(r => { r.posting = true; });
+      const typed = tbP.t.rows.length === all.length && tbP.t.rows.some(r => /رئيسي/.test(r.Type || '')) && tbP.t.rows.some(r => /فرعي/.test(r.Type || ''));
+      if (typed) { all.forEach((r, i) => { r.posting = /فرعي/.test(tbP.t.rows[i].Type || ''); }); p.hierarchy = { parents: all.filter(r => !r.posting).length, leaves: all.filter(r => r.posting).length, method: 'type' }; return; }
       const L = r => String(r['كود الحساب']).length, nv = r => r['مدين (SAR)'] - r['دائن (SAR)'];
       let np = 0; // reverse file order so nested parents are settled first. A row is a parent when the posting rows right below it (until the next row of the same or higher level) add up to its own balance.
       for (let i = all.length - 2; i >= 0; i--) {
