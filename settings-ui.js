@@ -34,7 +34,7 @@
     if (!bar) { const h = document.querySelector('header'); if (!h) return; bar = document.createElement('div'); bar.id = 'co-bar'; bar.style.cssText = 'display:flex;gap:6px;align-items:center;padding:6px 12px;background:#eef2ff;border-bottom:1px solid #c7d2fe;flex-wrap:wrap'; h.insertAdjacentElement('afterend', bar); }
     const c = act();
     bar.innerHTML = '<b>' + T('🏢 الشركة:', '🏢 Company:') + '</b><select id="co-sel" style="min-width:160px"><option value="">' + T('— بدون شركة (إدخال يدوي) —', '— No company (manual) —') + '</option>' + ST.items.map(x => '<option value="' + x.id + '"' + (x.id === ST.active ? ' selected' : '') + '>' + esc(x.name || 'بدون اسم') + '</option>').join('') + '</select>' +
-      '<span style="font-size:13px">' + (c ? (c.activated ? T('🟢 مفعّلة', '🟢 Activated') : T('⚪ غير مفعّلة (لن تتصل بـ Daftra)', '⚪ Not activated (will not connect to Daftra)')) : '') + '</span><button class="b" id="co-set">' + T('⚙ الإعدادات', '⚙ Settings') + '</button><span style="margin-inline-start:auto;font-size:11px;color:#555">' + T('إصدار: 7 ديسمبر 13:00 (fix-8)', 'Version: Dec 7, 13:00 (fix-8)') + '</span>';
+      '<span style="font-size:13px">' + (c ? (c.activated ? T('🟢 مفعّلة', '🟢 Activated') : T('⚪ غير مفعّلة (لن تتصل بـ Daftra)', '⚪ Not activated (will not connect to Daftra)')) : '') + '</span><button class="b" id="co-set">' + T('⚙ الإعدادات', '⚙ Settings') + '</button><span style="margin-inline-start:auto;font-size:11px;color:#555">' + T('إصدار: 7 ديسمبر 13:10 (fix-9)', 'Version: Dec 7, 13:10 (fix-9)') + '</span>';
     document.getElementById('co-sel').onchange = e => switchTo(e.target.value);
     document.getElementById('co-set').onclick = () => { H().S.tab = 'settings'; window.__render(); window.scrollTo(0, 0); };
   }
@@ -49,7 +49,7 @@
       '<label>API key<input type="password" dir="ltr" data-f="key" data-id="' + c.id + '" value="' + esc(keyOf(c)) + '" autocomplete="off" spellcheck="false"></label></div>' +
       '<div class="row"><label style="flex-direction:row;gap:6px"><input type="checkbox" data-f="remember" data-id="' + c.id + '"' + (c.remember ? ' checked' : '') + '> ' + T('تذكر المفتاح على هذا الجهاز (غير مستحسن على جهاز مشترك)', 'Remember the key on this device (not advised on a shared device)') + '</label>' +
       '<label style="flex-direction:row;gap:6px"><input type="checkbox" data-f="activated" data-id="' + c.id + '"' + (c.activated ? ' checked' : '') + '> <b>' + T('تفعيل الاتصال بحساب هذه الشركة', 'Activate the connection to this company\'s account') + '</b></label>' +
-      '<button class="b g" data-use="' + c.id + '">' + T('استخدم هذه الشركة', 'Use this company') + '</button> <button class="b r" data-del="' + c.id + '">' + T('حذف', 'Delete') + '</button></div></div>').join('');
+      '<button class="b g" data-use="' + c.id + '">' + T('استخدم هذه الشركة', 'Use this company') + '</button> <button class="b" data-test="' + c.id + '">' + T('اختبار الاتصال', 'Test connection') + '</button> <button class="b r" data-del="' + c.id + '">' + T('حذف', 'Delete') + '</button></div></div>').join('');
     h += '<div class="card"><button class="b g" id="co-add">' + T('➕ إضافة شركة', '➕ Add a company') + '</button><div class="hint">' + T('بعد «استخدم هذه الشركة» افتح «سحب من دفترة (API)»: الحقول تُملأ تلقائيًا، وتضغط السحب بنفسك. تبديل الشركة يمسح البيانات المحمّلة حتى لا تختلط.', 'After "Use this company", open "Pull from Daftra (API)": the fields fill in automatically and you press pull yourself. Switching company clears the loaded data so two companies never mix.') + '</div></div>';
     return h;
   }
@@ -62,7 +62,24 @@
       else c[f] = el.value.trim();
       persist(); applyToConnect(); drawBar(); if (f === 'activated') window.__render();
     });
-    document.querySelectorAll('[data-use]').forEach(b => b.onclick = () => switchTo(b.dataset.use));
+    const sync = id => { const c = ST.items.find(x => x.id === id); if (!c) return null; document.querySelectorAll('[data-id="' + id + '"]').forEach(el => { const f = el.dataset.f; if (f === 'key') { sess[id] = el.value.trim(); if (c.remember) c.key = sess[id]; } else if (f === 'remember' || f === 'activated') c[f] = el.checked; else if (f) c[f] = el.value.trim(); });
+      let sb = String(c.sub || '').toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.(daftra|daftara)\.com.*$/, '').trim(); c.sub = sb; if (!c.name && sb) c.name = sb; persist(); return c; };
+    const bad = c => !c.sub ? T('اكتب النطاق الفرعي (مثلًا hawasm07).', 'Enter the subdomain (for example hawasm07).') : !/^[a-z0-9][a-z0-9-]*$/.test(c.sub) ? T('النطاق الفرعي يجب أن يكون حروفًا إنجليزية وأرقامًا فقط، بدون مسافات أو نقاط.', 'The subdomain must be English letters and digits only, no spaces or dots.') : '';
+    document.querySelectorAll('[data-use]').forEach(b => b.onclick = () => {
+      const c = sync(b.dataset.use); if (!c) return; const e = bad(c); if (e) return H().toast(e);
+      if (c.activated && !keyOf(c)) { H().toast(T('فعّلت الاتصال لكن لم تكتب مفتاح API. اكتبه أو أزل علامة التفعيل.', 'Connection is activated but no API key is entered. Enter it or untick activation.')); return; }
+      if (c.id === ST.active) { applyToConnect(); drawBar(); H().toast(T('هذه الشركة محددة بالفعل: «' + c.name + '».', 'This company is already selected: "' + c.name + '".')); return; }
+      switchTo(c.id); H().toast(T('تم تحديد الشركة «' + c.name + '». ' + (c.activated ? 'افتح «سحب من دفترة» لتبدأ.' : 'الاتصال غير مفعّل بعد.'), 'Company "' + c.name + '" selected. ' + (c.activated ? 'Open "Pull from Daftra" to start.' : 'Connection not activated yet.')));
+    });
+    document.querySelectorAll('[data-test]').forEach(b => b.onclick = async () => {
+      const c = sync(b.dataset.test); if (!c) return; const e = bad(c); if (e) return H().toast(e);
+      if (!c.activated) return H().toast(T('فعّل الاتصال أولًا (علامة التفعيل) ثم اختبر.', 'Tick the activation first, then test.'));
+      if (!keyOf(c)) return H().toast(T('اكتب مفتاح API أولًا.', 'Enter the API key first.'));
+      H().toast(T('جارٍ الاختبار (قراءة فقط)...', 'Testing (read only)...'));
+      try { const r = await fetch('https://' + c.sub + '.' + c.host + '/api2/clients.json?limit=1', { headers: { apikey: keyOf(c), Accept: 'application/json' } });
+        H().toast(r.ok ? T('✅ الاتصال سليم.', '✅ Connection works.') : r.status === 401 || r.status === 403 ? T('❌ المفتاح مرفوض (' + r.status + '). تأكد من المفتاح وصلاحياته.', '❌ Key rejected (' + r.status + '). Check the key and its permissions.') : r.status === 404 ? T('❌ لم يُوجد الحساب (404). تأكد من النطاق الفرعي ونطاق الخادم (daftra.com أو daftara.com).', '❌ Account not found (404). Check the subdomain and host.') : T('❌ رد غير متوقع من Daftra: ' + r.status, '❌ Unexpected Daftra reply: ' + r.status));
+      } catch (er) { H().toast(T('❌ تعذر الوصول إلى Daftra. إما النطاق الفرعي خطأ أو المتصفح منع الطلب (CORS). جرّب نطاق الخادم الآخر، أو استخدم سحب الملفات بدل الـ API.', '❌ Could not reach Daftra. Either the subdomain is wrong or the browser blocked the request (CORS). Try the other host, or upload files instead of the API.')); }
+    });
     document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { if (!confirm(T('حذف هذه الشركة وإعداداتها من هذا المتصفح؟', 'Delete this company and its settings from this browser?'))) return; ST.items = ST.items.filter(x => x.id !== b.dataset.del); delete sess[b.dataset.del]; if (ST.active === b.dataset.del) ST.active = ''; persist(); applyToConnect(); drawBar(); window.__render(); });
     const add = document.getElementById('co-add'); if (add) add.onclick = () => { const id = uid(); ST.items.push({ id, name: '', sub: '', host: 'daftra.com', activated: false, remember: false }); persist(); drawBar(); window.__render(); };
   }
