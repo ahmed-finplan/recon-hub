@@ -52,7 +52,7 @@
       view.querySelectorAll('table').forEach(t => {
         if (t.dataset.flt || t.closest('[data-noflt]')) return; const rows = t.querySelectorAll('tbody tr'); if (rows.length < 3) return; t.dataset.flt = '1';
         const bar = document.createElement('div'); bar.className = 'row tbar'; bar.dataset.noflt = '1'; const id = 'tf' + (++n);
-        bar.innerHTML = '<input id="' + id + '" placeholder="🔍 بحث في هذا الجدول (اسم، رقم...)" style="min-width:200px;flex:1"><button class="btn sm" type="button">⬇ Excel</button><span class="hint"></span>';
+        bar.innerHTML = '<input id="' + id + '" placeholder="' + (window.I18N && I18N.en() ? '🔍 Search this table (name, number...)' : '🔍 بحث في هذا الجدول (اسم، رقم...)') + '" style="min-width:200px;flex:1"><button class="btn sm" type="button">⬇ Excel</button><span class="hint"></span>';
         t.parentNode.insertBefore(bar, t);
         const inp = bar.querySelector('input'), cnt = bar.querySelector('span');
         const run = () => { const q = inp.value.trim().toLowerCase(); let v = 0; t.querySelectorAll('tbody tr').forEach(r => { const ok = !q || r.innerText.toLowerCase().includes(q); r.style.display = ok ? '' : 'none'; if (ok) v++; }); cnt.textContent = q ? v + ' / ' + rows.length : ''; };
