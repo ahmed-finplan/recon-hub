@@ -49,5 +49,5 @@
   }
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   E.tabs.push(['sales', T('📈 تحليل المبيعات', '📈 Sales analysis')]); E.views.sales = view; E.binds.sales = bind;
-  if (E.menu) E.menu.push(['sales', '📈 تحليل المبيعات', '📈 Sales analysis']);
+  if (false) E.menu.push(['sales', '📈 تحليل المبيعات', '📈 Sales analysis']);
 })();
