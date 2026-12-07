@@ -4,11 +4,12 @@
   const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
   const COL = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#17becf', '#bcbd22', '#0b6e4f', '#c2185b', '#7f7f7f'];
   const F = { from: '', to: '' };
+  let TWO = false;
   const isExp = l => /^[56]/.test(l.code) || (!/^[1-4]/.test(l.code) && /مصروف|مصاريف|تكلفة|expense|cost/i.test(l.acct));
   const isPartner = l => /شريك|شركاء|partner|owner|مالك/i.test(l.acct);
   const isCust = l => /عهد|custody|petty/i.test(l.acct);
   const PH = () => { try { return localStorage.getItem('rh-photo') || ''; } catch (e) { return ''; } };
-  const foot = () => '<div style="margin-top:22px;border-top:2px solid #14285a;padding-top:12px;display:flex;align-items:center;gap:12px;page-break-inside:avoid">' + (PH() ? '<img src="' + PH() + '" style="width:70px;height:70px;border-radius:50%;object-fit:cover">' : '') + '<div><div style="font-size:11px;color:#555">' + T('إعداد', 'Prepared by') + '</div><div style="font-size:16px;font-weight:700;color:#14285a">' + T('أحمد المغازي', 'Ahmed El-Moghazy') + '</div></div></div>';
+  const foot = () => '<div style="margin-top:22px;border-top:2px solid #14285a;padding-top:12px;display:flex;align-items:center;gap:12px;page-break-inside:avoid">' + (PH() ? '<img src="' + PH() + '" style="width:70px;height:70px;border-radius:50%;object-fit:cover">' : '') + '<div><div style="font-size:11px;color:#555">' + T('إعداد', 'Prepared by') + '</div><div style="font-size:16px;font-weight:700;color:#14285a">' + (TWO ? T('أحمد المغازي ومحمد اللواتي', 'Ahmed El-Moghazy and Mohamed Al-Lawati') : T('أحمد المغازي', 'Ahmed El-Moghazy')) + '</div></div></div>';
   const photoBtn = () => '<label class="btn" style="cursor:pointer">📷 ' + (PH() ? T('تغيير صورتي', 'Change my photo') : T('إضافة صورتي', 'Add my photo')) + '<input type="file" id="ex-ph" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0"></label>';
   function bindPhoto() { const i = document.getElementById('ex-ph'); if (i) i.addEventListener('change', () => { const f = i.files[0]; if (!f) return; const im = new Image(); im.onload = () => { const c = document.createElement('canvas'), k = Math.min(1, 240 / Math.min(im.width, im.height)); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); try { localStorage.setItem('rh-photo', c.toDataURL('image/jpeg', 0.85)); } catch (e) { } window.__render(); }; im.src = URL.createObjectURL(f); }); }
   const printNow = html => { const r = document.getElementById('printroot'); r.innerHTML = html; const t0 = document.title; document.title = T('تقرير', 'Report'); document.body.classList.add('printing'); const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(() => window.print(), 150); };
@@ -109,7 +110,8 @@
     const nb = Math.abs(F2.as.t - F2.li.t - (F2.eq.t + ni)); if (nb > 1) L.push(T('تنبيه: المركز المالي غير متوازن بفرق ' + fmt(nb) + ' لأن القيود المحمّلة للفترة فقط وليست من بداية الدفاتر (بدون أرصدة افتتاحية).', 'Warning: balance sheet differs by ' + fmt(nb) + ' (period entries only, no opening balances).'));
     return sec(T('التحليل المالي (تلقائي من بياناتك)', 'Financial analysis (automatic)'), '<ul style="font-size:13px;line-height:1.9;margin:0;padding-inline-start:20px">' + L.map(x => '<li>' + x + '</li>').join('') + '</ul><div style="font-size:11px;color:#555;margin-top:4px">' + T('تحليل آلي مبني على القيود المحمّلة، راجعه قبل الاعتماد.', 'Automatic analysis from the loaded entries; review before relying on it.') + '</div>');
   }
-  function fullReport(D) {
+  function fullReport(D) { TWO = true; try { return fullReport0(D); } finally { TWO = false; } }
+  function fullReport0(D) {
     const F2 = fin(D), PR = projects(D), rows = o => sorted(o).map(x => [esc(x[0]), fmt(x[1])]);
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('التقرير الشامل', 'Comprehensive report') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>';
     h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('الإيرادات', 'Revenue'), fmt(F2.rev.t), '#2ca02c') + card(T('المصروفات', 'Expenses'), fmt(D.total), '#d62728') + card(T('صافي الربح', 'Net profit'), fmt(F2.ni), F2.ni >= 0 ? '#0b6e4f' : '#c2185b') + card(T('هامش الربح', 'Profit margin'), pct(F2.ni, F2.rev.t), '#1f77b4') + card(T('إجمالي الأصول', 'Total assets'), fmt(F2.as.t), '#9467bd') + '</div>';
@@ -155,7 +157,7 @@
     cc.forEach(x => { const r = dash.length + 1, rv = (PR.find(p => p[0] === x[0]) || [0, { rev: 0 }])[1].rev; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('F') + ',A' + r + ')', x[1]), FM('SUMIFS(' + R('L') + ',' + R('F') + ',A' + r + ')', rv), FM('C' + r + '-B' + r, rv - x[1]), FM('IF($B$5=0,0,B' + r + '/$B$5)', D.total ? x[1] / D.total : 0)]); });
     dash.push([], ['الشهر', 'المصروف']); mo.forEach(m => { const r = dash.length + 1; dash.push([m, FM('SUMIFS(' + R('J') + ',' + R('K') + ',A' + r + ')', D.byMonth[m])]); });
     dash.push([], ['الحساب', 'المصروف', 'النسبة']); ac.slice(0, 20).forEach(x => { const r = dash.length + 1, code = x[0].split(' - ')[0]; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('C') + ',"' + code + '")', x[1]), FM('IF($B$5=0,0,B' + r + '/$B$5)', D.total ? x[1] / D.total : 0)]); });
-    dash.push([], ['إعداد: أحمد المغازي']);
+    dash.push([], ['إعداد: أحمد المغازي ومحمد اللواتي']);
     const inc = [['قائمة الدخل'], ['كود', 'الحساب', 'المبلغ'], ['', 'الإيرادات']]; sorted(F2.rev.o).forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), FM('SUMIFS(' + R('L') + ',' + R('C') + ',A' + r + ')', x[1])]); });
     const r1 = inc.length + 1; inc.push(['', 'إجمالي الإيرادات', FM('SUM(C4:C' + (r1 - 1) + ')', F2.rev.t)], ['', 'المصروفات']); const s0 = inc.length + 1; ac.forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), FM('SUMIFS(' + R('J') + ',' + R('C') + ',A' + r + ')', x[1])]); });
     const r2 = inc.length + 1; inc.push(['', 'إجمالي المصروفات', FM('SUM(C' + s0 + ':C' + (r2 - 1) + ')', D.total)], ['', 'صافي الربح / الخسارة', FM('C' + r1 + '-C' + r2, F2.ni)]);
