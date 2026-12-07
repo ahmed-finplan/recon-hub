@@ -6,8 +6,8 @@
   const F = { from: '', to: '' };
   let TWO = false;
   const isExp = l => /^[56]/.test(l.code) || (!/^[1-4]/.test(l.code) && /مصروف|مصاريف|تكلفة|expense|cost/i.test(l.acct));
-  const isPartner = l => /شريك|شركاء|partner|owner|مالك/i.test(l.acct);
   const isCust = l => /عهد|custody|petty/i.test(l.acct);
+  const isPartner = l => !isCust(l) && /شريك|شركاء|partner|owner|مالك/i.test(l.acct); // an account matching both (e.g. "عهدة الشريك") is a custody, counted once
   const PH = () => { try { return localStorage.getItem('rh-photo') || ''; } catch (e) { return ''; } };
   const foot = () => '<div style="margin-top:22px;border-top:2px solid #14285a;padding-top:12px;display:flex;align-items:center;gap:12px;page-break-inside:avoid">' + (PH() ? '<img src="' + PH() + '" style="width:70px;height:70px;border-radius:50%;object-fit:cover">' : '') + '<div><div style="font-size:11px;color:#555">' + T('إعداد', 'Prepared by') + '</div><div style="font-size:16px;font-weight:700;color:#14285a">' + (TWO ? T('أحمد المغازي ومحمد اللواتي', 'Ahmed El-Moghazy and Mohamed Al-Lawati') : T('أحمد المغازي', 'Ahmed El-Moghazy')) + '</div></div></div>';
   const photoBtn = () => '<label class="btn" style="cursor:pointer">📷 ' + (PH() ? T('تغيير صورتي', 'Change my photo') : T('إضافة صورتي', 'Add my photo')) + '<input type="file" id="ex-ph" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0"></label>';
@@ -16,45 +16,49 @@
   const NOCC = () => T('بدون مركز تكلفة', 'No cost center');
   const C100 = x => (Math.round(x) / 100) || 0;
   const nz = l => ((l.drc || 0) !== 0 || (l.crc || 0) !== 0);
+  // largest-remainder split of an integer total over integer weights
+  function alloc(total, w) { const sw = w.reduce((t, x) => t + x, 0); if (!sw || !total) return w.map(() => 0); const q = w.map(x => Math.floor(total * x / sw)); let rest = total - q.reduce((t, x) => t + x, 0); w.map((x, i) => [total * x / sw - q[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).forEach(([r, i]) => { if (rest > 0) { q[i]++; rest--; } }); return q; }
   function data() {
     const S = window.__STMT; if (!S || !S.lines) return null; let L0; try { L0 = S.lines(); } catch (e) { L0 = null; } if (!L0 || !L0.length) return null;
     L0 = L0.filter(nz); if (!L0.length) return null;
     const META = window.__STMTMETA || {};
-    // 1) group by full entry key on ALL data first; an entry is in the period if any of its lines is
-    const all = {}; L0.forEach(l => { (all[l.ek] = all[l.ek] || []).push(l); });
     const inP = d => (!F.from || d >= F.from) && (!F.to || d <= F.to);
-    const ent = {}, opn = []; let hidden = 0;
-    Object.keys(all).forEach(k => { const es = all[k]; if (es.some(l => inP(l.date))) { ent[k] = es; if (es.some(l => !inP(l.date))) hidden++; } else if (F.from && es.every(l => l.date < F.from)) opn.push.apply(opn, es); });
-    const L = []; Object.keys(ent).forEach(k => ent[k].forEach(l => L.push(l))); L.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.row - b.row);
-    if (!L.length) return null;
-    const D = { total: 0, n: 0, byAcct: {}, byMonth: {}, byCC: {}, partners: {}, custodies: {}, big: [], paidOther: 0, from: '', to: '', warn: [], hidden };
-    const ds = L.map(l => l.date).sort(); D.from = ds[0] || ''; D.to = ds[ds.length - 1] || '';
+    // entries grouped by full key on ALL data; an entry is used for matching if any of its lines is in the period.
+    // Headline numbers (totals, accounts, months, cost centers, list, dates) use ONLY the lines inside the period.
+    const all = {}; L0.forEach(l => { (all[l.ek] = all[l.ek] || []).push(l); });
+    const ent = {}; let hidden = 0;
+    Object.keys(all).forEach(k => { const es = all[k]; if (es.some(l => inP(l.date))) { ent[k] = es; if (es.some(l => !inP(l.date))) hidden++; } });
+    const L = L0.filter(l => inP(l.date)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.row - b.row);
+    const opn = F.from ? L0.filter(l => l.date < F.from) : []; // opening = every custody/partner line before the period start, whatever its entry
+    const D = { total: 0, n: 0, byAcct: {}, byMonth: {}, byCC: {}, partners: {}, custodies: {}, big: [], paidOther: 0, from: '', to: '', warn: [], hidden, empty: !L.length };
+    const ds = L.map(l => l.date).sort(); D.from = ds[0] || F.from || ''; D.to = ds[ds.length - 1] || F.to || '';
+    if (D.empty) D.warn.push(T('لا توجد قيود داخل الفترة المختارة. المعروض الأرصدة الافتتاحية فقط.', 'No entries inside the selected period. Only opening balances are shown.'));
     if (META.blankNo) D.warn.push(T(META.blankNo + ' سطر بلا رقم قيد: لا يمكن ربطه بباقي أسطر قيده، ويُعامل كل سطر كقيد مستقل (قد يؤثر على تقدير العهد والشركاء والتكرارات).', META.blankNo + ' lines have no entry number: they cannot be tied to their entry and each is treated as its own entry (this can affect the custody/partner estimate and repeat checks).'));
     if (META.noCur) D.warn.push(T('الملف لا يحتوي عمود العملة: تُفترض عملة واحدة لكل الأسطر، فإن كانت هناك عملات متعددة فالمجاميع غير موثوقة.', 'The file has no currency column: one currency is assumed for all lines. If several currencies exist, totals are not reliable.'));
     if (META.badDates) D.warn.push(T(META.badDates + ' سطر بتاريخ غير مفهوم تم استبعاده. التواريخ تُقرأ بصيغة يوم/شهر/سنة أو سنة-شهر-يوم.', META.badDates + ' lines with an unreadable date were excluded. Dates are read as day/month/year or year-month-day.'));
-    if (hidden) D.warn.push(T(hidden + ' قيد تمتد أسطره على حدّ الفترة: يُحتسب القيد كاملًا (بكل أسطره) إذا وقع أي سطر منه في الفترة.', hidden + ' entries have lines across the period edge: the whole entry is counted if any line falls in the period.'));
+    if (hidden) D.warn.push(T(hidden + ' قيد تمتد أسطره على حدّ الفترة: الأرقام الرئيسية تحسب الأسطر داخل الفترة فقط، وأسطر ما قبل الفترة تدخل الرصيد الافتتاحي، وباقي القيد يُستخدم لمطابقة العهد والشركاء فقط.', hidden + ' entries have lines across the period edge: headline numbers count only lines inside the period, earlier lines go to the opening balance, and the whole entry is used only to match custody/partner.'));
     let tot = 0; const exA = {}, exM = {}, exC = {};
-    L.forEach(l => { if (isExp(l)) { const v = (l.drc || 0) - (l.crc || 0); tot += v; D.n++; const a = l.code + ' - ' + l.acct; exA[a] = (exA[a] || 0) + v; const m = String(l.date).slice(0, 7); exM[m] = (exM[m] || 0) + v; const c = l.cc || NOCC(); exC[c] = (exC[c] || 0) + v; D.big.push({ date: l.date, no: l.no, acct: a, ds: l.ds, cc: l.cc || '', v: v / 100, row: l.row, src: l.src }); } });
+    L.forEach(l => { if (isExp(l)) { const v = (l.drc || 0) - (l.crc || 0); tot += v; D.n++; const a = l.code + ' - ' + l.acct; exA[a] = (exA[a] || 0) + v; const m = String(l.date).slice(0, 7); exM[m] = (exM[m] || 0) + v; const c = l.cc || NOCC(); exC[c] = (exC[c] || 0) + v; D.big.push({ date: l.date, no: l.no || '', acct: a, ds: l.ds, cc: l.cc || '', v: v / 100, row: l.row, src: l.src }); } });
     D.total = C100(tot); [[exA, D.byAcct], [exM, D.byMonth], [exC, D.byCC]].forEach(([f, t]) => Object.keys(f).forEach(k => t[k] = C100(f[k])));
-    // 2) custody / partner accounts keyed by CODE, with opening balance
     const P = (o, l) => { const k = l.code || l.acct; return o[k] = o[k] || { name: l.acct, code: l.code, odr: 0, ocr: 0, dr: 0, cr: 0, expP: 0, expN: 0 }; };
-    opn.forEach(l => { if (isPartner(l)) { const p = P(D.partners, l); p.odr += l.drc; p.ocr += l.crc; } if (isCust(l)) { const p = P(D.custodies, l); p.odr += l.drc; p.ocr += l.crc; } });
+    const bucket = l => isCust(l) ? D.custodies : isPartner(l) ? D.partners : null; // one rule, used everywhere
+    opn.forEach(l => { const t = bucket(l); if (t) { const p = P(t, l); p.odr += l.drc; p.ocr += l.crc; } });
+    L.forEach(l => { const t = bucket(l); if (t) { const p = P(t, l); p.dr += l.drc; p.cr += l.crc; } });
+    let attributed = 0;
     Object.keys(ent).forEach(k => {
-      const es = ent[k], ex = es.filter(isExp).reduce((t, l) => t + (l.drc || 0) - (l.crc || 0), 0);
-      const src = es.filter(l => isPartner(l) || isCust(l));
-      es.filter(isPartner).forEach(l => { const p = P(D.partners, l); p.dr += l.drc; p.cr += l.crc; });
-      es.filter(isCust).forEach(l => { const p = P(D.custodies, l); p.dr += l.drc; p.cr += l.crc; });
-      // estimate: positive net expense is matched to credits of custody/partner lines of the same entry; negative (credit note) to their debits
-      let pool = 0, side = ex > 0 ? 'crc' : 'drc'; if (ex !== 0) pool = src.reduce((t, l) => t + (l[side] || 0), 0);
-      let used = 0; if (ex !== 0 && pool > 0) { used = ex > 0 ? Math.min(ex, pool) : -Math.min(-ex, pool); src.forEach(l => { if (!(l[side] > 0)) return; const sh = Math.abs(used) * l[side] / pool, tgt = isPartner(l) ? D.partners : D.custodies, p = P(tgt, l); if (ex > 0) p.expP += sh; else p.expN += sh; }); }
-      D.paidOther += ex - used;
+      const es = ent[k], ex = es.filter(isExp).reduce((t, l) => t + (l.drc || 0) - (l.crc || 0), 0), src = es.filter(l => bucket(l));
+      // estimate: positive net expense matched to credits of custody/partner lines in the same entry; negative (credit note) to their debits
+      const side = ex > 0 ? 'crc' : 'drc'; if (ex === 0) return; const pool = src.reduce((t, l) => t + (l[side] || 0), 0); if (pool <= 0) return;
+      const used = Math.min(Math.abs(ex), pool), inl = src.filter(l => l[side] > 0 && inP(l.date)), full = src.filter(l => l[side] > 0);
+      const sh = alloc(used, full.map(l => l[side])); full.forEach((l, i) => { if (!inP(l.date)) return; const p = P(bucket(l), l); if (ex > 0) { p.expP += sh[i]; attributed += sh[i]; } else { p.expN += sh[i]; attributed -= sh[i]; } });
     });
-    D.paidOther = C100(D.paidOther);
+    D.paidOther = C100(tot - attributed);
     [D.partners, D.custodies].forEach((o, ix) => Object.keys(o).forEach(k => { const p = o[k], sg = ix === 0 ? -1 : 1; // partner: cr-dr ; custody: dr-cr
       p.open = C100(sg * (p.odr - p.ocr)); p.move = C100(sg * (p.dr - p.cr)); p.close = C100(sg * ((p.odr - p.ocr) + (p.dr - p.cr)));
       p.unexCr = C100(p.cr - p.expP); p.nonExpDr = C100(p.dr - p.expN); p.exp = C100(p.expP - p.expN); p.dr = C100(p.dr); p.cr = C100(p.cr); p.hasOpenEntries = (p.odr + p.ocr) !== 0; p.expP = C100(p.expP); p.expN = C100(p.expN); }));
     D.L = L; D.big.sort((a, b) => Math.abs(b.v) - Math.abs(a.v)); return D;
   }
+  window.__EXPDATA = data;
   const warnBox = D => (D && D.warn && D.warn.length) ? '<div style="margin:8px 0;padding:6px 8px;background:#fff3e0;border:1px solid #ff9800;border-radius:6px;font-size:12px;line-height:1.7">' + D.warn.map(w => '⚠ ' + esc(w)).join('<br>') + '</div>' : '';
   const sorted = o => Object.keys(o).map(k => [k, +o[k] || 0]).sort((a, b) => b[1] - a[1]);
   const pct = (v, t) => t ? (100 * v / t).toFixed(1) + '%' : '0%';
@@ -217,27 +221,30 @@
 
   // ---- review / exceptions report: suspected repeated lines
   const nn = x => String(x == null ? '' : x).replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[\u0622\u0623\u0625]/g, '\u0627').replace(/\s+/g, ' ').trim().toLowerCase();
+  const dayN = d => Date.parse(d + 'T00:00:00Z') / 86400000;
   function dupGroups(L) {
     L = L.filter(nz);
-    // reversal pairs (same account, same amount, opposite side, tied by entry, reference or narration) are not repeats
+    // reversal pairs: same account, same amount, opposite side, tied by the SAME non-empty reference, or (within 31 days) by the same entry or the same non-empty narration. Closest date wins.
     const rev = new Set(), side = {};
     L.forEach((l, i) => { const a = l.drc > 0 ? l.drc : l.crc, k = l.code + '|' + a + '|' + (l.drc > 0 ? 'd' : 'c'); (side[k] = side[k] || []).push(i); });
-    Object.keys(side).filter(k => /\|d$/.test(k)).forEach(k => { const ck = k.replace(/d$/, 'c'); (side[ck] || []).forEach(j => { const c = L[j]; const hit = side[k].find(i => !rev.has(i) && (L[i].ek === c.ek || (L[i].src && L[i].src === c.src) || nn(L[i].ds) === nn(c.ds))); if (hit !== undefined && !rev.has(j)) { rev.add(hit); rev.add(j); } }); });
+    Object.keys(side).filter(k => /\|d$/.test(k)).forEach(k => { const ck = k.replace(/d$/, 'c'); (side[ck] || []).forEach(j => { if (rev.has(j)) return; const c = L[j]; let best = -1, bd = 1e9;
+      side[k].forEach(i => { if (rev.has(i)) return; const d = L[i], gap = Math.abs(dayN(d.date) - dayN(c.date)); const tie = (d.src && d.src === c.src) || (gap <= 31 && (d.ek === c.ek || (nn(d.ds) && nn(d.ds) === nn(c.ds)))); if (tie && gap < bd) { bd = gap; best = i; } });
+      if (best >= 0) { rev.add(best); rev.add(j); } }); });
     const lv = [
-      ['A', T('سطر مكرر داخل نفس القيد', 'Line repeated inside the same entry'), l => [l.ek, l.date, l.code, nn(l.ds), l.cc, l.drc, l.crc].join('|')],
+      ['A', T('سطر مكرر داخل نفس القيد', 'Line repeated inside the same entry'), l => [l.ek, l.date, l.code, nn(l.ds), l.cc, l.src, l.drc, l.crc].join('|')],
       ['B', T('نفس الحساب والتاريخ والبيان والمبلغ ومركز التكلفة والمرجع في قيود مختلفة', 'Same account, date, narration, amount, cost center and reference in different entries'), l => [l.date, l.code, nn(l.ds), l.cc, l.src, l.drc, l.crc].join('|')],
-      ['C', T('نفس الحساب والتاريخ والمبلغ ومركز التكلفة والمرجع (بيان مختلف)', 'Same account, date, amount, cost center and reference (different narration)'), l => [l.date, l.code, l.cc, l.src, l.drc, l.crc].join('|')]
+      ['C', T('نفس الحساب والتاريخ والمبلغ ومركز التكلفة والمرجع (بيان مختلف) في قيود مختلفة', 'Same account, date, amount, cost center and reference (different narration) in different entries'), l => [l.date, l.code, l.cc, l.src, l.drc, l.crc].join('|')]
     ], out = [];
     lv.forEach(([k, lab, key]) => {
       const G = {}; L.forEach((l, i) => { if (rev.has(i)) return; (G[key(l)] = G[key(l)] || []).push(i); });
-      Object.keys(G).forEach(g => { const ix = G[g]; if (ix.length < 2) return; if (k === 'B' && new Set(ix.map(i => L[i].ek)).size < 2) return; const f = L[ix[0]], debit = f.drc > 0, amt = (debit ? f.drc : f.crc) / 100; out.push({ k, lab, lines: ix.map(i => L[i]), n: ix.length, date: f.date, acct: f.code + ' - ' + f.acct, ds: f.ds, amt, side: debit ? T('مدين', 'Debit') : T('دائن', 'Credit'), debit, stake: Math.round(amt * 100 * (ix.length - 1)) / 100 }); });
+      Object.keys(G).forEach(g => { const ix = G[g]; if (ix.length < 2) return; if (k !== 'A' && new Set(ix.map(i => L[i].ek)).size < 2) return; const f = L[ix[0]], debit = f.drc > 0, amt = (debit ? f.drc : f.crc) / 100, low = k === 'C' && ix.every(i => !L[i].src); out.push({ k, lab, low, lines: ix.map(i => L[i]), n: ix.length, date: f.date, acct: f.code + ' - ' + f.acct, ds: (low ? T('⚠ ثقة منخفضة (لا مرجع): ', 'Low confidence (no reference): ') : '') + f.ds, amt, side: debit ? T('مدين', 'Debit') : T('دائن', 'Credit'), debit, stake: Math.round(amt * 100 * (ix.length - 1)) / 100 }); });
     });
     out.sort((a, b) => (a.k > b.k ? 1 : a.k < b.k ? -1 : b.stake - a.stake)); out.rev = rev.size; return out;
   }
   // headline totals count each file line once, so a line caught by A, B and C is not added three times
   function dupTotals(G) {
     const seen = new Set(); let dr = 0, cr = 0;
-    G.forEach(g => { const nw = g.lines.filter(l => !seen.has(l.row)); if (!nw.length) return; const any = nw.length < g.lines.length, st = Math.round(g.amt * 100 * (any ? nw.length : nw.length - 1)) / 100; if (g.debit) dr += st; else cr += st; nw.forEach(l => seen.add(l.row)); });
+    G.forEach(g => { const nw = g.lines.filter(l => !seen.has(l.id)); if (!nw.length) return; const any = nw.length < g.lines.length, st = Math.round(g.amt * 100 * (any ? nw.length : nw.length - 1)) / 100; if (g.debit) dr += st; else cr += st; nw.forEach(l => seen.add(l.id)); });
     return { dr: Math.round(dr * 100) / 100, cr: Math.round(cr * 100) / 100, lines: seen.size };
   }
   function notesReport(D) {
