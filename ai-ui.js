@@ -11,6 +11,7 @@
   const pkey = p => gs[kk(p)] || gl[kk(p)] || '';
   const setPKey = (p, k, rem) => { if (k) gs[kk(p)] = k; else delete gs[kk(p)]; try { sessionStorage.setItem(GK, JSON.stringify(gs)); } catch (e) { } if (rem && k) gl[kk(p)] = k; else delete gl[kk(p)]; try { localStorage.setItem(GK, JSON.stringify(gl)); } catch (e) { } };
   const gkey = () => pkey('gemini');
+  window.__AIKEY = () => pkey('gemini');
   const setKey = (k, rem) => { gs[cid()] = k; try { sessionStorage.setItem(GK, JSON.stringify(gs)); } catch (e) { } if (rem) gl[cid()] = k; else delete gl[cid()]; try { localStorage.setItem(GK, JSON.stringify(gl)); } catch (e) { } };
   const LOG = []; let pending = null, busy = false;
   const live = () => { const c = co(); return !!(c && c.activated && c.key && c.sub); };
