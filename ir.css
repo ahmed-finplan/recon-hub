@@ -1,0 +1,17 @@
+.ir-root{color:#14285a}.ir-root *{box-sizing:border-box}
+.ir-card{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px #0001}.ir-card h3{margin:0 0 10px;font-size:18px}
+.ir-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}.ir-hint{font-size:13px;color:#5a6a90}.ir-msg{font-size:14px;color:#9a5b00;min-height:20px}
+.ir-root input[type=text],.ir-root input[type=number]{padding:8px 10px;border:1px solid #b8c2dc;border-radius:8px;font-size:15px;min-width:240px}
+.ir-btn{padding:8px 16px;border:1px solid #14285a;background:#fff;color:#14285a;border-radius:8px;font-size:15px;cursor:pointer}.ir-btn.ir-pri{background:#14285a;color:#fff}.ir-btn:disabled{opacity:.4;cursor:default}
+.ir-drop{border:2px dashed #8fa0cc;border-radius:12px;padding:28px;text-align:center;cursor:pointer;background:#f8faff;margin:10px 0}.ir-drop.ir-over{background:#e6edff;border-color:#14285a}.ir-big{font-size:18px;font-weight:600}
+.ir-prog{margin:10px 0}.ir-bar{height:16px;background:#e1e6f3;border-radius:8px;overflow:hidden}.ir-bar i{display:block;height:100%;width:0;background:#2e8b57;transition:width .3s}
+.ir-flist{max-height:220px;overflow:auto;font-size:13px;margin-top:8px}.ir-flist div{display:flex;gap:8px;padding:2px 4px;border-bottom:1px solid #eef1f8}.ir-flist .ir-st{min-width:120px}
+.ir-st.ir-ok{color:#1f7a45}.ir-st.ir-err{color:#b3261e}.ir-st.ir-run{font-weight:700}.ir-st.ir-wait{color:#888}.ir-st.ir-warn{color:#9a5b00}
+.ir-stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px}.ir-stat{background:#eef2fb;border-radius:10px;padding:8px 14px;font-size:14px}.ir-stat b{font-size:20px;display:block}
+.ir-tabs{display:flex;gap:6px;margin:12px 0 6px;flex-wrap:wrap}.ir-tabs button{padding:7px 14px;border:1px solid #b8c2dc;background:#fff;border-radius:8px;cursor:pointer;font-size:14px;color:#14285a}.ir-tabs button.ir-on{background:#14285a;color:#fff}
+.ir-tw{overflow:auto;max-height:560px;border:1px solid #dde3f2;border-radius:8px}
+table.ir-t{border-collapse:collapse;width:100%;font-size:13px}table.ir-t th{position:sticky;top:0;background:#14285a;color:#fff;padding:6px 8px;white-space:nowrap;text-align:start}table.ir-t td{padding:3px 6px;border-bottom:1px solid #eef1f8;white-space:nowrap}
+table.ir-t td.ir-n{direction:ltr;text-align:end}td.ir-low input{background:#fff3b0}table.ir-t td input{border:1px solid transparent;background:transparent;font:inherit;color:inherit;padding:2px 4px;width:100%;min-width:70px}table.ir-t td input:focus{border-color:#14285a;background:#fff}
+table.ir-t tr.ir-bad td{background:#fde8e6}table.ir-t tr.ir-warn td{background:#fff6e0}.ir-sev-e{color:#b3261e;font-weight:700}.ir-sev-w{color:#9a5b00;font-weight:700}.ir-sev-i{color:#5a6a90}
+td input.ir-w-date{min-width:100px;direction:ltr;text-align:right}td input.ir-w-seller_vat,td input.ir-w-buyer_vat{min-width:150px;direction:ltr;text-align:right}td input.ir-w-inv_no{min-width:110px;direction:ltr;text-align:right}
+td input.ir-w-seller_name,td input.ir-w-buyer_name{min-width:190px}td input.ir-w-subtotal,td input.ir-w-vat,td input.ir-w-total{min-width:95px;direction:ltr;text-align:right}td input.ir-w-seller_no,td input.ir-w-terms,td input.ir-w-method{min-width:80px}
