@@ -65,3 +65,5 @@ tr.stG td{background:#e6f6ea}tr.stR td{background:#fde6e6}tr.stO td{background:#
 
 body.menu-open #ai-keybar{padding-inline-start:266px!important}@media(max-width:1099px){body.menu-open #ai-keybar{padding-inline-start:12px!important}}
 #ai-keybar,#co-bar,#databar{box-sizing:border-box;max-width:100%;overflow-wrap:anywhere}
+
+@media(max-width:700px){.rp,.card,.fs{max-width:100%;overflow-x:auto}.rp table,.card table{max-width:100%}main{overflow-x:hidden}.row{flex-wrap:wrap}}
