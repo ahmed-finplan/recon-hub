@@ -93,6 +93,6 @@
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   E.tabs.push(['pinct', '⭐ العقود']); E.views.pinct = viewContracts; E.binds.pinct = bindContracts;
   E.tabs.push(['pindb', '⭐ لوحة التحكم (Dashboard)']); E.views.pindb = viewDash; E.binds.pindb = bindDash;
-  if (E.menu) { const i = E.menu.findIndex(m => m[0] === 'pincc'); E.menu.splice(i < 0 ? 1 : i + 1, 0, ['pinct', '⭐ العقود', '⭐ Contracts'], ['pindb', '⭐ لوحة التحكم', '⭐ Dashboard']); }
+  if (false) { const i = E.menu.findIndex(m => m[0] === 'pincc'); E.menu.splice(i < 0 ? 1 : i + 1, 0, ['pinct', '⭐ العقود', '⭐ Contracts'], ['pindb', '⭐ لوحة التحكم', '⭐ Dashboard']); }
   window.__CONTRACTS = { get: () => C, exVat, incVat };
 })();
