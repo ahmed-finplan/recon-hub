@@ -60,6 +60,7 @@
     ['reports', '📑 كل التقارير', '📑 All reports'],
     ['#', 'الإعدادات', 'Settings'],
     ['div', '🏢 فصل الأنشطة (دعاية / تكييفات / مقاولات)', '🏢 Division split'],
+    ['dep', '📉 جدول الإهلاك (إيضاح)', '📉 Depreciation schedule'],
     ['act', '🧊 ميزانية مصغرة لنشاط', '🧊 Activity mini balance sheet'],
     ['guide', '📖 دليل المستخدم', '📖 User guide'],
     ['settings', '⚙ الإعدادات والربط', '⚙ Settings & connections']];
