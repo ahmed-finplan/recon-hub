@@ -1,0 +1,136 @@
+/* exp-ui.js - colored expenses report + dashboard from the loaded journal lines: totals, partners, custodies, cost centers, charts; print/PDF + Excel. Runs only in this browser. */
+(function () {
+  'use strict';
+  const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
+  const COL = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#17becf', '#bcbd22', '#0b6e4f', '#c2185b', '#7f7f7f'];
+  const F = { from: '', to: '' };
+  const isExp = l => /^[56]/.test(l.code) || (!/^[1-4]/.test(l.code) && /مصروف|مصاريف|تكلفة|expense|cost/i.test(l.acct));
+  const isPartner = l => /شريك|شركاء|partner|owner|مالك/i.test(l.acct);
+  const isCust = l => /عهد|custody|petty/i.test(l.acct);
+  const NOCC = () => T('بدون مركز تكلفة', 'No cost center');
+  function data() {
+    const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { L = null; } if (!L || !L.length) return null;
+    L = L.filter(l => (!F.from || l.date >= F.from) && (!F.to || l.date <= F.to));
+    const LL = L; const ent = {}; L.forEach((l, i) => { const k = l.no || ('x' + i); (ent[k] = ent[k] || []).push(l); });
+    const D = { total: 0, n: 0, byAcct: {}, byMonth: {}, byCC: {}, partners: {}, custodies: {}, big: [], paidOther: 0, from: '', to: '' };
+    const ds = L.map(l => l.date).sort(); D.from = ds[0] || ''; D.to = ds[ds.length - 1] || '';
+    L.forEach(l => { if (isExp(l)) { const v = (l.dr || 0) - (l.cr || 0); D.total += v; D.n++; const a = l.code + ' - ' + l.acct; D.byAcct[a] = (D.byAcct[a] || 0) + v; const m = String(l.date).slice(0, 7); D.byMonth[m] = (D.byMonth[m] || 0) + v; const c = l.cc || NOCC(); D.byCC[c] = (D.byCC[c] || 0) + v; D.big.push({ date: l.date, no: l.no, acct: a, ds: l.ds, cc: l.cc || '', v }); } });
+    const P = (o, k) => o[k] = o[k] || { dr: 0, cr: 0, exp: 0 };
+    Object.keys(ent).forEach(k => {
+      const es = ent[k], ex = es.filter(isExp).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0);
+      es.filter(isPartner).forEach(l => { const p = P(D.partners, l.acct); p.dr += l.dr || 0; p.cr += l.cr || 0; });
+      es.filter(isCust).forEach(l => { const p = P(D.custodies, l.acct); p.dr += l.dr || 0; p.cr += l.cr || 0; });
+      if (ex > 0) {
+        let used = 0;
+        [[es.filter(l => isPartner(l) && l.cr > 0), D.partners], [es.filter(l => isCust(l) && l.cr > 0), D.custodies]].forEach(([fl, tgt]) => { const sc = fl.reduce((t, l) => t + l.cr, 0); if (sc > 0) { const share = Math.min(ex - used, ex * Math.min(1, sc / (es.filter(isExp).reduce((t, l) => t + (l.dr || 0), 0) || sc))); fl.forEach(l => { P(tgt, l.acct).exp += share * l.cr / sc; }); used += share; } });
+        D.paidOther += ex - used;
+      }
+    });
+    D.L = LL; D.big.sort((a, b) => b.v - a.v); return D;
+  }
+  const sorted = o => Object.keys(o).map(k => [k, o[k]]).sort((a, b) => b[1] - a[1]);
+  const pct = (v, t) => t ? (100 * v / t).toFixed(1) + '%' : '0%';
+  const card = (t, v, c) => '<div style="flex:1;min-width:150px;background:' + c + ';color:#fff;border-radius:10px;padding:12px 14px"><div style="font-size:12px;opacity:.9">' + t + '</div><div style="font-size:22px;font-weight:700">' + v + '</div></div>';
+  function hbars(items, total) { const mx = Math.max.apply(null, items.map(x => x[1]).concat([1])); return items.map((x, i) => '<div style="display:flex;align-items:center;gap:8px;margin:3px 0"><div style="width:42%;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x[0]) + '</div><div style="flex:1;background:#eef1f6;border-radius:4px"><div style="height:16px;width:' + Math.max(1, 100 * x[1] / mx) + '%;background:' + COL[i % COL.length] + ';border-radius:4px;-webkit-print-color-adjust:exact;print-color-adjust:exact"></div></div><div style="width:120px;font-size:12px;text-align:end">' + fmt(x[1]) + (total ? ' · ' + pct(x[1], total) : '') + '</div></div>').join(''); }
+  function vbars(items) { const mx = Math.max.apply(null, items.map(x => x[1]).concat([1])); return '<div style="display:flex;align-items:flex-end;gap:8px;height:170px;border-bottom:1px solid #999;padding-top:8px">' + items.map((x, i) => '<div style="flex:1;text-align:center;font-size:10px"><div>' + fmt(x[1]) + '</div><div style="height:' + Math.max(2, 130 * x[1] / mx) + 'px;background:' + COL[i % COL.length] + ';border-radius:4px 4px 0 0;-webkit-print-color-adjust:exact;print-color-adjust:exact"></div></div>').join('') + '</div><div style="display:flex;gap:8px">' + items.map(x => '<div style="flex:1;text-align:center;font-size:10px">' + esc(x[0]) + '</div>').join('') + '</div>'; }
+  function donut(items, total) { let off = 0; const R = 70, C = 2 * Math.PI * R; const arcs = items.map((x, i) => { const len = total ? C * x[1] / total : 0; const s = '<circle r="' + R + '" cx="90" cy="90" fill="none" stroke="' + COL[i % COL.length] + '" stroke-width="34" stroke-dasharray="' + len + ' ' + (C - len) + '" stroke-dashoffset="' + (-off) + '" transform="rotate(-90 90 90)"/>'; off += len; return s; }).join(''); return '<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><svg width="180" height="180" viewBox="0 0 180 180" style="-webkit-print-color-adjust:exact;print-color-adjust:exact">' + arcs + '<text x="90" y="95" text-anchor="middle" font-size="13" fill="#14285a">' + fmt(total) + '</text></svg><div style="font-size:12px">' + items.map((x, i) => '<div><span style="display:inline-block;width:11px;height:11px;background:' + COL[i % COL.length] + ';border-radius:2px;margin-inline-end:6px;-webkit-print-color-adjust:exact;print-color-adjust:exact"></span>' + esc(x[0]) + ' · ' + pct(x[1], total) + '</div>').join('') + '</div></div>'; }
+  const tbl = (head, rows) => '<table style="width:100%;border-collapse:collapse;font-size:12px"><tr>' + head.map(h => '<th style="background:#14285a;color:#fff;padding:6px;text-align:start;-webkit-print-color-adjust:exact;print-color-adjust:exact">' + h + '</th>').join('') + '</tr>' + rows.map((r, i) => '<tr style="background:' + (i % 2 ? '#f4f6fb' : '#fff') + '">' + r.map(c => '<td style="padding:5px 6px;border-bottom:1px solid #e3e7f0">' + c + '</td>').join('') + '</tr>').join('') + '</table>';
+  const sec = (t, b) => '<div style="margin:14px 0;page-break-inside:avoid"><h3 style="color:#14285a;border-inline-start:5px solid #ff7f0e;padding-inline-start:8px;margin:0 0 8px">' + t + '</h3>' + b + '</div>';
+  function report(D) {
+    const ccs = sorted(D.byCC), accs = sorted(D.byAcct), mon = Object.keys(D.byMonth).sort().map(k => [k, D.byMonth[k]]);
+    const pa = Object.keys(D.partners).map(k => [k, D.partners[k]]), cu = Object.keys(D.custodies).map(k => [k, D.custodies[k]]);
+    const pTot = pa.reduce((t, x) => t + x[1].exp, 0), cTot = cu.reduce((t, x) => t + x[1].exp, 0);
+    let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif">';
+    h += '<h2 style="color:#14285a;margin:0">' + T('تقرير المصروفات', 'Expenses report') + '</h2><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>';
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('إجمالي المصروفات', 'Total expenses'), fmt(D.total), '#d62728') + card(T('عدد بنود المصروف', 'Expense lines'), D.n, '#1f77b4') + card(T('مصروفات عن طريق الشركاء', 'Paid via partners'), fmt(pTot), '#9467bd') + card(T('مصروفات من العهد', 'Paid from custodies'), fmt(cTot), '#2ca02c') + card(T('أكبر مركز تكلفة', 'Top cost center'), ccs[0] ? esc(ccs[0][0]) : '-', '#ff7f0e') + '</div>';
+    if (mon.length) h += sec(T('المصروفات الشهرية', 'Monthly expenses'), vbars(mon));
+    h += sec(T('مراكز التكلفة (المبلغ والنسبة)', 'Cost centers (amount and share)'), '<div style="display:flex;gap:16px;flex-wrap:wrap"><div style="flex:1;min-width:300px">' + tbl([T('مركز التكلفة', 'Cost center'), T('المبلغ', 'Amount'), T('النسبة', 'Share')], ccs.map(x => [esc(x[0]), fmt(x[1]), pct(x[1], D.total)]).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(D.total) + '</b>', '100%']])) + '</div><div>' + donut(ccs.slice(0, 10), D.total) + '</div></div>');
+    h += sec(T('المصروفات حسب الحساب', 'Expenses by account'), hbars(accs.slice(0, 15), D.total));
+    h += sec(T('المصروفات لكل شريك (دفعها الشريك من ماله)', 'Expenses per partner (paid by the partner)'), pa.length ? tbl([T('الشريك', 'Partner'), T('مصروفات دفعها', 'Expenses paid'), T('إجمالي مدين', 'Total debit'), T('إجمالي دائن', 'Total credit'), T('الرصيد (دائن-مدين)', 'Balance (cr-dr)')], pa.map(x => [esc(x[0]), fmt(x[1].exp), fmt(x[1].dr), fmt(x[1].cr), fmt(x[1].cr - x[1].dr)])) + '<div style="margin-top:8px">' + hbars(pa.map(x => [x[0], x[1].exp]), pTot) + '</div>' : '<div style="color:#777;font-size:12px">' + T('لا توجد حسابات شركاء ظاهرة (اسم الحساب يحتوي "شريك" أو "partner").', 'No partner accounts found (account name containing "شريك" or "partner").') + '</div>');
+    h += sec(T('العهد', 'Custodies'), cu.length ? tbl([T('حساب العهدة', 'Custody account'), T('المصروف منها', 'Spent from it'), T('المسلَّم (مدين)', 'Issued (debit)'), T('المُسوّى (دائن)', 'Settled (credit)'), T('الرصيد المتبقي', 'Remaining balance')], cu.map(x => [esc(x[0]), fmt(x[1].exp), fmt(x[1].dr), fmt(x[1].cr), fmt(x[1].dr - x[1].cr)])) + '<div style="margin-top:8px">' + hbars(cu.map(x => [x[0], x[1].dr - x[1].cr]), 0) + '</div>' : '<div style="color:#777;font-size:12px">' + T('لا توجد حسابات عهد ظاهرة (اسم الحساب يحتوي "عهدة" أو "custody").', 'No custody accounts found (account name containing "عهدة" or "custody").') + '</div>');
+    h += sec(T('أكبر 15 بند مصروف', 'Top 15 expense lines'), tbl([T('التاريخ', 'Date'), T('القيد', 'Entry'), T('الحساب', 'Account'), T('مركز التكلفة', 'Cost center'), T('المبلغ', 'Amount')], D.big.slice(0, 15).map(x => [esc(x.date), esc(x.no), esc(x.acct), esc(x.cc), fmt(x.v)])));
+    h += '<div style="font-size:10px;color:#777;margin-top:10px">' + T('طريقة الحساب: المصروف = بنود حسابات تبدأ بـ 5 أو 6 (أو اسمها مصروف/تكلفة). الشريك = حساب اسمه شريك/مالك. العهدة = حساب اسمه عهدة. المصروف يُنسب للشريك أو العهدة إذا كان في نفس القيد وكان الطرف الدائن. الأرقام من الملفات المحمّلة فقط وفق المعايير الدولية للتقرير المالي (IFRS) كما تنطبق في المملكة (SOCPA).', 'Method: expense = lines of accounts starting with 5 or 6 (or named expense/cost). Partner = account named partner/owner. Custody = account named custody. An expense is credited to a partner or custody when they are the credit side of the same entry. Figures come only from the loaded files, presented under IFRS as endorsed in KSA (SOCPA).') + '</div></div>';
+    return h;
+  }
+
+  // ---- comprehensive report: income statement, balance sheet, dashboard, projects achievement + all expense sections
+  function fin(D) {
+    const g = (re, sgn) => { const o = {}; let t = 0; D.L.forEach(l => { if (re.test(l.code)) { const v = sgn * ((l.dr || 0) - (l.cr || 0)); const k = l.code + ' - ' + l.acct; o[k] = (o[k] || 0) + v; t += v; } }); return { o, t }; };
+    const rev = g(/^4/, -1), exp = { o: D.byAcct, t: D.total }, as = g(/^1/, 1), li = g(/^2/, -1), eq = g(/^3/, -1);
+    return { rev, exp, as, li, eq, ni: rev.t - exp.t };
+  }
+  function projects(D) {
+    const P = {}; D.L.forEach(l => { const c = l.cc || NOCC(); const p = P[c] = P[c] || { rev: 0, cost: 0, items: [] }; if (/^4/.test(l.code)) { const v = (l.cr || 0) - (l.dr || 0); p.rev += v; p.items.push({ ds: l.ds || l.acct, v, date: l.date }); } else if (isExp(l)) p.cost += (l.dr || 0) - (l.cr || 0); });
+    return Object.keys(P).map(k => [k, P[k]]).filter(x => x[1].rev || x[1].cost).sort((a, b) => (b[1].rev + b[1].cost) - (a[1].rev + a[1].cost));
+  }
+  function fullReport(D) {
+    const F2 = fin(D), PR = projects(D), rows = o => sorted(o).map(x => [esc(x[0]), fmt(x[1])]);
+    let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('التقرير الشامل', 'Comprehensive report') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>';
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('الإيرادات', 'Revenue'), fmt(F2.rev.t), '#2ca02c') + card(T('المصروفات', 'Expenses'), fmt(D.total), '#d62728') + card(T('صافي الربح', 'Net profit'), fmt(F2.ni), F2.ni >= 0 ? '#0b6e4f' : '#c2185b') + card(T('هامش الربح', 'Profit margin'), pct(F2.ni, F2.rev.t), '#1f77b4') + card(T('إجمالي الأصول', 'Total assets'), fmt(F2.as.t), '#9467bd') + '</div>';
+    h += sec(T('قائمة الدخل', 'Income statement'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [['<b>' + T('الإيرادات', 'Revenue') + '</b>', '']].concat(rows(F2.rev.o), [['<b>' + T('إجمالي الإيرادات', 'Total revenue') + '</b>', '<b>' + fmt(F2.rev.t) + '</b>'], ['<b>' + T('المصروفات', 'Expenses') + '</b>', '']], rows(D.byAcct), [['<b>' + T('إجمالي المصروفات', 'Total expenses') + '</b>', '<b>' + fmt(D.total) + '</b>'], ['<b>' + T('صافي الربح / (الخسارة)', 'Net profit / (loss)') + '</b>', '<b>' + fmt(F2.ni) + '</b>']])));
+    const eqT = F2.eq.t + F2.ni;
+    h += sec(T('المركز المالي (من حركة القيود المحمّلة)', 'Balance sheet (from the loaded entries)'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [['<b>' + T('الأصول', 'Assets') + '</b>', '<b>' + fmt(F2.as.t) + '</b>'], ['<b>' + T('الالتزامات', 'Liabilities') + '</b>', '<b>' + fmt(F2.li.t) + '</b>'], ['<b>' + T('حقوق الملكية (شاملة ربح الفترة)', 'Equity (incl. period profit)') + '</b>', '<b>' + fmt(eqT) + '</b>'], [T('فرق التوازن (يجب أن يكون صفرًا)', 'Balance check (should be zero)'), fmt(F2.as.t - F2.li.t - eqT)]]) + '<div style="margin-top:8px">' + hbars([[T('الأصول', 'Assets'), F2.as.t], [T('الالتزامات', 'Liabilities'), F2.li.t], [T('حقوق الملكية', 'Equity'), eqT]], 0) + '</div>');
+    h += sec(T('إنجاز المشاريع / مراكز التكلفة', 'Project achievement / cost centers'), tbl([T('المشروع / المركز', 'Project / center'), T('المفوتر (الإيراد)', 'Billed (revenue)'), T('التكلفة', 'Cost'), T('الربح', 'Profit'), T('الهامش', 'Margin'), T('نسبة من المصروف', 'Share of expenses'), T('أبرز الأعمال المفوترة', 'Main billed work')], PR.map(x => { const p = x[1], top = p.items.sort((a, b) => b.v - a.v).slice(0, 3).map(i => esc(i.ds) + ' (' + fmt(i.v) + ')').join('<br>'); return [esc(x[0]), fmt(p.rev), fmt(p.cost), fmt(p.rev - p.cost), pct(p.rev - p.cost, p.rev), pct(p.cost, D.total), top || '-']; })) + '<div style="margin-top:8px">' + donut(PR.filter(x => x[1].cost > 0).map(x => [x[0], x[1].cost]).slice(0, 10), D.total) + '</div>');
+    return h + '</div>' + report(D);
+  }
+  function viewFull() {
+    const D = data(); if (!D) return '<div class="card"><h3>' + T('📘 التقرير الشامل', '📘 Comprehensive report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
+    return '<div class="card"><div class="row"><label>' + T('من', 'From') + '<input type="date" id="ex-f" value="' + F.from + '"></label><label>' + T('إلى', 'To') + '<input type="date" id="ex-t" value="' + F.to + '"></label><button class="btn" id="fx-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="fx-xl">⬇ Excel</button></div></div><div class="card" id="ex-body">' + fullReport(D) + '</div>';
+  }
+  function bindFull() {
+    const f = document.getElementById('ex-f'), t = document.getElementById('ex-t'); if (f) f.onchange = () => { F.from = f.value; window.__render(); }; if (t) t.onchange = () => { F.to = t.value; window.__render(); };
+    const p = document.getElementById('fx-pdf'); if (p) p.onclick = () => { const D = data(); if (!D) return; document.getElementById('printroot').innerHTML = fullReport(D); document.body.classList.add('printing'); setTimeout(() => window.print(), 150); };
+    const x = document.getElementById('fx-xl'); if (x) x.onclick = () => { const D = data(); if (D) xl(D); };
+  }
+  function expSheets(D) {
+    const cc = sorted(D.byCC), ac = sorted(D.byAcct), mo = Object.keys(D.byMonth).sort();
+    return [
+        ['الملخص', [['تقرير المصروفات'], ['من', D.from, 'إلى', D.to], ['إجمالي المصروفات', D.total], ['عدد البنود', D.n]], [24, 16, 10, 16]],
+        ['مراكز التكلفة', [['مركز التكلفة', 'المبلغ', 'النسبة %']].concat(cc.map(r => [r[0], r[1], D.total ? +(100 * r[1] / D.total).toFixed(2) : 0])), [34, 16, 12]],
+        ['حسب الحساب', [['الحساب', 'المبلغ', 'النسبة %']].concat(ac.map(r => [r[0], r[1], D.total ? +(100 * r[1] / D.total).toFixed(2) : 0])), [40, 16, 12]],
+        ['شهري', [['الشهر', 'المصروفات']].concat(mo.map(k => [k, D.byMonth[k]])), [14, 16]],
+        ['الشركاء', [['الشريك', 'مصروفات دفعها', 'مدين', 'دائن', 'الرصيد']].concat(Object.keys(D.partners).map(k => { const p = D.partners[k]; return [k, p.exp, p.dr, p.cr, p.cr - p.dr]; })), [30, 16, 14, 14, 14]],
+        ['العهد', [['حساب العهدة', 'المصروف منها', 'المسلّم', 'المسوّى', 'المتبقي']].concat(Object.keys(D.custodies).map(k => { const p = D.custodies[k]; return [k, p.exp, p.dr, p.cr, p.dr - p.cr]; })), [30, 16, 14, 14, 14]],
+        ['كل بنود المصروف', [['التاريخ', 'القيد', 'الحساب', 'البيان', 'مركز التكلفة', 'المبلغ']].concat(D.big.map(x => [x.date, x.no, x.acct, x.ds, x.cc, x.v])), [12, 10, 36, 40, 26, 14]]]
+  }
+
+  // ---- real Excel workbook: Data sheet + live formulas (SUMIFS) + filters + dashboard sheet. Cached values are included so any viewer shows numbers.
+  function xl(D) {
+    const n = D.L.length, last = n + 1, R = c => 'Data!$' + c + '$2:$' + c + '$' + last, FM = (f, v) => ({ t: 'n', f, v: +v || 0 });
+    const cls = c => /^[56]/.test(c) ? 'مصروف' : /^4/.test(c) ? 'إيراد' : /^1/.test(c) ? 'أصل' : /^2/.test(c) ? 'التزام' : 'ملكية';
+    const hd = ['التاريخ', 'رقم القيد', 'كود الحساب', 'الحساب', 'البيان', 'مركز التكلفة', 'مدين', 'دائن', 'الفئة', 'مبلغ المصروف', 'الشهر', 'مبلغ الإيراد'];
+    const data = [hd]; D.L.forEach((l, i) => { const r = i + 2, cl = isExp(l) ? 'مصروف' : cls(l.code), ex = cl === 'مصروف' ? (l.dr || 0) - (l.cr || 0) : 0, rv = cl === 'إيراد' ? (l.cr || 0) - (l.dr || 0) : 0; data.push([String(l.date), String(l.no || ''), String(l.code), String(l.acct), String(l.ds || ''), l.cc || NOCC(), +l.dr || 0, +l.cr || 0, { t: 's', f: 'IF(OR(LEFT(C' + r + ',1)="5",LEFT(C' + r + ',1)="6"),"مصروف",IF(LEFT(C' + r + ',1)="4","إيراد",IF(LEFT(C' + r + ',1)="1","أصل",IF(LEFT(C' + r + ',1)="2","التزام","ملكية"))))', v: cl }, FM('IF(I' + r + '="مصروف",G' + r + '-H' + r + ',0)', ex), { t: 's', f: 'LEFT(A' + r + ',7)', v: String(l.date).slice(0, 7) }, FM('IF(I' + r + '="إيراد",H' + r + '-G' + r + ',0)', rv)]); });
+    const F2 = fin(D), PR = projects(D), cc = sorted(D.byCC), mo = Object.keys(D.byMonth).sort(), ac = sorted(D.byAcct);
+    const dash = [['لوحة التحكم - تقرير شامل'], ['من', D.from, 'إلى', D.to], [], ['الإيرادات', FM('SUM(' + R('L') + ')', F2.rev.t)], ['المصروفات', FM('SUM(' + R('J') + ')', D.total)], ['صافي الربح', FM('B4-B5', F2.ni)], ['هامش الربح', FM('IF(B4=0,0,B6/B4)', F2.rev.t ? F2.ni / F2.rev.t : 0)], [], ['مراكز التكلفة', 'المصروف', 'الإيراد', 'الربح', 'نسبة من المصروفات']];
+    cc.forEach(x => { const r = dash.length + 1, rv = (PR.find(p => p[0] === x[0]) || [0, { rev: 0 }])[1].rev; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('F') + ',A' + r + ')', x[1]), FM('SUMIFS(' + R('L') + ',' + R('F') + ',A' + r + ')', rv), FM('C' + r + '-B' + r, rv - x[1]), FM('IF($B$5=0,0,B' + r + '/$B$5)', D.total ? x[1] / D.total : 0)]); });
+    dash.push([], ['الشهر', 'المصروف']); mo.forEach(m => { const r = dash.length + 1; dash.push([m, FM('SUMIFS(' + R('J') + ',' + R('K') + ',A' + r + ')', D.byMonth[m])]); });
+    dash.push([], ['الحساب', 'المصروف', 'النسبة']); ac.slice(0, 20).forEach(x => { const r = dash.length + 1, code = x[0].split(' - ')[0]; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('C') + ',"' + code + '")', x[1]), FM('IF($B$5=0,0,B' + r + '/$B$5)', D.total ? x[1] / D.total : 0)]); });
+    const inc = [['قائمة الدخل'], ['كود', 'الحساب', 'المبلغ'], ['', 'الإيرادات']]; sorted(F2.rev.o).forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), FM('SUMIFS(' + R('L') + ',' + R('C') + ',A' + r + ')', x[1])]); });
+    const r1 = inc.length + 1; inc.push(['', 'إجمالي الإيرادات', FM('SUM(C4:C' + (r1 - 1) + ')', F2.rev.t)], ['', 'المصروفات']); const s0 = inc.length + 1; ac.forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), FM('SUMIFS(' + R('J') + ',' + R('C') + ',A' + r + ')', x[1])]); });
+    const r2 = inc.length + 1; inc.push(['', 'إجمالي المصروفات', FM('SUM(C' + s0 + ':C' + (r2 - 1) + ')', D.total)], ['', 'صافي الربح / الخسارة', FM('C' + r1 + '-C' + r2, F2.ni)]);
+    const sg = (c, sg2) => FM('SUMIFS(' + R('G') + ',' + R('I') + ',"' + c + '")-SUMIFS(' + R('H') + ',' + R('I') + ',"' + c + '")', 0);
+    const bs = [['المركز المالي (من القيود المحمّلة)'], ['البند', 'المبلغ'], ['الأصول', FM('SUMIFS(' + R('G') + ',' + R('I') + ',"أصل")-SUMIFS(' + R('H') + ',' + R('I') + ',"أصل")', F2.as.t)], ['الالتزامات', FM('SUMIFS(' + R('H') + ',' + R('I') + ',"التزام")-SUMIFS(' + R('G') + ',' + R('I') + ',"التزام")', F2.li.t)], ['حقوق الملكية (قبل ربح الفترة)', FM('SUMIFS(' + R('H') + ',' + R('I') + ',"ملكية")-SUMIFS(' + R('G') + ',' + R('I') + ',"ملكية")', F2.eq.t)], ['ربح الفترة', FM('Dashboard!B6', F2.ni)], ['فرق التوازن (صفر)', FM('B3-B4-B5-B6', F2.as.t - F2.li.t - F2.eq.t - F2.ni)]];
+    const pj = [['المشروع / المركز', 'المفوتر', 'التكلفة', 'الربح', 'الهامش']]; PR.forEach(x => { const r = pj.length + 1; pj.push([x[0], FM('SUMIFS(' + R('L') + ',' + R('F') + ',A' + r + ')', x[1].rev), FM('SUMIFS(' + R('J') + ',' + R('F') + ',A' + r + ')', x[1].cost), FM('B' + r + '-C' + r, x[1].rev - x[1].cost), FM('IF(B' + r + '=0,0,D' + r + '/B' + r + ')', x[1].rev ? (x[1].rev - x[1].cost) / x[1].rev : 0)]); });
+    const pc = (O, lab) => { const t = [[lab, 'مصروف منها / دفعها', 'مدين', 'دائن', 'الرصيد']]; Object.keys(O).forEach(k => { const r = t.length + 1, p = O[k]; t.push([k, p.exp, FM('SUMIFS(' + R('G') + ',' + R('D') + ',A' + r + ')', p.dr), FM('SUMIFS(' + R('H') + ',' + R('D') + ',A' + r + ')', p.cr), FM('D' + r + '-C' + r, p.cr - p.dr)]); }); return t; };
+    const wb = XLSX.utils.book_new(), add = (name, aoa, w, filt) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = w.map(x => ({ wch: x })); if (filt) ws['!autofilter'] = { ref: filt }; ws['!freeze'] = { xSplit: 0, ySplit: 1 }; XLSX.utils.book_append_sheet(wb, ws, name); };
+    add('Dashboard', dash, [34, 18, 18, 18, 18]); add('IncomeStatement', inc, [14, 40, 18]); add('BalanceSheet', bs, [36, 18]); add('Projects', pj, [34, 16, 16, 16, 12], 'A1:E' + pj.length);
+    add('Partners', pc(D.partners, 'الشريك'), [36, 18, 16, 16, 16]); add('Custodies', pc(D.custodies, 'حساب العهدة'), [36, 18, 16, 16, 16]);
+    add('Data', data, [12, 10, 12, 34, 40, 26, 14, 14, 10, 14, 10, 14], 'A1:L' + last);
+    wb.Workbook = { Views: [{ RTL: true }] }; XLSX.writeFile(wb, 'comprehensive-report.xlsx');
+  }
+  function view() {
+    const D = data(); const bar = '<div class="card"><div class="row"><label>' + T('من', 'From') + '<input type="date" id="ex-f" value="' + F.from + '"></label><label>' + T('إلى', 'To') + '<input type="date" id="ex-t" value="' + F.to + '"></label><button class="btn" id="ex-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="ex-xl">⬇ Excel</button></div></div>';
+    if (!D) return '<div class="card"><h3>' + T('🧾 تقرير المصروفات', '🧾 Expenses report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
+    return bar + '<div class="card" id="ex-body">' + report(D) + '</div>';
+  }
+  function bind() {
+    const f = document.getElementById('ex-f'), t = document.getElementById('ex-t'); if (f) f.onchange = () => { F.from = f.value; window.__render(); }; if (t) t.onchange = () => { F.to = t.value; window.__render(); };
+    const p = document.getElementById('ex-pdf'); if (p) p.onclick = () => { const D = data(); if (!D) return; const r = document.getElementById('printroot'); r.innerHTML = report(D); document.body.classList.add('printing'); setTimeout(() => window.print(), 150); };
+    const x = document.getElementById('ex-xl'); if (x) x.onclick = () => { const D0 = data(); if (D0) return xl(D0);
+      const D = data(); if (!D) return; const cc = sorted(D.byCC), ac = sorted(D.byAcct), mo = Object.keys(D.byMonth).sort();
+      H().download(expSheets(D), 'expenses-report.xlsx');
+    };
+  }
+  E.tabs.push(['full', '📘 التقرير الشامل']); E.views.full = viewFull; E.binds.full = bindFull;
+  E.tabs.push(['expr', '🧾 تقرير المصروفات']); E.views.expr = view; E.binds.expr = bind;
+})();
