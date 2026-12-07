@@ -117,3 +117,23 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 3000);
   };
 })();
+
+// ===== phone screens: a visible hint above any table wider than the screen =====
+(function () {
+  const view = document.getElementById('view'); if (!view) return; let timer = null, busy = false;
+  function hints() {
+    if (busy) return; busy = true;
+    try {
+      const small = window.innerWidth <= 700; const en = window.I18N && I18N.en && I18N.en();
+      view.querySelectorAll('.scrollhint').forEach(h => { const t = h.nextElementSibling; if (!small || !t || t.scrollWidth <= t.clientWidth + 4) h.remove(); });
+      if (!small) return;
+      view.querySelectorAll('.tbl,.card,.rp,.fs,.vatbox').forEach(el => {
+        if (!el.querySelector('table') || el.scrollWidth <= el.clientWidth + 4) return; const ox = getComputedStyle(el).overflowX; if (ox !== 'auto' && ox !== 'scroll') return;
+        const p = el.previousElementSibling; if (p && p.classList.contains('scrollhint')) return;
+        const d = document.createElement('div'); d.className = 'scrollhint'; d.dataset.noflt = '1'; d.textContent = en ? '↔ This table is wider than the screen: swipe sideways to see the other columns.' : '↔ الجدول أعرض من الشاشة: اسحب يمينًا ويسارًا عشان تشوف باقي الأعمدة.'; el.parentNode.insertBefore(d, el);
+      });
+    } finally { busy = false; }
+  }
+  new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(hints, 300); }).observe(view, { childList: true, subtree: true });
+  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(hints, 300); }); setTimeout(hints, 800);
+})();
