@@ -439,6 +439,9 @@
     ['مصروفات الإهلاك', /^(?!.*(accumulated|مجمع)).*(depreciation|إهلاك|اهلاك|استهلاك)/i],
     ['مصروفات إدارية وعمومية', /bank (charges|fees|commission)|finance (cost|charge)|interest (expense|paid)|فوائد(?!\s*(دائنة|مقبوضة))|عمولات? بنكي|مصاريف بنكي|مصروفات بنكي|رسوم بنكي|تكاليف التمويل|مصاريف تمويل/i],
     ['مصروفات إدارية وعمومية', /^(?!.*(prepaid|مقدم|مدفوعة|مستحق|accrued|payable)).*(expense|salary|salaries|rent\b|utilities|office|مصروف|مصاريف|رواتب|إيجار|ايجار)/i],
+    ['الأصول المتداولة', /(قرض|قروض|سلفة|سلف).*(موظف|عاملين)|employee (loan|advance)/i],
+    ['الخصوم المتداولة', /^(?!.*(موظف|سلف|employee|receivable|مدين)).*((loan|قرض|تسهيلات).*(قصير|short|current|متداول)|(قصير|short).*(loan|قرض|تسهيلات))/i],
+    ['الخصوم طويلة الأجل', /^(?!.*(موظف|سلف|employee|receivable|مدين)).*(loan|mortgage|قرض|تمويل بنكي|تسهيلات بنكية)/i],
     ['الأصول الثابتة', /fixed asset|property|equipment|furniture|vehicle|accumulated dep|أصول ثابتة|أثاث|معدات|سيارات|مباني|أراضي|إهلاك|اهلاك/i],
     ['الأصول المتداولة', /cash|bank|receivable|inventory|stock|prepaid|advance|vat receivable|input vat|asset|صندوق|بنك|عملاء|مدينون|مخزون|مقدم|أصول|عهدة|عهد/i],
     ['الخصوم طويلة الأجل', /long.?term|loan|mortgage|end of service|قرض|طويلة|مكافأة نهاية/i],
@@ -461,6 +464,7 @@
       const strong = nm === 'تكلفة المبيعات' || nm === 'مصروفات الإهلاك';
       if (strong && L1_OF[codeCat] !== 'المصروفات') return { cat: nm, src: 'conflict', codeCat };
       if (nm === 'مصروفات الإهلاك' && codeCat === 'مصروفات إدارية وعمومية' && /^5/.test(c)) return { cat: nm, src: 'code+name', codeCat };
+      if (codeCat === 'الخصوم طويلة الأجل' && nm === 'الخصوم المتداولة') return { cat: nm, src: 'code+name', codeCat };
       return { cat: codeCat, src: 'code' };
     }
     return { cat: nm, src: nm ? 'name' : 'none' };
@@ -469,8 +473,8 @@
   function synthMerged(tbP, override) {
     const p = new Pipe('Merge (synthesized chart from trial balance)', 'دمج (دليل حسابات مُولّد من الميزان)', tbP.t); override = override || {}; const NAMED = [], UNCL = []; p.named = NAMED; p.uncl = UNCL;
     p.step('Classify accounts (code digits, else keywords in name/type)', 'Level 2 from first two digits (1x/2x/3x/4x/5x) or EN/AR keywords; unclassified accounts can be assigned manually', t => T(['كود الحساب', 'اسم الحساب', 'مدين (SAR)', 'دائن (SAR)', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'Yes / No'], t.rows.map((r, i) => {
-      const key = r.Code || r.Name; const inf = classifyInfo(r.Name, r.Code, r.Type), l2 = override[key] || inf.cat; if (!override[key] && (inf.src === 'name' || inf.src === 'conflict')) NAMED.push({ key, code: r.Code || '', name: r.Name, cat: l2, src: inf.src }); if (!l2) UNCL.push({ code: r.Code || '', name: r.Name }); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
-      return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(r.Code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
+      const key = r.Code || r.Name; const inf = classifyInfo(r.Name, r.Code, r.Type); let l2 = override[key] || inf.cat; if (!override[key] && inf.src === 'name' && l2 && L1_OF[l2] === 'الأصول' && r['دائن (SAR)'] - r['مدين (SAR)'] > 0.005) { l2 = 'الخصوم المتداولة'; inf.cat = l2; } if (!override[key] && (inf.src === 'name' || inf.src === 'conflict')) NAMED.push({ key, code: r.Code || '', name: r.Name, cat: l2, src: inf.src }); if (!l2) UNCL.push({ code: r.Code || '', name: r.Name }); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
+      return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(r.Code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) && !/قرض|loan|تسهيل/i.test(r.Name) && L1_OF[l2] === 'الأصول' ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
     })));
     
     // parent/leaf detection from the code hierarchy: a code is a parent when another code in the same file starts with it and is longer
@@ -496,7 +500,7 @@
 
 
   // ---- VAT from journal lines. Settlement/payment entries are separated from the period's output/input VAT, quarters carry credits forward, payments are allocated first-in-first-out.
-  const isCashL = l => /^120[12]/.test(l.code) || /بنك|مصرف|صندوق|نقد|خزين|bank|cash/i.test(l.acct || '');
+  const isCashL = l => /^120[12]/.test(l.code) || !/قرض|loan|تسهيل/i.test(l.acct || '') && /بنك|مصرف|صندوق|نقد|خزين|bank|cash/i.test(l.acct || '');
   function vatLineClass(acct) { const n = String(acct || ''); if (/صادر|export/i.test(n)) return 'export'; if (/صفري|zero.?rat/i.test(n)) return 'zero'; if (/معف|exempt/i.test(n)) return 'exempt'; return 'std'; }
   function vatJournalCalc(lines, opt) {
     opt = opt || {}; const from = opt.from || '', to = opt.to || '';
