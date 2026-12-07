@@ -104,7 +104,7 @@
     if ($('jx')) $('jx').onclick = exportX;
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__JSTCOA = () => { ensurePrefix(); return ST.coa ? { cust: ST.coa.cust, sup: ST.coa.sup, acc: ST.coa.acc, parents: ST.coa.parents } : null; }; window.__STMT = { build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
+  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__JSTCOA = () => { ensurePrefix(); return ST.coa ? { cust: ST.coa.cust, sup: ST.coa.sup, acc: ST.coa.acc, parents: ST.coa.parents } : null; }; window.__STMT = { lines, build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
   // ---- Daftra trial balance (pulled) vs balances computed from the journal lines
   const TC = { to: '', all: false };
   function tbcView() {
