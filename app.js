@@ -518,6 +518,7 @@
     document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; render(); });
     const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab] || (window.EXT && EXT.views[S.tab]);
     $('view').innerHTML = v();
+    try { const c0 = window.__RHCO && window.__RHCO.conn ? window.__RHCO.conn() : null, lv = !!(c0 && c0.activated && c0.key && c0.sub), en0 = I18N.en(); $('view').insertAdjacentHTML('afterbegin', '<div class="noprint" style="margin:0 0 8px;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:700;' + (lv ? 'background:#fee2e2;color:#991b1b' : 'background:#e2e8f0;color:#334155') + '">' + (lv ? (en0 ? 'LIVE mode: writes go to the connected company after your confirmation' : '🔴 وضع حقيقي: الكتابة تذهب للشركة المتصلة بعد تأكيدك') : (en0 ? 'SAMPLE / loaded-file mode: nothing is sent anywhere' : '⚪ وضع تجريبي / ملفات محمّلة: لا شيء يُرسل لأي مكان')) + '</div>'); } catch (e) { }
     ({ files: bindFiles, recon: bindRecon, cmp: bindCmp, api: bindApi, bi: bindBI }[S.tab] || (window.EXT && EXT.binds[S.tab]) || (() => { }))();
     const lb = $('lang'); if (lb) { lb.textContent = I18N.en() ? 'العربية' : 'English'; lb.onclick = () => { localStorage.setItem('lang', I18N.en() ? 'ar' : 'en'); render(); }; }
     I18N.apply();
