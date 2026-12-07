@@ -247,7 +247,7 @@
   const DEPDEF = { 'الأثاث': 10, 'الأجهزة والمعدات': 25, 'وسائل النقل': 20, 'مباني': 3, 'أراضي': 0 };
   const IN_VAT_RE = /ضريب[ةه].{0,30}مدخلات|مدخلات.{0,20}ضريب|input vat|vat (receivable|recoverable|input)|ضريبة القيمة المضافة (على )?المشتريات/i, VAT_ANY_RE = /ضريب[ةه]\s*(ال)?(قيمة)?\s*(ال)?م?ضاف|\bvat\b|value added/i;
   function depData() {
-    const B = ST.built; const rows = B.merged.t.rows.filter(r => !IN_VAT_RE.test(String(r['اسم الحساب'] || '')) && (r.posting && /^11/.test(r['كود الحساب']) && Math.abs(r.net) > 0.001 || (r.posting && /^11/.test(r['كود الحساب']) && /إهلاك|اهلاك/.test(r['اسم الحساب']))));
+    const B = ST.built; const isFx = r => /^11/.test(r['كود الحساب']) || r['المستوى الثاني'] === 'الأصول الثابتة'; const rows = B.merged.t.rows.filter(r => !IN_VAT_RE.test(String(r['اسم الحساب'] || '')) && (r.posting && isFx(r) && Math.abs(r.net) > 0.001 || (r.posting && isFx(r) && /إهلاك|اهلاك/.test(r['اسم الحساب']))));
     const out = []; rows.forEach(r => { const acc = /^116/.test(r['كود الحساب']) || /مجمع/.test(r['اسم الحساب']); out.push({ code: r['كود الحساب'], name: r['اسم الحساب'], group: r['المستوى الثالث'] || (acc ? 'مجمع الإهلاك' : 'أخرى'), cost: acc ? 0 : r.net, acc: acc ? -r.net : 0, isAcc: acc }); });
     return out;
   }
@@ -282,7 +282,7 @@
     const dd = depSummary(); N.push(['٧. الأصول الثابتة', 'table', ['البند', 'المبلغ'], [['التكلفة', R2(dd.cost)], ['مجمع الإهلاك', R2(dd.acc)], ['صافي القيمة الدفترية', R2(dd.nbv)], ['مصروف الإهلاك للفترة', R2(F.dep)]]]);
     N.push(['٨. الأطراف ذات العلاقة (جاري الشركاء)', 'table', ['الحساب', 'الرصيد (مدين + / دائن −)'], lst('', M.t.rows.filter(r => r.posting && (/^1212/.test(r['كود الحساب']) || /جاري الشريك/.test(r['اسم الحساب'])))), 'تنبيه: راجع طبيعة هذه الأرصدة (سداد رأس المال، سحوبات، قروض شركاء) وأثرها على الزكاة.']);
     N.push(['٩. الموردون والذمم الدائنة', 'table', ['البند', 'المبلغ'], [['الموردون', R2(F.ap)], ['إجمالي الخصوم المتداولة', R2(F.bs.liabCurrent.total)]]]);
-    const vatAcc = M.t.rows.filter(r => r.posting && (/^215/.test(r['كود الحساب']) || IN_VAT_RE.test(String(r['اسم الحساب'] || '')) || (VAT_ANY_RE.test(String(r['اسم الحساب'] || '')) && /^[12]/.test(r['كود الحساب'] || '')))); N.push(['١٠. ضريبة القيمة المضافة', 'table', ['البند', 'المبلغ'], lst('', vatAcc).concat([['الصافي (دائن = مستحق للهيئة)', R2(-sumNet(vatAcc))]])]);
+    const vatAcc = M.t.rows.filter(r => r.posting && (/^215/.test(r['كود الحساب']) || IN_VAT_RE.test(String(r['اسم الحساب'] || '')) || (VAT_ANY_RE.test(String(r['اسم الحساب'] || '')) && /^[12]/.test(r['كود الحساب'] || '')))); N.push(['١٠. ضريبة القيمة المضافة', 'table', ['كود الحساب', 'البند', 'المبلغ'], vatAcc.filter(r => Math.abs(r.net) > 0.005).map(r => [String(r['كود الحساب'] || ''), r['اسم الحساب'], R2(r.net)]).concat([['', 'الصافي (دائن = مستحق للهيئة)', R2(-sumNet(vatAcc))]])]);
     N.push(['١١. رأس المال وحقوق الملكية', 'table', ['البند', 'المبلغ'], F.bs.equity.items.map(i => [i.name, R2(i.v)]).concat([['صافي ربح (خسارة) الفترة', R2(F.net)], ['إجمالي حقوق الملكية', R2(F.bs.equity.total + F.net)]])]);
     N.push(['١٢. الإيرادات', 'table', ['البند', 'المبلغ'], F.items.rev.items.map(i => [i.name, R2(i.v)]).concat([['الإجمالي', R2(F.items.rev.total)]])]);
     N.push(['١٣. تكلفة المبيعات', 'table', ['البند', 'المبلغ'], F.items.cogs.items.map(i => [i.name, R2(i.v)]).concat([['الإجمالي', R2(F.cogs)]])]);
