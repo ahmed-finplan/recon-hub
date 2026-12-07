@@ -371,6 +371,8 @@
     });
     return out;
   }
-  root.Core = { pdfToRows, normDigits, toNum, toDate, cellStr, cleanRows, autoMap, detectHeader, uniqueHeaders, normalize, balanceCheck, reconcile, dupes, groupBy, monthly, join, compareReports, flatten, jsonToTable, r2, KEYS, nk };
+  let _pw = null;
+  const pdfWorker = () => _pw || (_pw = (async () => { const u = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; const r = await fetch(u, { integrity: 'sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2', mode: 'cors' }); if (!r.ok) throw new Error('pdf worker'); const b = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'text/javascript' })); root.pdfjsLib.GlobalWorkerOptions.workerSrc = b; return b; })().catch(e => { _pw = null; throw e; }));
+  root.Core = { pdfWorker, pdfToRows, normDigits, toNum, toDate, cellStr, cleanRows, autoMap, detectHeader, uniqueHeaders, normalize, balanceCheck, reconcile, dupes, groupBy, monthly, join, compareReports, flatten, jsonToTable, r2, KEYS, nk };
   if (typeof module !== 'undefined') module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
