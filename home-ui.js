@@ -42,7 +42,7 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.fsxUrl = '1-fs-export.js?v=1796671000';
+  EXT.fsxUrl = '1-fs-export.js?v=1796672000';
   EXT.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
     ['#', 'التقارير', 'Reports'],
     ['acct:cls', '📊 المركز المالي وقائمة الدخل', '📊 Balance sheet & income'],
@@ -97,4 +97,27 @@
   const bind = () => { const i = document.getElementById('gd-q'); if (i) i.oninput = () => { document.getElementById('gd-b').innerHTML = body(i.value); }; };
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   E.tabs.push(['guide', '📖 دليل المستخدم']); E.views.guide = view; E.binds.guide = bind;
+})();
+
+/* sidebar item "المساعد الذكي" under Tools: opens the study assistant directly; key shortcut outside the shadow DOM */
+(function () {
+  const T = (a, e) => (window.I18N && I18N.en && I18N.en()) ? e : a;
+  const hostRoot = () => { const h = document.getElementById('fs-host'); return h && ((h.firstElementChild && h.firstElementChild.shadowRoot) || h.shadowRoot) || null; };
+  const hasKey = () => { try { let k = window.__AIKEY; if (typeof k === 'function') k = k(); return !!k; } catch (e) { return false; } };
+  const openAssist = (n) => { const sr = hostRoot(); const b = sr && Array.from(sr.querySelectorAll('button')).find(x => /مساعد|assistant/i.test(x.textContent)); if (b) { b.click(); return; } if (n < 12) setTimeout(() => openAssist(n + 1), 400); };
+  let done = false;
+  const reg = () => {
+    const E = window.EXT; if (!E || !E.views || !E.views.fs || done) return; done = true;
+    E.views.fsa = () => E.views.fs(); E.binds.fsa = () => { if (E.binds.fs) E.binds.fs(); setTimeout(() => openAssist(0), 600); };
+    if (E.tabs && !E.tabs.some(t => t[0] === 'fsa')) E.tabs.push(['fsa', T('المساعد الذكي', 'AI assistant')]);
+    if (E.menu && !E.menu.some(m => m[0] === 'fsa')) { const i = E.menu.findIndex(m => m[0] === 'fs'); E.menu.splice(i < 0 ? E.menu.length : i + 1, 0, ['fsa', '🤖 المساعد الذكي (جدوى وإدارة)', '🤖 AI assistant (feasibility & management)']); }
+    if (window.__render) try { window.__render(); } catch (e) { }
+  };
+  setInterval(() => {
+    reg();
+    const h = document.getElementById('fs-host'); if (!h) return;
+    let b = document.getElementById('fs-keybtn');
+    if (hasKey()) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('div'); b.id = 'fs-keybtn'; b.style.cssText = 'margin:6px 0;padding:8px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px'; b.innerHTML = T('المساعد يحتاج مفتاح الذكاء الاصطناعي. ', 'The assistant needs the AI key. ') + '<button class="btn" data-aikey="1">🔑 ' + T('أدخل المفتاح', 'Enter the key') + '</button>'; h.parentNode.insertBefore(b, h); }
+  }, 1000);
 })();
