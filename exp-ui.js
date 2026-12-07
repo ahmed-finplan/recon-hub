@@ -157,7 +157,7 @@
     const pshare = v => sumProf > 0 ? pct(v, sumProf) : '-';
     h += sec(T('إنجاز المشاريع / مراكز التكلفة', 'Project achievement / cost centers'), tbl([T('المشروع / المركز', 'Project / center'), T('المفوتر (الإيراد)', 'Billed (revenue)'), T('التكلفة', 'Cost'), T('مشتريات أصول/رأسمالية', 'Asset / capital purchases'), T('الربح', 'Profit'), T('هامش الربح (الربح ÷ الإيراد)', 'Margin (profit ÷ revenue)'), T('حصته من إجمالي الربح', 'Share of total profit'), T('نسبة من المصروف', 'Share of expenses'), T('أبرز الأعمال المفوترة', 'Main billed work')], PR.map(x => { const p = x[1], top = p.items.sort((a, b) => b.v - a.v).slice(0, 3).map(i => esc(i.ds) + ' (' + fmt(i.v) + ')').join('<br>'); return [esc(x[0]), fmt(p.rev), fmt(p.cost), p.cap ? fmt(p.cap) : '-', fmt(p.rev - p.cost), p.rev ? pct(p.rev - p.cost, p.rev) : '-', pshare(p.rev - p.cost), pct(p.cost, sumCost), top || '-']; }).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(sumRev) + '</b>', '<b>' + fmt(sumCost) + '</b>', '<b>' + fmt(sumCap) + '</b>', '<b>' + fmt(sumProf) + '</b>', '<b>' + (sumRev ? pct(sumProf, sumRev) : '-') + '</b>', '<b>' + (sumProf > 0 ? '100%' : '-') + '</b>', '<b>100%</b>', '']])) + '<div style="margin-top:6px;font-size:11px;color:#555;line-height:1.7">' + T('مشتريات الأصول/الرأسمالية (مثل السيارات) ليست مصروفًا: تُسجَّل أصلًا، لذلك تظهر في عمودها الخاص ولا تدخل في التكلفة ولا في الربح، ومجموعها ' + fmt(sumCap) + '. طريقة الحساب: الربح = الإيراد − التكلفة لكل مشروع. هامش الربح = الربح ÷ إيراد المشروع نفسه. حصته من إجمالي الربح = ربح المشروع ÷ مجموع أرباح كل المشاريع (قد تزيد عن 100% أو تكون سالبة إذا كانت بعض المشاريع خاسرة). نسبة من المصروف = تكلفة المشروع ÷ مجموع تكلفة المشاريع. المشاريع هنا هي مراكز التكلفة؛ ما لا يخص مركزًا يظهر تحت "بدون مركز".', 'Asset / capital purchases (for example cars) are not expenses: they are recorded as assets, so they show in their own column and are excluded from cost and profit; total ' + fmt(sumCap) + '. Method: profit = revenue − cost per project. Margin = profit ÷ the project own revenue. Share of total profit = project profit ÷ sum of all project profits (can exceed 100% or be negative if some projects lose money). Share of expenses = project cost ÷ sum of project costs. Projects are cost centers; amounts without a center show under "no center".') + '</div><div style="margin-top:8px">' + donut(PR.filter(x => x[1].cost > 0).map(x => [x[0], x[1].cost]).slice(0, 10), sumCost) + '</div>');
     h += analysis(F2, D, PR, sumRev, sumCost, sumProf, posProf);
-    return h + '</div>' + report(D);
+    return h + dpSchedule(D) + '</div>' + report(D);
   }
   function viewFull() {
     const D = data(); if (!D) return '<div class="card"><h3>' + T('📘 التقرير الشامل', '📘 Comprehensive report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
@@ -250,7 +250,7 @@
     const wb = XLSX.utils.book_new(), add = (name, aoa, w, filt) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = w.map(x => ({ wch: x })); if (filt) ws['!autofilter'] = { ref: filt }; ws['!freeze'] = { xSplit: 0, ySplit: 1 }; XLSX.utils.book_append_sheet(wb, ws, name); };
     add('Dashboard', dash, [34, 18, 18, 18, 18]); add('IncomeStatement', inc, [14, 40, 18]); add('BalanceSheet', bs, [36, 18]); add('Projects', pj, [34, 16, 16, 16, 18, 22], 'A1:F' + pj.length);
     add('Partners', pc(D.partners, 'الشريك', -1), [30, 10, 14, 14, 14, 14, 14, 16, 16, 16]); add('Custodies', pc(D.custodies, 'حساب العهدة', 1), [30, 10, 14, 14, 14, 14, 14, 16, 16, 16]);
-    add('Data', data, [12, 10, 12, 34, 40, 26, 14, 14, 10, 14, 10, 14], 'A1:L' + last);
+    add('Data', data, [12, 10, 12, 34, 40, 26, 14, 14, 10, 14, 10, 14], 'A1:L' + last); try { add('Depreciation', dpAoa(D), [34, 14, 40, 20, 16, 16, 16, 18, 18, 30]); } catch (e) { }
     // navigation links between the sheets (internal links, no external address)
     [['A3', 'قائمة الدخل', 'IncomeStatement'], ['B3', 'المركز المالي', 'BalanceSheet'], ['C3', 'المشاريع', 'Projects'], ['D3', 'الشركاء', 'Partners'], ['E3', 'العهد', 'Custodies'], ['F3', 'البيانات', 'Data']].forEach(x => { wb.Sheets.Dashboard[x[0]] = { t: 's', v: '◀ ' + x[1], l: { Target: '#' + x[2] + '!A1', Tooltip: x[1] } }; });
     { const W = wb.Sheets.Dashboard; Object.keys(W).forEach(k => { const m = /^([A-Z]+)(\d+)$/.exec(k); if (!m || typeof W[k] !== 'object' || W[k].t !== 'n') return; const c = m[1], r = +m[2]; W[k].z = (r === 7 || (c === 'E' && r >= ccR[0] && r <= ccR[1]) || (c === 'C' && r >= acR[0] && r <= acR[1])) ? '0.0%' : '#,##0.00'; }); }
@@ -573,6 +573,85 @@
   }
   window.__DIVRPT = { reset: () => { DV = JSON.parse(JSON.stringify(DV_DEF)); }, add: (t, v, d) => DV.rules.push({ t, v, d }), assign: () => dvAssign(data().L), tie: () => dvTie(data(), dvAssign(data().L)), html: () => dvReport(data()), view: () => viewDv() };
   E.tabs.push(['div', '🏢 فصل الأنشطة']); E.views.div = viewDv; E.binds.div = bindDv;
+  // ===== Depreciation schedule (notes): straight line per asset item, by class, with booked vs computed
+  const DPK = 'rh_dep_v1', DPCLS = [
+    ['أراضي', /اراضي|أراضي|land/i, 0], ['أعمال تحت التنفيذ', /تحت التنفيذ|under construction|wip/i, 0], ['سيارات', /سيار|مركب|vehicle|\bcar\b|truck|شاحن/i, 5],
+    ['أجهزة حاسب وطابعات', /حاسب|كمبيوتر|لابتوب|طابع|طباع|printer|computer|laptop|server|سيرفر/i, 4], ['معدات وآلات وأجهزة', /معدات|آلات|الات|اجهز|أجهز|تكييف|مكيف|equipment|machin|device/i, 10],
+    ['أثاث وتجهيزات', /اثاث|أثاث|furniture|ديكور|تجهيز/i, 10], ['مباني', /مباني|مبنى|عقار|building/i, 33]];
+  let DPS = (() => { try { const j = JSON.parse(localStorage.getItem(DPK)); if (j && j.life) return j; } catch (e) { } return { life: {}, cap: 1000, dec: {} }; })();
+  const dpSave = () => { try { localStorage.setItem(DPK, JSON.stringify(DPS)); } catch (e) { } };
+  const dpLife = c => { if (DPS.life[c] != null && DPS.life[c] !== '') return +DPS.life[c]; const d = DPCLS.find(x => x[0] === c); return d ? d[2] : 10; };
+  const mi = d => { const p = String(d).slice(0, 7).split('-'); return (+p[0]) * 12 + (+p[1]) - 1; };
+  const miStr = x => Math.floor(x / 12) + '-' + String(x % 12 + 1).padStart(2, '0');
+  function dpData(D) {
+    const S = window.__STMT; if (!S || !S.lines || !D) return null; let L0; try { L0 = S.lines(); } catch (e) { return null; } if (!L0) return null;
+    L0 = L0.filter(l => /^\d{4}-\d{2}/.test(String(l.date))); const from = D.from || '', to = D.to || '';
+    if (!from || !to) return null; const m0 = mi(from), m1 = mi(to), net = l => (l.dr || 0) - (l.cr || 0), r2 = v => Math.round(v * 100) / 100;
+    const items = [], disp = []; let bookedOpen = 0, bookedPer = 0; const bookedM = {};
+    L0.forEach(l => {
+      if (isFix(l)) { const n = net(l), t = l.acct + ' ' + (l.ds || ''); if (n > 0.004) { const cls = (DPCLS.find(x => x[1].test(t)) || [lifeOf(l.acct) ? 'أصول ثابتة أخرى' : ''])[0]; items.push({ key: [l.no || l.row, l.date, l.code, n].join('|'), date: l.date, no: l.no || ('سطر ' + l.row), acct: l.code + ' - ' + l.acct, desc: l.ds || '', cost: n, cls }); } else if (n < -0.004) disp.push({ date: l.date, no: l.no || ('سطر ' + l.row), acct: l.code + ' - ' + l.acct, v: -n }); }
+      else if (isAcc(l)) { const c = (l.cr || 0) - (l.dr || 0); if (l.date < from) bookedOpen += c; else if (l.date <= to) bookedPer += c; }
+      if (isDepE(l)) { const k = String(l.date).slice(0, 7); bookedM[k] = (bookedM[k] || 0) + net(l); }
+    });
+    const accAt = (it, m) => { const life = dpLife(it.cls); if (!life || it.state !== 'dep') return 0; const el = m - mi(it.date) + 1; return Math.min(it.cost, Math.max(0, it.cost / (life * 12) * el)); };
+    const mths = []; for (let m = m0; m <= m1; m++) mths.push(m);
+    items.forEach(it => { const life = dpLife(it.cls), dec = DPS.dec[it.key]; it.life = life;
+      it.state = !life ? 'no' : dec || (DPS.cap > 0 && it.cost < DPS.cap ? 'no' : 'dep');
+      it.why = !life ? T('لا يُهلك (' + it.cls + ')', 'Not depreciated') : (dec === 'no' ? T('استبعدته أنت', 'Excluded by you') : dec === 'dep' ? T('أهلكته بقرارك', 'Depreciated by your decision') : (it.state === 'no' ? T('أقل من حد الرسملة ' + fmt(DPS.cap) + ': يُعامل كمصروف محتمل، راجعه', 'Below capitalisation limit') : ''));
+      it.inOpen = mi(it.date) < m0; it.inPer = !it.inOpen && mi(it.date) <= m1; it.future = mi(it.date) > m1;
+      it.openAcc = it.inOpen ? accAt(it, m0 - 1) : 0; it.closeAcc = it.future ? 0 : accAt(it, m1); it.charge = it.closeAcc - it.openAcc; it.full = it.state === 'dep' && it.life && it.closeAcc >= it.cost - 0.005; it.nbv = it.future ? 0 : it.cost - it.closeAcc; });
+    const live = items.filter(i => !i.future), cls = {};
+    live.forEach(i => { const o = cls[i.cls] = cls[i.cls] || { cls: i.cls, life: i.life, openCost: 0, add: 0, openAcc: 0, charge: 0, closeAcc: 0 }; if (i.inOpen) o.openCost += i.cost; else o.add += i.cost; o.openAcc += i.openAcc; o.charge += i.charge; o.closeAcc += i.closeAcc; });
+    const dispT = disp.filter(x => x.date >= from && x.date <= to).reduce((t, x) => t + x.v, 0), dispPrev = disp.filter(x => x.date < from).reduce((t, x) => t + x.v, 0);
+    const T0 = { openCost: 0, add: 0, openAcc: 0, charge: 0, closeAcc: 0 }; Object.keys(cls).forEach(k => Object.keys(T0).forEach(f => T0[f] += cls[k][f]));
+    const monthly = mths.map(m => { const calc = live.reduce((t, i) => t + (i.state === 'dep' && i.life && mi(i.date) <= m ? Math.max(0, accAt(i, m) - (mi(i.date) <= m - 1 ? accAt(i, m - 1) : 0)) : 0), 0), bk = bookedM[miStr(m)] || 0; return { m: miStr(m), calc, bk, diff: calc - bk }; });
+    const closeBooked = bookedOpen + bookedPer, unbookedClose = T0.closeAcc - closeBooked;
+    return { items: live, future: items.filter(i => i.future), cls: Object.keys(cls).map(k => cls[k]), T: T0, disp, dispT, dispPrev, bookedOpen, bookedPer, closeBooked, unbookedClose, openGap: T0.openAcc - bookedOpen, perGap: T0.charge - bookedPer, monthly, from, to, nItems: items.length, full: live.filter(i => i.full).length, small: live.filter(i => i.state === 'no' && i.life).length, hasAssets: items.length > 0 };
+  }
+  function dpHtml(D, edit) {
+    const P = dpData(D); if (!P) return '';
+    let h = '<div style="margin:16px 0"><h2 style="color:#14285a;margin:0 0 4px">' + T('إيضاح: جدول الإهلاك (الأصول الثابتة)', 'Note: Depreciation schedule (fixed assets)') + '</h2><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(P.from) + ' → ' + esc(P.to) + '</div>';
+    if (!P.hasAssets) return h + '<p>' + T('لم أجد في الدفتر المحمّل أي شراء أصول ثابتة. لا يوجد جدول إهلاك.', 'No fixed-asset purchases found.') + '</p></div>';
+    const tb = P.T, nb = tb.openCost + tb.add - tb.openAcc - tb.charge;
+    h += tbl([T('الفئة', 'Class'), T('العمر (سنة)', 'Life'), T('تكلفة أول الفترة', 'Opening cost'), T('إضافات', 'Additions'), T('تكلفة آخر الفترة', 'Closing cost'), T('مجمع إهلاك أول الفترة', 'Opening acc.'), T('إهلاك الفترة', 'Charge'), T('مجمع إهلاك آخر الفترة', 'Closing acc.'), T('صافي القيمة الدفترية', 'Net book value')], P.cls.map(c => [esc(c.cls), c.life || '-', fmt(c.openCost), fmt(c.add), fmt(c.openCost + c.add), fmt(c.openAcc), fmt(c.charge), fmt(c.closeAcc), fmt(c.openCost + c.add - c.closeAcc)]).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '', '<b>' + fmt(tb.openCost) + '</b>', '<b>' + fmt(tb.add) + '</b>', '<b>' + fmt(tb.openCost + tb.add) + '</b>', '<b>' + fmt(tb.openAcc) + '</b>', '<b>' + fmt(tb.charge) + '</b>', '<b>' + fmt(tb.closeAcc) + '</b>', '<b>' + fmt(nb) + '</b>']]));
+    h += sec(T('المحسوب مقابل المسجّل في الدفاتر', 'Computed vs booked'), tbl([T('البند', 'Item'), T('المحسوب', 'Computed'), T('المسجّل', 'Booked'), T('غير مسجّل بعد', 'Not booked yet')], [[T('مجمع الإهلاك أول الفترة', 'Opening accumulated'), fmt(tb.openAcc), fmt(P.bookedOpen), '<b>' + fmt(P.openGap) + '</b>'], [T('إهلاك الفترة', 'Period charge'), fmt(tb.charge), fmt(P.bookedPer), '<b>' + fmt(P.perGap) + '</b>'], ['<b>' + T('مجمع الإهلاك آخر الفترة', 'Closing accumulated') + '</b>', '<b>' + fmt(tb.closeAcc) + '</b>', '<b>' + fmt(P.closeBooked) + '</b>', '<b style="color:' + (Math.abs(P.unbookedClose) < 0.01 ? '#0b6e4f' : '#c2185b') + '">' + fmt(P.unbookedClose) + '</b>']]));
+    h += sec(T('الإهلاك الشهري: المحسوب مقابل المسجّل', 'Monthly'), tbl([T('الشهر', 'Month'), T('المحسوب', 'Computed'), T('المسجّل (مصروف إهلاك)', 'Booked'), T('غير مسجّل', 'Not booked')], P.monthly.map(m => [m.m, fmt(m.calc), fmt(m.bk), Math.abs(m.diff) < 0.01 ? '-' : '<b>' + fmt(m.diff) + '</b>'])));
+    if (Math.abs(P.unbookedClose) >= 0.01 && P.unbookedClose > 0) h += '<div style="font-size:12px;background:#fff3e0;border:1px solid #ff9800;border-radius:6px;padding:8px;margin:6px 0"><b>' + T('قيد إهلاك مقترح (للمراجعة فقط، لم يُسجَّل شيء): ', 'Proposed entry (review only): ') + '</b>' + T('من حـ/ مصروف الإهلاك ' + fmt(P.unbookedClose) + ' إلى حـ/ مجمع الإهلاك ' + fmt(P.unbookedClose) + '. هذا هو الفرق بين مجمع الإهلاك المحسوب والمسجّل. وزّعه على الفترات حسب جدول الشهور فوق.', 'Dr depreciation expense / Cr accumulated depreciation for the difference.') + '</div>';
+    const it = P.items.slice().sort((a, b) => a.date < b.date ? -1 : 1);
+    h += sec(T('تفصيل كل أصل', 'Asset detail'), tbl([T('تاريخ الشراء', 'Date'), T('القيد', 'No.'), T('الأصل (الحساب / البيان)', 'Asset'), T('الفئة', 'Class'), T('التكلفة', 'Cost'), T('العمر', 'Life'), T('إهلاك الفترة', 'Charge'), T('المجمع', 'Acc.'), T('الصافي', 'NBV'), T('الحالة', 'Status')], it.map(i => [esc(i.date), esc(i.no), esc(i.acct + (i.desc ? ' / ' + String(i.desc).slice(0, 50) : '')), esc(i.cls || '-'), fmt(i.cost), i.life || '-', fmt(i.charge), fmt(i.closeAcc), fmt(i.nbv), (i.full ? T('مهلك بالكامل', 'Fully depreciated') + ' ' : '') + esc(i.why || (i.state === 'dep' ? T('يُهلك', 'Depreciated') : '')) + (edit ? ' <button class="btn" data-dpk="' + esc(i.key) + '" data-dpd="' + (i.state === 'dep' ? 'no' : 'dep') + '">' + (i.state === 'dep' ? T('لا تُهلكه', 'Do not depreciate') : T('أهلكه', 'Depreciate')) + '</button>' : '')])));
+    if (P.future.length) h += '<p style="font-size:12px;color:#555">' + T(P.future.length + ' أصل اشتُري بعد نهاية الفترة ولم يدخل الجدول.', 'Assets bought after the period are excluded.') + '</p>';
+    h += '<div style="font-size:12px;line-height:1.9;background:#f1f5f9;border-radius:8px;padding:10px;margin-top:8px"><b>' + T('إيضاحات بالكلام العادي:', 'Notes in plain words:') + '</b><ol style="margin:4px 0">' +
+      '<li>' + T('طريقة الإهلاك: القسط الثابت. تكلفة كل أصل ÷ (عمره بالسنوات × 12) = قسط الشهر. يبدأ الإهلاك من شهر الشراء ويتوقف عند وصول المجمع إلى التكلفة، فلا يُهلك أصل مهلك بالكامل مرة ثانية. القيمة المتبقية صفر.', 'Straight line, from the month of purchase, stops at full cost, no residual value.') + '</li>' +
+      '<li>' + T('الأعمار: ' + P.cls.map(c => c.cls + ' ' + (c.life ? c.life + ' سنة' : 'لا يُهلك')).join('، ') + '. هذه أعمار افتراضية حسب نوع الأصل ويمكن تغييرها.', 'Default lives by class, editable.') + '</li>' +
+      (P.small ? '<li>' + T(P.small + ' بند قيمته أقل من حد الرسملة (' + fmt(DPS.cap) + ') أو استبعدته أنت، فلم يُهلك وقد يكون مكانه المصروف (مثل الطابعات الرخيصة). راجعه في جدول التفصيل واضغط "أهلكه" لو تراه أصلًا.', 'Small items are not depreciated.') + '</li>' : '') +
+      (P.full ? '<li>' + T(P.full + ' أصل مهلك بالكامل: لا إهلاك عليه في الفترة.', 'Fully depreciated assets carry no charge.') + '</li>' : '') +
+      (P.dispT || P.dispPrev ? '<li>' + T('يوجد استبعاد أصول في الدفتر (' + fmt(P.dispT + P.dispPrev) + ') لم يُربط بأصل محدد، فراجع أن التكلفة وإهلاك الأصول المستبعدة مضبوطان يدويًا.', 'Disposals found, not matched to specific assets.') + '</li>' : '') +
+      '<li>' + T('"غير مسجّل بعد" هو الفرق بين الإهلاك المحسوب هنا وما سُجّل فعلًا في الدفتر. لا شيء يُسجَّل في الدفتر من هذه الأداة.', 'Not booked yet = computed minus what the ledger shows. Nothing is posted.') + '</li></ol></div></div>';
+    return h;
+  }
+  function dpAoa(D) {
+    const P = dpData(D); if (!P || !P.hasAssets) return [['جدول الإهلاك'], ['لا توجد أصول ثابتة في الدفتر المحمّل'], [], ['إعداد: أحمد المغازي ومحمد اللواتي']];
+    const a = [['إيضاح: جدول الإهلاك'], ['من', P.from, 'إلى', P.to], [], ['الفئة', 'العمر', 'تكلفة أول الفترة', 'إضافات', 'تكلفة آخر الفترة', 'مجمع أول الفترة', 'إهلاك الفترة', 'مجمع آخر الفترة', 'صافي القيمة الدفترية']];
+    P.cls.forEach(c => a.push([c.cls, c.life, c.openCost, c.add, c.openCost + c.add, c.openAcc, c.charge, c.closeAcc, c.openCost + c.add - c.closeAcc]));
+    const t = P.T; a.push(['الإجمالي', '', t.openCost, t.add, t.openCost + t.add, t.openAcc, t.charge, t.closeAcc, t.openCost + t.add - t.closeAcc], [], ['البند', 'المحسوب', 'المسجّل', 'غير مسجّل بعد'], ['مجمع أول الفترة', t.openAcc, P.bookedOpen, P.openGap], ['إهلاك الفترة', t.charge, P.bookedPer, P.perGap], ['مجمع آخر الفترة', t.closeAcc, P.closeBooked, P.unbookedClose], [], ['الشهر', 'المحسوب', 'المسجّل', 'غير مسجّل']);
+    P.monthly.forEach(m => a.push([m.m, m.calc, m.bk, m.diff])); a.push([], ['تاريخ الشراء', 'القيد', 'الأصل', 'الفئة', 'التكلفة', 'العمر', 'إهلاك الفترة', 'المجمع', 'الصافي', 'الحالة']);
+    P.items.forEach(i => a.push([i.date, String(i.no), i.acct + (i.desc ? ' / ' + String(i.desc).slice(0, 50) : ''), i.cls || '', i.cost, i.life, i.charge, i.closeAcc, i.nbv, (i.full ? 'مهلك بالكامل ' : '') + (i.why || (i.state === 'dep' ? 'يُهلك' : ''))]));
+    a.push([], ['إعداد: أحمد المغازي ومحمد اللواتي']); return a;
+  }
+  const dpSchedule = D => { try { return dpHtml(D, false); } catch (e) { return ''; } };
+  function viewDp() {
+    const D = data(); if (!D) return '<div class="card"><h3>' + T('📉 جدول الإهلاك', 'Depreciation schedule') + '</h3><p>' + T('ارفع ملف القيود أو اسحبه من دفترة أولًا.', 'Load the journal entries first.') + '</p></div>';
+    return '<div class="card">' + periodBar() + '<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>' + T('أعمار الفئات (سنة، 0 = لا يُهلك):', 'Class lives (0 = none):') + '</b>' + DPCLS.map(c => '<label style="font-size:12px">' + esc(c[0]) + ' <input data-dpl="' + esc(c[0]) + '" value="' + dpLife(c[0]) + '" style="width:44px"></label>').join(' ') + ' <label style="font-size:12px">' + T('حد الرسملة', 'Capitalisation limit') + ' <input id="dp-cap" value="' + DPS.cap + '" style="width:70px"></label> <button class="btn" id="dp-go">' + T('تطبيق', 'Apply') + '</button> <button class="btn" id="dp-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="dp-xl">⬇ Excel</button></div></div><div class="card" id="ex-body">' + warnBox(D) + dpHtml(D, true) + foot() + '</div>';
+  }
+  function bindDp() {
+    bindPeriod(); const $d = id => document.getElementById(id);
+    if ($d('dp-go')) $d('dp-go').onclick = () => { document.querySelectorAll('[data-dpl]').forEach(i => { const v = String(i.value).trim(); if (v !== '' && !isNaN(+v)) DPS.life[i.dataset.dpl] = +v; }); const c = +$d('dp-cap').value; DPS.cap = isNaN(c) ? 1000 : c; dpSave(); window.__render(); };
+    document.querySelectorAll('[data-dpk]').forEach(b => b.onclick = () => { DPS.dec[b.dataset.dpk] = b.dataset.dpd; dpSave(); window.__render(); });
+    if ($d('dp-pdf')) $d('dp-pdf').onclick = () => { const D = data(); if (D) printNow('<div class="rp" style="font-family:Tahoma,Arial,sans-serif">' + warnBox(D) + dpHtml(D, false) + foot() + '</div>'); };
+    if ($d('dp-xl')) $d('dp-xl').onclick = () => { const D = data(); if (!D) return; const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(dpAoa(D)); ws['!cols'] = [34, 14, 40, 20, 16, 16, 16, 18, 18, 30].map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, 'Depreciation'); wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' }; (window.__xlsave ? window.__xlsave(wb, 'depreciation-schedule.xlsx') : XLSX.writeFile(wb, 'depreciation-schedule.xlsx')); };
+  }
+  window.__DPS = { data: () => dpData(data()), html: () => dpHtml(data(), false), aoa: () => dpAoa(data()), reset: () => { DPS = { life: {}, cap: 1000, dec: {} }; } };
+  E.tabs.push(['dep', '📉 جدول الإهلاك']); E.views.dep = viewDp; E.binds.dep = bindDp;
   E.tabs.push(['act', '🧊 ميزانية مصغرة لنشاط']); E.views.act = viewAct; E.binds.act = bindAct;
   E.tabs.push(['notes', '🔎 تقرير الملاحظات']); E.views.notes = viewNotes; E.binds.notes = bindNotes;
 })();
