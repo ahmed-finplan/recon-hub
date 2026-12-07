@@ -185,4 +185,51 @@
   }
   E.tabs.push(['full', '📘 التقرير الشامل']); E.views.full = viewFull; E.binds.full = bindFull;
   E.tabs.push(['expr', '🧾 تقرير المصروفات']); E.views.expr = view; E.binds.expr = bind;
+
+  // ---- review / exceptions report: suspected repeated lines
+  function dupGroups(L) {
+    const lv = [
+      ['A', T('سطر مكرر داخل نفس القيد', 'Line repeated inside the same entry'), l => [l.no, l.date, l.code, l.acct, l.ds, l.dr, l.cr].join('|')],
+      ['B', T('نفس الحساب والتاريخ والبيان والمبلغ في قيود مختلفة', 'Same account, date, narration and amount in different entries'), l => [l.date, l.code, l.acct, l.ds, l.dr, l.cr].join('|')],
+      ['C', T('نفس الحساب والتاريخ والمبلغ (بيان مختلف)', 'Same account, date and amount (different narration)'), l => [l.date, l.code, l.acct, l.dr, l.cr].join('|')]
+    ];
+    const used = new Set(), out = [];
+    lv.forEach(([k, lab, key]) => {
+      const G = {}; L.forEach((l, i) => { if (used.has(i) || !((+l.dr || 0) || (+l.cr || 0))) return; (G[key(l)] = G[key(l)] || []).push(i); });
+      Object.keys(G).forEach(g => { const ix = G[g]; if (ix.length < 2) return; if (k !== 'A' && new Set(ix.map(i => L[i].no)).size < 2 && k === 'B') return; ix.forEach(i => used.add(i)); const f = L[ix[0]], debit = (+f.dr || 0) > 0, amt = debit ? +f.dr : +f.cr; out.push({ k, lab, lines: ix.map(i => L[i]), n: ix.length, date: f.date, acct: f.code + ' - ' + f.acct, ds: f.ds, amt, side: debit ? T('مدين', 'Debit') : T('دائن', 'Credit'), debit, stake: amt * (ix.length - 1) }); });
+    });
+    return out.sort((a, b) => (a.k > b.k ? 1 : a.k < b.k ? -1 : b.stake - a.stake));
+  }
+  function notesReport(D) {
+    const G = dupGroups(D.L), tot = G.filter(g => g.debit).reduce((t, g) => t + g.stake, 0), lines = G.reduce((t, g) => t + g.n, 0);
+    let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('تقرير الملاحظات (تكرارات مشتبه بها)', 'Review report (suspected repeats)') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>';
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('عدد المجموعات المشتبه بها', 'Suspected groups'), G.length, '#c2185b') + card(T('عدد الأسطر داخلها', 'Lines inside them'), lines, '#1f77b4') + card(T('المبلغ المعرّض للتكرار (طرف المدين)', 'Amount at stake (debit side)'), fmt(tot), '#d62728') + '</div>';
+    if (!G.length) return h + '<p style="color:#0b6e4f;font-weight:700">' + T('لا توجد تكرارات مشتبه بها في الفترة المحمّلة.', 'No suspected repeats in the loaded period.') + '</p>' + foot() + '</div>';
+    [['A', '#c2185b'], ['B', '#ff7f0e'], ['C', '#7f7f7f']].forEach(([k, col]) => {
+      const gs = G.filter(g => g.k === k); if (!gs.length) return;
+      h += sec(gs[0].lab + ' (' + gs.length + ')', tbl([T('القيد', 'Entry'), T('التاريخ', 'Date'), T('الحساب', 'Account'), T('البيان', 'Narration'), T('الطرف', 'Side'), T('المبلغ', 'Amount'), T('عدد التكرار', 'Count'), T('سطر الملف', 'File rows'), T('المبلغ المعرّض', 'At stake')], gs.map(g => [esc(g.lines.map(l => l.no).filter((v, i, a) => a.indexOf(v) === i).join('، ')), esc(g.date), esc(g.acct), esc(g.ds), g.side, fmt(g.amt), g.n, esc(g.lines.map(l => l.row).join('، ')), fmt(g.stake)]).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '', '', '', '', '', '<b>' + gs.reduce((t, g) => t + g.n, 0) + '</b>', '', '<b>' + fmt(gs.filter(g => g.debit).reduce((t, g) => t + g.stake, 0)) + '</b>']])));
+    });
+    return h + '<div style="font-size:11px;color:#555;line-height:1.7;margin-top:8px">' + T('طريقة القراءة: كل صف مجموعة أسطر متشابهة. المبلغ المعرّض = المبلغ × (عدد التكرار − 1)، ويُجمع في الإجمالي لجانب المدين فقط حتى لا يُحسب القيد المزدوج مرتين (الطرف الدائن يظهر للمراجعة فقط). هذه مؤشرات للمراجعة وليست خطأ مؤكدًا: قد يكون السطران حقيقيين، راجع القيد في البرنامج.', 'How to read: each row is a group of similar lines. At stake = amount × (count − 1), totalled on the debit side only so a doubled entry is not counted twice (credit side is shown for review). These are review flags, not confirmed errors: both lines may be genuine; check the entry in the program.') + '</div>' + foot() + '</div>';
+  }
+  function notesXl(D) {
+    const G = dupGroups(D.L), hd = ['النوع', 'القيد', 'التاريخ', 'الحساب', 'البيان', 'الطرف', 'المبلغ', 'عدد التكرار', 'سطر الملف', 'المبلغ المعرّض (مبلغ × (عدد − 1))'];
+    const rows = [['تقرير الملاحظات (تكرارات مشتبه بها)'], ['من', D.from, 'إلى', D.to], [], hd];
+    G.forEach(g => { const r = rows.length + 1; rows.push([g.lab, g.lines.map(l => l.no).filter((v, i, a) => a.indexOf(v) === i).join(', '), g.date, g.acct, g.ds, g.side, g.amt, g.n, g.lines.map(l => l.row).join(', '), { t: 'n', f: 'G' + r + '*(H' + r + '-1)', v: g.stake }]); });
+    const last = rows.length, dsum = G.filter(g => g.debit).reduce((t, g) => t + g.stake, 0);
+    rows.push([], ['إجمالي المبلغ المعرّض (طرف المدين فقط)', '', '', '', '', '', '', '', '', { t: 'n', f: 'SUMIFS(J5:J' + last + ',F5:F' + last + ',"مدين")', v: dsum }], [], ['إعداد: أحمد المغازي']);
+    const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [34, 12, 12, 36, 40, 8, 14, 10, 16, 20].map(x => ({ wch: x }));
+    const det = [['النوع', 'القيد', 'التاريخ', 'الحساب', 'البيان', 'مدين', 'دائن', 'سطر الملف', 'المصدر']]; G.forEach(g => g.lines.forEach(l => det.push([g.lab, l.no, l.date, l.code + ' - ' + l.acct, l.ds, +l.dr || 0, +l.cr || 0, l.row || '', l.src || ''])));
+    det.push([], ['إعداد: أحمد المغازي']); const w2 = XLSX.utils.aoa_to_sheet(det); w2['!cols'] = [34, 12, 12, 36, 40, 12, 12, 10, 14].map(x => ({ wch: x }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Notes'); XLSX.utils.book_append_sheet(wb, w2, 'Lines'); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.writeFile(wb, 'review-notes.xlsx');
+  }
+  function viewNotes() {
+    const D = data(); if (!D) return '<div class="card"><h3>' + T('🔎 تقرير الملاحظات', '🔎 Review report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
+    return '<div class="card">' + periodBar() + '<div class="row"><button class="btn" id="nt-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="nt-xl">⬇ Excel</button></div></div><div class="card" id="ex-body">' + notesReport(D) + '</div>';
+  }
+  function bindNotes() {
+    bindPeriod();
+    const p = document.getElementById('nt-pdf'); if (p) p.onclick = () => { const D = data(); if (D) printNow(notesReport(D)); };
+    const x = document.getElementById('nt-xl'); if (x) x.onclick = () => { const D = data(); if (D) notesXl(D); };
+  }
+  E.tabs.push(['notes', '🔎 تقرير الملاحظات']); E.views.notes = viewNotes; E.binds.notes = bindNotes;
 })();
