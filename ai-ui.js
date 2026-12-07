@@ -4,7 +4,7 @@
   const H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), $ = id => document.getElementById(id);
   const co = () => window.__RHCO && window.__RHCO.conn ? window.__RHCO.conn() : null;
   const GK = 'rh_gem_v1'; const cid = () => (co() || { id: '_none' }).id;
-  let gs = {}; try { gs = JSON.parse(sessionStorage.getItem(GK) || '{}'); } catch (e) { }
+  let gs = {}; try { sessionStorage.removeItem(GK); } catch (e) { } // keys live in localStorage only (when remembered) or in memory; no sessionStorage copy
   let gl = {}; try { gl = JSON.parse(localStorage.getItem(GK) || '{}'); } catch (e) { }
   const PV = [['gemini', 'Gemini (Google)', 'https://aistudio.google.com/apikey'], ['groq', 'Groq', 'https://console.groq.com/keys'], ['openrouter', 'OpenRouter (free models)', 'https://openrouter.ai/keys'], ['mistral', 'Mistral', 'https://console.mistral.ai/api-keys'], ['openai', 'ChatGPT (OpenAI)', 'https://platform.openai.com/api-keys'], ['anthropic', 'Claude (Anthropic)', 'https://console.anthropic.com/settings/keys']];
   const kk = p => p === 'gemini' ? '_ai' : '_k|' + p;
@@ -12,10 +12,10 @@
   const rawKey = p => gs[kk(p)] || gl[kk(p)] || legacy(p);
   const SPL = s => String(s || '').split(/[\s,;]+/).filter(Boolean), OV = {};
   const pkeys = p => SPL(rawKey(p)), pkey = p => OV[p] || pkeys(p)[0] || '';
-  const setPKey = (p, k, rem) => { const K = kk(p); [gs, gl].forEach(M => Object.keys(M).forEach(k => { if (k !== K && (p === 'gemini' ? k.indexOf('|') < 0 : k.endsWith('|' + p))) delete M[k]; })); if (k) gs[K] = k; else delete gs[K]; try { sessionStorage.setItem(GK, JSON.stringify(gs)); } catch (e) { } if (rem && k) gl[K] = k; else delete gl[K]; try { localStorage.setItem(GK, JSON.stringify(gl)); } catch (e) { } };
+  const setPKey = (p, k, rem) => { const K = kk(p); [gs, gl].forEach(M => Object.keys(M).forEach(k => { if (k !== K && (p === 'gemini' ? k.indexOf('|') < 0 : k.endsWith('|' + p))) delete M[k]; })); if (k) gs[K] = k; else delete gs[K]; if (rem && k) gl[K] = k; else delete gl[K]; try { localStorage.setItem(GK, JSON.stringify(gl)); } catch (e) { } };
   const gkey = () => pkey('gemini');
   window.__AIKEY = () => pkey('gemini') || (PV.some(x => x[0] !== 'gemini' && pkeys(x[0]).length) ? 'multi-provider' : '');
-  const setKey = (k, rem) => { gs[cid()] = k; try { sessionStorage.setItem(GK, JSON.stringify(gs)); } catch (e) { } if (rem) gl[cid()] = k; else delete gl[cid()]; try { localStorage.setItem(GK, JSON.stringify(gl)); } catch (e) { } };
+  const setKey = (k, rem) => { gs[cid()] = k; if (rem) gl[cid()] = k; else delete gl[cid()]; try { localStorage.setItem(GK, JSON.stringify(gl)); } catch (e) { } };
   const LOG = []; let pending = null, busy = false;
   const live = () => { const c = co(); return !!(c && c.activated && c.key && c.sub); };
   const say = (who, html) => { LOG.push({ who, html }); window.__render(); setTimeout(() => { const b = $('ai-log'); if (b) b.scrollTop = b.scrollHeight; }, 0); };
