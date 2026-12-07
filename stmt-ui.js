@@ -20,7 +20,7 @@
   function jds() { return (H().S.ds || []).find(d => ['التاريخ', 'كود الحساب', 'مدين', 'دائن'].every(h => d.headers.includes(h)) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد'))); }
   function lines() {
     const d = jds(); if (!d) return null; const hx = n => d.headers.indexOf(n);
-    return d.rows.map(r => ({ date: dt(r[hx('التاريخ')]), no: hx('رقم القيد') >= 0 ? String(r[hx('رقم القيد')]) : '', ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || ''), code: String(r[hx('كود الحساب')] || ''), acct: hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '') : '', dr: num(r[hx('مدين')]), cr: num(r[hx('دائن')]), cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '' })).filter(l => l.date);
+    return d.rows.map((r, i) => ({ row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '') : '', date: dt(r[hx('التاريخ')]), no: hx('رقم القيد') >= 0 ? String(r[hx('رقم القيد')]) : '', ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || ''), code: String(r[hx('كود الحساب')] || ''), acct: hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '') : '', dr: num(r[hx('مدين')]), cr: num(r[hx('دائن')]), cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '' })).filter(l => l.date);
   }
   const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
   // FIFO ageing of open items: open side = debits for customers, credits for suppliers
