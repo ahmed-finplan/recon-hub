@@ -290,6 +290,7 @@ async function run() {
 
 /* ---------- UI ---------- */
 function showMsg() { $('progmsg').textContent = S.msg || ''; }
+window.addEventListener('aikey-changed', () => { try { if (getKey() && /مفتاح|key/i.test(String(S.msg || ''))) { S.msg = ''; } ui(); } catch (e) { } });
 function ui() {
   const n = S.files.length, done = S.files.filter(f => f.st === 'ok' || f.st === 'warn' || f.st === 'err').length;
   $('prog').hidden = !n; $('barfill').style.width = n ? Math.round(done * 100 / n) + '%' : '0';
