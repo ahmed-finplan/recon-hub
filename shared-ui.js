@@ -79,4 +79,11 @@
   }
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(enhance, 150); }).observe(view, { childList: true, subtree: true });
   setTimeout(enhance, 500);
+  (function () { let t0 = null; window.addEventListener('beforeprint', () => { t0 = document.title; document.title = 'تقرير'; }); window.addEventListener('afterprint', () => { if (t0 !== null) document.title = t0; t0 = null; }); })();
+  // save an xlsx with neutral file properties (the library writes its own name into docProps/app.xml)
+  window.__xlsave = function (wb, name) {
+    let out = XLSX.write(wb, { type: 'array', bookType: 'xlsx', compression: true });
+    try { const z = XLSX.CFB.read(new Uint8Array(out), { type: 'array' }), i = z.FullPaths.findIndex(p => /docProps\/app\.xml$/.test(p)); if (i >= 0) { const f = z.FileIndex[i], s = new TextDecoder().decode(new Uint8Array(f.content)).replace(/<Application>[^<]*<\/Application>/, '<Application>Microsoft Excel</Application>').replace(/<AppVersion>[^<]*<\/AppVersion>/, '<AppVersion>16.0300</AppVersion>'); f.content = new TextEncoder().encode(s); f.size = f.content.length; out = XLSX.CFB.write(z, { fileType: 'zip', type: 'array' }); } } catch (e) { }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 3000);
+  };
 })();
