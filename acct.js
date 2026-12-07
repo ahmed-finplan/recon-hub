@@ -223,7 +223,7 @@
     return p;
   }
   function customerSummary(stmt, asOf) {
-    const by = {}; stmt.rows.forEach(r => { (by[r['Customer Name']] || (by[r['Customer Name']] = { name: r['Customer Name'], code: r['Account Code'], rows: [] })).rows.push(r); });
+    const by = {}; stmt.rows.forEach(r => { (by[(r['Account Code'] || '') + '|' + r['Customer Name']] || (by[(r['Account Code'] || '') + '|' + r['Customer Name']] = { name: r['Customer Name'], code: r['Account Code'], rows: [] })).rows.push(r); });
     const end = asOf || stmt.rows.reduce((a, r) => r.Date > a ? r.Date : a, '0000');
     const dd = (a, b) => Math.round((new Date(a) - new Date(b)) / 864e5);
     return Object.values(by).map(c => {
