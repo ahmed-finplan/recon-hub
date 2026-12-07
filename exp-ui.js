@@ -7,6 +7,11 @@
   const isExp = l => /^[56]/.test(l.code) || (!/^[1-4]/.test(l.code) && /مصروف|مصاريف|تكلفة|expense|cost/i.test(l.acct));
   const isPartner = l => /شريك|شركاء|partner|owner|مالك/i.test(l.acct);
   const isCust = l => /عهد|custody|petty/i.test(l.acct);
+  const PH = () => { try { return localStorage.getItem('rh-photo') || ''; } catch (e) { return ''; } };
+  const foot = () => '<div style="margin-top:22px;border-top:2px solid #14285a;padding-top:12px;display:flex;align-items:center;gap:12px;page-break-inside:avoid">' + (PH() ? '<img src="' + PH() + '" style="width:70px;height:70px;border-radius:50%;object-fit:cover">' : '') + '<div><div style="font-size:11px;color:#555">' + T('إعداد', 'Prepared by') + '</div><div style="font-size:16px;font-weight:700;color:#14285a">' + T('أحمد المغازي', 'Ahmed El-Moghazy') + '</div></div></div>';
+  const photoBtn = () => '<label class="btn" style="cursor:pointer">📷 ' + (PH() ? T('تغيير صورتي', 'Change my photo') : T('إضافة صورتي', 'Add my photo')) + '<input type="file" id="ex-ph" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0"></label>';
+  function bindPhoto() { const i = document.getElementById('ex-ph'); if (i) i.addEventListener('change', () => { const f = i.files[0]; if (!f) return; const im = new Image(); im.onload = () => { const c = document.createElement('canvas'), k = Math.min(1, 240 / Math.min(im.width, im.height)); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); try { localStorage.setItem('rh-photo', c.toDataURL('image/jpeg', 0.85)); } catch (e) { } window.__render(); }; im.src = URL.createObjectURL(f); }); }
+  const printNow = html => { const r = document.getElementById('printroot'); r.innerHTML = html; const t0 = document.title; document.title = T('تقرير', 'Report'); document.body.classList.add('printing'); const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(() => window.print(), 150); };
   const NOCC = () => T('بدون مركز تكلفة', 'No cost center');
   function data() {
     const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { L = null; } if (!L || !L.length) return null;
@@ -49,7 +54,7 @@
     h += sec(T('المصروفات لكل شريك (دفعها الشريك من ماله)', 'Expenses per partner (paid by the partner)'), pa.length ? tbl([T('الشريك', 'Partner'), T('مصروفات دفعها', 'Expenses paid'), T('إجمالي مدين', 'Total debit'), T('إجمالي دائن', 'Total credit'), T('الرصيد (دائن-مدين)', 'Balance (cr-dr)')], pa.map(x => [esc(x[0]), fmt(x[1].exp), fmt(x[1].dr), fmt(x[1].cr), fmt(x[1].cr - x[1].dr)])) + '<div style="margin-top:8px">' + hbars(pa.map(x => [x[0], x[1].exp]), pTot) + '</div>' : '<div style="color:#777;font-size:12px">' + T('لا توجد حسابات شركاء ظاهرة (اسم الحساب يحتوي "شريك" أو "partner").', 'No partner accounts found (account name containing "شريك" or "partner").') + '</div>');
     h += sec(T('العهد', 'Custodies'), cu.length ? tbl([T('حساب العهدة', 'Custody account'), T('المصروف منها', 'Spent from it'), T('المسلَّم (مدين)', 'Issued (debit)'), T('المُسوّى (دائن)', 'Settled (credit)'), T('الرصيد المتبقي', 'Remaining balance')], cu.map(x => [esc(x[0]), fmt(x[1].exp), fmt(x[1].dr), fmt(x[1].cr), fmt(x[1].dr - x[1].cr)])) + '<div style="margin-top:8px">' + hbars(cu.map(x => [x[0], x[1].dr - x[1].cr]), 0) + '</div>' : '<div style="color:#777;font-size:12px">' + T('لا توجد حسابات عهد ظاهرة (اسم الحساب يحتوي "عهدة" أو "custody").', 'No custody accounts found (account name containing "عهدة" or "custody").') + '</div>');
     h += sec(T('أكبر 15 بند مصروف', 'Top 15 expense lines'), tbl([T('التاريخ', 'Date'), T('القيد', 'Entry'), T('الحساب', 'Account'), T('مركز التكلفة', 'Cost center'), T('المبلغ', 'Amount')], D.big.slice(0, 15).map(x => [esc(x.date), esc(x.no), esc(x.acct), esc(x.cc), fmt(x.v)])));
-    h += '<div style="font-size:10px;color:#777;margin-top:10px">' + T('طريقة الحساب: المصروف = بنود حسابات تبدأ بـ 5 أو 6 (أو اسمها مصروف/تكلفة). الشريك = حساب اسمه شريك/مالك. العهدة = حساب اسمه عهدة. المصروف يُنسب للشريك أو العهدة إذا كان في نفس القيد وكان الطرف الدائن. الأرقام من الملفات المحمّلة فقط وفق المعايير الدولية للتقرير المالي (IFRS) كما تنطبق في المملكة (SOCPA).', 'Method: expense = lines of accounts starting with 5 or 6 (or named expense/cost). Partner = account named partner/owner. Custody = account named custody. An expense is credited to a partner or custody when they are the credit side of the same entry. Figures come only from the loaded files, presented under IFRS as endorsed in KSA (SOCPA).') + '</div></div>';
+    h += '<div style="font-size:10px;color:#777;margin-top:10px">' + T('طريقة الحساب: المصروف = بنود حسابات تبدأ بـ 5 أو 6 (أو اسمها مصروف/تكلفة). الشريك = حساب اسمه شريك/مالك. العهدة = حساب اسمه عهدة. المصروف يُنسب للشريك أو العهدة إذا كان في نفس القيد وكان الطرف الدائن. الأرقام من الملفات المحمّلة فقط وفق المعايير الدولية للتقرير المالي (IFRS) كما تنطبق في المملكة (SOCPA).', 'Method: expense = lines of accounts starting with 5 or 6 (or named expense/cost). Partner = account named partner/owner. Custody = account named custody. An expense is credited to a partner or custody when they are the credit side of the same entry. Figures come only from the loaded files, presented under IFRS as endorsed in KSA (SOCPA).') + '</div>' + foot() + '</div>';
     return h;
   }
 
@@ -75,11 +80,12 @@
   }
   function viewFull() {
     const D = data(); if (!D) return '<div class="card"><h3>' + T('📘 التقرير الشامل', '📘 Comprehensive report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
-    return '<div class="card"><div class="row"><label>' + T('من', 'From') + '<input type="date" id="ex-f" value="' + F.from + '"></label><label>' + T('إلى', 'To') + '<input type="date" id="ex-t" value="' + F.to + '"></label><button class="btn" id="fx-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="fx-xl">⬇ Excel</button></div></div><div class="card" id="ex-body">' + fullReport(D) + '</div>';
+    return '<div class="card"><div class="row"><label>' + T('من', 'From') + '<input type="date" id="ex-f" value="' + F.from + '"></label><label>' + T('إلى', 'To') + '<input type="date" id="ex-t" value="' + F.to + '"></label><button class="btn" id="fx-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="fx-xl">⬇ Excel</button> ' + photoBtn() + '</div></div><div class="card" id="ex-body">' + fullReport(D) + '</div>';
   }
   function bindFull() {
+    bindPhoto();
     const f = document.getElementById('ex-f'), t = document.getElementById('ex-t'); if (f) f.onchange = () => { F.from = f.value; window.__render(); }; if (t) t.onchange = () => { F.to = t.value; window.__render(); };
-    const p = document.getElementById('fx-pdf'); if (p) p.onclick = () => { const D = data(); if (!D) return; document.getElementById('printroot').innerHTML = fullReport(D); document.body.classList.add('printing'); setTimeout(() => window.print(), 150); };
+    const p = document.getElementById('fx-pdf'); if (p) p.onclick = () => { const D = data(); if (!D) return; printNow(fullReport(D)); };
     const x = document.getElementById('fx-xl'); if (x) x.onclick = () => { const D = data(); if (D) xl(D); };
   }
   function expSheets(D) {
@@ -105,6 +111,7 @@
     cc.forEach(x => { const r = dash.length + 1, rv = (PR.find(p => p[0] === x[0]) || [0, { rev: 0 }])[1].rev; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('F') + ',A' + r + ')', x[1]), FM('SUMIFS(' + R('L') + ',' + R('F') + ',A' + r + ')', rv), FM('C' + r + '-B' + r, rv - x[1]), FM('IF($B$5=0,0,B' + r + '/$B$5)', D.total ? x[1] / D.total : 0)]); });
     dash.push([], ['الشهر', 'المصروف']); mo.forEach(m => { const r = dash.length + 1; dash.push([m, FM('SUMIFS(' + R('J') + ',' + R('K') + ',A' + r + ')', D.byMonth[m])]); });
     dash.push([], ['الحساب', 'المصروف', 'النسبة']); ac.slice(0, 20).forEach(x => { const r = dash.length + 1, code = x[0].split(' - ')[0]; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('C') + ',"' + code + '")', x[1]), FM('IF($B$5=0,0,B' + r + '/$B$5)', D.total ? x[1] / D.total : 0)]); });
+    dash.push([], ['إعداد: أحمد المغازي']);
     const inc = [['قائمة الدخل'], ['كود', 'الحساب', 'المبلغ'], ['', 'الإيرادات']]; sorted(F2.rev.o).forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), FM('SUMIFS(' + R('L') + ',' + R('C') + ',A' + r + ')', x[1])]); });
     const r1 = inc.length + 1; inc.push(['', 'إجمالي الإيرادات', FM('SUM(C4:C' + (r1 - 1) + ')', F2.rev.t)], ['', 'المصروفات']); const s0 = inc.length + 1; ac.forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), FM('SUMIFS(' + R('J') + ',' + R('C') + ',A' + r + ')', x[1])]); });
     const r2 = inc.length + 1; inc.push(['', 'إجمالي المصروفات', FM('SUM(C' + s0 + ':C' + (r2 - 1) + ')', D.total)], ['', 'صافي الربح / الخسارة', FM('C' + r1 + '-C' + r2, F2.ni)]);
@@ -119,13 +126,14 @@
     wb.Workbook = { Views: [{ RTL: true }] }; XLSX.writeFile(wb, 'comprehensive-report.xlsx');
   }
   function view() {
-    const D = data(); const bar = '<div class="card"><div class="row"><label>' + T('من', 'From') + '<input type="date" id="ex-f" value="' + F.from + '"></label><label>' + T('إلى', 'To') + '<input type="date" id="ex-t" value="' + F.to + '"></label><button class="btn" id="ex-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="ex-xl">⬇ Excel</button></div></div>';
+    const D = data(); const bar = '<div class="card"><div class="row"><label>' + T('من', 'From') + '<input type="date" id="ex-f" value="' + F.from + '"></label><label>' + T('إلى', 'To') + '<input type="date" id="ex-t" value="' + F.to + '"></label><button class="btn" id="ex-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="ex-xl">⬇ Excel</button> ' + photoBtn() + '</div></div>';
     if (!D) return '<div class="card"><h3>' + T('🧾 تقرير المصروفات', '🧾 Expenses report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
     return bar + '<div class="card" id="ex-body">' + report(D) + '</div>';
   }
   function bind() {
+    bindPhoto();
     const f = document.getElementById('ex-f'), t = document.getElementById('ex-t'); if (f) f.onchange = () => { F.from = f.value; window.__render(); }; if (t) t.onchange = () => { F.to = t.value; window.__render(); };
-    const p = document.getElementById('ex-pdf'); if (p) p.onclick = () => { const D = data(); if (!D) return; const r = document.getElementById('printroot'); r.innerHTML = report(D); document.body.classList.add('printing'); setTimeout(() => window.print(), 150); };
+    const p = document.getElementById('ex-pdf'); if (p) p.onclick = () => { const D = data(); if (!D) return; printNow(report(D)); };
     const x = document.getElementById('ex-xl'); if (x) x.onclick = () => { const D0 = data(); if (D0) return xl(D0);
       const D = data(); if (!D) return; const cc = sorted(D.byCC), ac = sorted(D.byAcct), mo = Object.keys(D.byMonth).sort();
       H().download(expSheets(D), 'expenses-report.xlsx');
