@@ -42,7 +42,7 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.fsxUrl = '1-fs-export.js?v=1796672000';
+  EXT.fsxUrl = '1-fs-export.js?v=1796673000';
   EXT.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
     ['#', 'التقارير', 'Reports'],
     ['acct:cls', '📊 المركز المالي وقائمة الدخل', '📊 Balance sheet & income'],
@@ -106,15 +106,16 @@
   const hasKey = () => { try { let k = window.__AIKEY; if (typeof k === 'function') k = k(); return !!k; } catch (e) { return false; } };
   const openAssist = (n) => { const sr = hostRoot(); const b = sr && Array.from(sr.querySelectorAll('button')).find(x => /مساعد|assistant/i.test(x.textContent)); if (b) { b.click(); return; } if (n < 12) setTimeout(() => openAssist(n + 1), 400); };
   let done = false;
+  const ensureMenu = () => { const E = window.EXT; if (!E || !E.views || !E.views.fsa) return; if (E.menu && !E.menu.some(m => m[0] === 'fsa')) { const i = E.menu.findIndex(m => m[0] === 'fs'); E.menu.splice(i < 0 ? E.menu.length : i + 1, 0, ['fsa', '🤖 المساعد الذكي (جدوى وإدارة)', '🤖 AI assistant (feasibility & management)']); if (window.__render) try { window.__render(); } catch (e) { } } };
   const reg = () => {
     const E = window.EXT; if (!E || !E.views || !E.views.fs || done) return; done = true;
     E.views.fsa = () => E.views.fs(); E.binds.fsa = () => { if (E.binds.fs) E.binds.fs(); setTimeout(() => openAssist(0), 600); };
     if (E.tabs && !E.tabs.some(t => t[0] === 'fsa')) E.tabs.push(['fsa', T('المساعد الذكي', 'AI assistant')]);
-    if (E.menu && !E.menu.some(m => m[0] === 'fsa')) { const i = E.menu.findIndex(m => m[0] === 'fs'); E.menu.splice(i < 0 ? E.menu.length : i + 1, 0, ['fsa', '🤖 المساعد الذكي (جدوى وإدارة)', '🤖 AI assistant (feasibility & management)']); }
+    ensureMenu();
     if (window.__render) try { window.__render(); } catch (e) { }
   };
   setInterval(() => {
-    reg();
+    reg(); ensureMenu();
     const h = document.getElementById('fs-host'); if (!h) return;
     let b = document.getElementById('fs-keybtn');
     if (hasKey()) { if (b) b.remove(); return; }
