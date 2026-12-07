@@ -419,7 +419,10 @@
     sm.push(['الإجمالي', FM('SUM(B5:B15)', R.dr), FM('SUM(C5:C15)', R.cr), FM('B16-C16', R.dr - R.cr)], [], ['صافي النشاط (إيراد − مصروف لأسطر النشاط)', FM('SUMIFS(' + RG('I') + ',' + RG('E') + ',"إيراد",' + RG('J') + ',"نعم")-SUMIFS(' + RG('H') + ',' + RG('E') + ',"إيراد",' + RG('J') + ',"نعم")-(SUMIFS(' + RG('H') + ',' + RG('E') + ',"مصروف",' + RG('J') + ',"نعم")-SUMIFS(' + RG('I') + ',' + RG('E') + ',"مصروف",' + RG('J') + ',"نعم"))', R.rev - R.exp)], [], ['إعداد: أحمد المغازي ومحمد اللواتي']);
     const wb = XLSX.utils.book_new(), w1 = XLSX.utils.aoa_to_sheet(sm), w2 = XLSX.utils.aoa_to_sheet(rows); w1['!cols'] = [40, 16, 16, 20].map(x => ({ wch: x })); w2['!cols'] = [12, 10, 12, 34, 12, 40, 22, 14, 14, 12].map(x => ({ wch: x }));
     XLSX.utils.book_append_sheet(wb, w1, 'Summary'); XLSX.utils.book_append_sheet(wb, w2, 'Lines'); wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' };
-    (window.__xlsave ? window.__xlsave(wb, 'activity-report.xlsx') : XLSX.writeFile(wb, 'activity-report.xlsx'));
+    const RN = ['إيراد', 'مصروف', 'نقد/بنك', 'أصل', 'مجمع إهلاك', 'التزام', 'ملكية', 'شريك', 'مدير', 'عهدة', 'أخرى'], charts = [
+      { type: 'col', title: 'الصافي حسب النوع (مدين − دائن)', name: 'الصافي', cat: 'Summary!$A$5:$A$15', val: 'Summary!$D$5:$D$15', cats: RN, vals: RN.map(r => R.roles[r].dr - R.roles[r].cr), anchor: [5, 2, 13, 19] },
+      { type: 'col', title: 'إجمالي المدين حسب النوع', name: 'مدين', cat: 'Summary!$A$5:$A$15', val: 'Summary!$B$5:$B$15', cats: RN, vals: RN.map(r => R.roles[r].dr), anchor: [5, 20, 13, 37] }];
+    (window.__xlsave ? window.__xlsave(wb, 'activity-report.xlsx', charts) : XLSX.writeFile(wb, 'activity-report.xlsx'));
   }
   function viewAct() {
     const D = data(); if (!D) return '<div class="card"><h3>' + T('🧊 ميزانية مصغرة لنشاط', 'Activity mini balance sheet') + '</h3><p>' + T('ارفع ملف القيود أو اسحبه من دفترة أولًا.', 'Load the journal entries first.') + '</p></div>';
