@@ -77,8 +77,10 @@
     if (d.net_total) out.push({ 'القسم': '', 'الكود': '', 'الاسم': d.net_total.title || 'الصافي', 'المستوى': 0, 'القيمة': d.net_total.value });
     return out;
   }
+  window.__CONNSET = (sub, host, key) => { ST.sub = sub || ''; if (host) ST.host = host; ST._key = key || ''; };
   window.__DAF = { pullJrep: (...a) => pullJrep(...a), pullRep: (...a) => pullRep(...a) };
   async function pull() {
+    if (window.__RHCO && !window.__RHCO.allow()) return H().toast(T('الشركة المحددة غير مفعّلة. فعّلها من الإعدادات أولًا.', 'The selected company is not activated. Activate it in Settings first.'));
     const key = document.getElementById('ckey').value.trim(), sub = ST.sub.trim().replace(/^https?:\/\//, '').replace(/\..*$/, '');
     if (!sub || !key) return H().toast(T('اكتب النطاق الفرعي ومفتاح الـ API', 'Enter the subdomain and API key'));
     ST.busy = true; ST.jrepOk = false; ST.log = []; ST.cors = false; ST.diag = []; ST.payRows = null; ST.maps = { acc: {}, tre: {} }; window.__render();
@@ -140,7 +142,7 @@
     h += '<div class="grid2"><label>' + T('البرنامج', 'Program') + '<select id="cprog"><option value="daftra">Daftra / دفترة</option><option disabled>Odoo, Qoyod, Wafeq, Zoho... (' + T('قريبًا، الآن عبر دليل الربط', 'soon; use the guides tab for now') + ')</option></select></label>';
     h += '<label>' + T('النطاق الفرعي (قبل .daftra.com)', 'Subdomain (before .daftra.com)') + '<input id="csub" value="' + esc(ST.sub) + '" dir="ltr" autocomplete="off"></label>';
     h += '<label>' + T('نطاق الخادم', 'API host') + '<select id="chost"><option value="daftra.com"' + (ST.host === 'daftra.com' ? ' selected' : '') + '>daftra.com</option><option value="daftara.com"' + (ST.host === 'daftara.com' ? ' selected' : '') + '>daftara.com (' + T('كما في الوثائق', 'as in the docs') + ')</option></select></label>';
-    h += '<label>API key<input id="ckey" type="password" dir="ltr" autocomplete="off" spellcheck="false"></label></div>';
+    h += '<label>API key<input id="ckey" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(ST._key || '') + '"></label></div>';
     h += '<details><summary>' + T('مراكز التكلفة: تُكتشف تلقائيًا. (خيار متقدم: اكتب أرقامها يدويًا إن فشل الاكتشاف)', 'Cost centers are discovered automatically. (Advanced: type IDs only if discovery fails)') + '</summary><label>' + T('أرقام مراكز التكلفة (اختياري)', 'Cost-center IDs (optional)') + '<input id="ccids" dir="ltr" placeholder="8,9" style="min-width:160px"></label></details>';
     h += '<div class="hint">' + DAFTRA.map(t => '<label style="margin-inline-end:12px"><input type="checkbox" data-t="' + t.id + '"' + (ST.sel[t.id] ? ' checked' : '') + '> ' + esc(t[en() ? 'en' : 'ar']) + '</label>').join('') + '</div>';
     h += '<button class="btn" id="cgo"' + (ST.busy ? ' disabled' : '') + '>' + (ST.busy ? T('جارٍ السحب...', 'Pulling...') : T('اسحب الكل', 'Pull all')) + '</button>';
