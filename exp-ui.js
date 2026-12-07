@@ -4,7 +4,7 @@
   const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
   const COL = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#17becf', '#bcbd22', '#0b6e4f', '#c2185b', '#7f7f7f'];
   const F = { from: '', to: '' };
-  let TWO = false;
+  let TWO = true; // every report shows both prepared-by names
   const isExp = l => /^[56]/.test(l.code) || (!/^[1-4]/.test(l.code) && /مصروف|مصاريف|تكلفة|expense|cost/i.test(l.acct));
   const isCust = l => /عهد|custody|petty/i.test(l.acct);
   const isPartner = l => !isCust(l) && /شريك|شركاء|partner|owner|مالك/i.test(l.acct); // an account matching both (e.g. "عهدة الشريك") is a custody, counted once
@@ -58,7 +58,7 @@
       p.unexCr = C100(p.cr - p.expP); p.nonExpDr = C100(p.dr - p.expN); p.exp = C100(p.expP - p.expN); p.dr = C100(p.dr); p.cr = C100(p.cr); p.hasOpenEntries = (p.odr + p.ocr) !== 0; p.expP = C100(p.expP); p.expN = C100(p.expN); }));
     D.L = L; D.big.sort((a, b) => Math.abs(b.v) - Math.abs(a.v)); return D;
   }
-  window.__EXPDATA = data;
+  window.__EXPDATA = data; window.__RPFOOT = () => foot();
   const warnBox = D => (D && D.warn && D.warn.length) ? '<div style="margin:8px 0;padding:6px 8px;background:#fff3e0;border:1px solid #ff9800;border-radius:6px;font-size:12px;line-height:1.7">' + D.warn.map(w => '⚠ ' + esc(w)).join('<br>') + '</div>' : '';
   const sorted = o => Object.keys(o).map(k => [k, +o[k] || 0]).sort((a, b) => b[1] - a[1]);
   const pct = (v, t) => t ? (100 * v / t).toFixed(1) + '%' : '0%';
@@ -111,7 +111,7 @@
     const cNeg = cu.filter(x => x[1].close < -0.005 && x[1].odr + x[1].dr === 0);
     h += sec(T('العهد (تقدير)', 'Custodies (estimate)'), cu.length ? tbl(heads(T('العهدة', 'Custody'), T('الخلاصة', 'Verdict')), rowsOf(cu, 'c')) + '<div style="margin-top:6px;font-size:11px;color:#555;line-height:1.7">' + est + ' ' + T('رصيد العهدة موجب = عليه (بحوزته مال للشركة)، سالب = له.', 'Positive custody balance = he owes the company; negative = the company owes him.') + '</div>' + (cNeg.length ? '<div style="margin-top:6px;padding:6px 8px;background:#fff3e0;border:1px solid #ff9800;border-radius:6px;font-size:12px">⚠ ' + T('تنبيه: لا يوجد في القيود المحمّلة أي تسليم (مدين) أو رصيد افتتاحي للعهدة: ' + cNeg.map(x => esc(x[1].name)).join('، ') + '. رصيد "له" صحيح فقط إذا كانت كل القيود محمّلة، فحمّل قيد التسليم أو الفترة السابقة.', 'Note: no issue (debit) or opening entry is loaded for: ' + cNeg.map(x => esc(x[1].name)).join(', ') + '. An "owed to him" balance is only right if all entries are loaded; load the issue entry or the earlier period.') + '</div>' : '') + '<div style="margin-top:8px">' + hbars(cu.map(x => [x[1].name, x[1].close]), 0) + '</div>' : '<div style="color:#777;font-size:12px">' + T('لا توجد حسابات عهد ظاهرة (اسم الحساب يحتوي "عهدة" أو "custody").', 'No custody accounts found (account name containing "عهدة" or "custody").') + '</div>');
     if (D.paidOther) h += '<div style="font-size:12px;margin:6px 0">' + T('مصروفات غير مرتبطة بشريك/عهدة (تقدير): ', 'Expenses not linked to a partner/custody (estimate): ') + '<b>' + fmt(D.paidOther) + '</b></div>';
-    h += sec(T('إجمالي المصروفات لكل حساب (اضغط على الحساب لعرض القيود)', 'Totals per account (click an account to see its entries)'), byAccount(D));
+    h += sec(T('إجمالي المصروفات لكل حساب', 'Totals per account'), byAccount(D));
     h += '<div style="font-size:10px;color:#777;margin-top:10px">' + T('طريقة الحساب: المصروف = بنود حسابات تبدأ بـ 5 أو 6 (أو اسمها مصروف/تكلفة). الشريك = حساب اسمه شريك/مالك. العهدة = حساب اسمه عهدة. المصروف يُنسب للشريك أو العهدة إذا كان في نفس القيد وكان الطرف الدائن. الأرقام من الملفات المحمّلة فقط وفق المعايير الدولية للتقرير المالي (IFRS) كما تنطبق في المملكة (SOCPA).', 'Method: expense = lines of accounts starting with 5 or 6 (or named expense/cost). Partner = account named partner/owner. Custody = account named custody. An expense is credited to a partner or custody when they are the credit side of the same entry. Figures come only from the loaded files, presented under IFRS as endorsed in KSA (SOCPA).') + '</div>' + foot() + '</div>';
     return h;
   }
@@ -141,7 +141,7 @@
     const nb = Math.abs(F2.as.t - F2.li.t - (F2.eq.t + ni)); if (nb > 1) L.push(T('تنبيه: المركز المالي غير متوازن بفرق ' + fmt(nb) + ' لأن القيود المحمّلة للفترة فقط وليست من بداية الدفاتر (بدون أرصدة افتتاحية).', 'Warning: balance sheet differs by ' + fmt(nb) + ' (period entries only, no opening balances).'));
     return sec(T('التحليل المالي (تلقائي من بياناتك)', 'Financial analysis (automatic)'), '<ul style="font-size:13px;line-height:1.9;margin:0;padding-inline-start:20px">' + L.map(x => '<li>' + x + '</li>').join('') + '</ul><div style="font-size:11px;color:#555;margin-top:4px">' + T('تحليل آلي مبني على القيود المحمّلة، راجعه قبل الاعتماد.', 'Automatic analysis from the loaded entries; review before relying on it.') + '</div>');
   }
-  function fullReport(D) { TWO = true; try { return fullReport0(D); } finally { TWO = false; } }
+  function fullReport(D) { TWO = true; try { return fullReport0(D); } finally { TWO = true; } }
   function fullReport0(D) {
     const F2 = fin(D), PR = projects(D), rows = o => sorted(o).map(x => [esc(x[0]), fmt(x[1])]);
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('التقرير الشامل', 'Comprehensive report') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>' + warnBox(D);
@@ -200,7 +200,7 @@
     add('Dashboard', dash, [34, 18, 18, 18, 18]); add('IncomeStatement', inc, [14, 40, 18]); add('BalanceSheet', bs, [36, 18]); add('Projects', pj, [34, 16, 16, 16, 18, 22], 'A1:F' + pj.length);
     add('Partners', pc(D.partners, 'الشريك', -1), [30, 10, 14, 14, 14, 14, 14, 16, 16, 16]); add('Custodies', pc(D.custodies, 'حساب العهدة', 1), [30, 10, 14, 14, 14, 14, 14, 16, 16, 16]);
     add('Data', data, [12, 10, 12, 34, 40, 26, 14, 14, 10, 14, 10, 14], 'A1:L' + last);
-    wb.Workbook = { Views: [{ RTL: true }] }; XLSX.writeFile(wb, 'comprehensive-report.xlsx');
+    wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' }; (window.__xlsave ? window.__xlsave(wb, 'comprehensive-report.xlsx') : XLSX.writeFile(wb, 'comprehensive-report.xlsx'));
   }
   function view() {
     const D = data(); const bar = '<div class="card">' + periodBar() + '<div class="row"><button class="btn" id="ex-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="ex-xl">⬇ Excel</button> ' + photoBtn() + '</div></div>';
@@ -263,11 +263,11 @@
     const rows = [['تقرير الملاحظات (تكرارات مشتبه بها)'], ['من', D.from, 'إلى', D.to], [], hd];
     G.forEach(g => { const r = rows.length + 1; rows.push([g.lab, g.lines.map(l => l.no || ('سطر ' + l.row)).filter((v, i, a) => a.indexOf(v) === i).join(', '), g.date, g.acct, g.ds, g.side, g.amt, g.n, g.lines.map(l => l.row).join(', '), { t: 'n', f: 'G' + r + '*(H' + r + '-1)', v: g.stake }]); });
     const last = rows.length, DT = dupTotals(G);
-    rows.push([], ['المعرّض للتكرار: طرف المدين (كل سطر مرة واحدة)', '', '', '', '', '', '', '', '', DT.dr], ['المعرّض للتكرار: طرف الدائن (كل سطر مرة واحدة)', '', '', '', '', '', '', '', '', DT.cr], ['ملاحظة: تكرارات محتملة وليست أخطاء مؤكدة. المستويات أ/ب/ج مستقلة وقد تتداخل.'], [], ['إعداد: أحمد المغازي']);
+    rows.push([], ['المعرّض للتكرار: طرف المدين (كل سطر مرة واحدة)', '', '', '', '', '', '', '', '', DT.dr], ['المعرّض للتكرار: طرف الدائن (كل سطر مرة واحدة)', '', '', '', '', '', '', '', '', DT.cr], ['ملاحظة: تكرارات محتملة وليست أخطاء مؤكدة. المستويات أ/ب/ج مستقلة وقد تتداخل.'], [], ['إعداد: أحمد المغازي ومحمد اللواتي']);
     const ws = XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = [34, 12, 12, 36, 40, 8, 14, 10, 16, 20].map(x => ({ wch: x }));
     const det = [['النوع', 'القيد', 'التاريخ', 'الحساب', 'البيان', 'مدين', 'دائن', 'سطر الملف', 'المصدر']]; G.forEach(g => g.lines.forEach(l => det.push([g.lab, l.no, l.date, l.code + ' - ' + l.acct, l.ds, +l.dr || 0, +l.cr || 0, l.row || '', l.src || ''])));
-    det.push([], ['إعداد: أحمد المغازي']); const w2 = XLSX.utils.aoa_to_sheet(det); w2['!cols'] = [34, 12, 12, 36, 40, 12, 12, 10, 14].map(x => ({ wch: x }));
-    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Notes'); XLSX.utils.book_append_sheet(wb, w2, 'Lines'); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.writeFile(wb, 'review-notes.xlsx');
+    det.push([], ['إعداد: أحمد المغازي ومحمد اللواتي']); const w2 = XLSX.utils.aoa_to_sheet(det); w2['!cols'] = [34, 12, 12, 36, 40, 12, 12, 10, 14].map(x => ({ wch: x }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Notes'); XLSX.utils.book_append_sheet(wb, w2, 'Lines'); wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' }; (window.__xlsave ? window.__xlsave(wb, 'review-notes.xlsx') : XLSX.writeFile(wb, 'review-notes.xlsx'));
   }
   function viewNotes() {
     const D = data(); if (!D) return '<div class="card"><h3>' + T('🔎 تقرير الملاحظات', '🔎 Review report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
