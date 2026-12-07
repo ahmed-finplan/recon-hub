@@ -118,13 +118,16 @@
   }
 
   // ---- financial statements from merged TB (posting accounts only; ties to the TB parents)
-  function financials(merged) {
+  function financials(merged, opt) {
+    opt = opt || {}; const pdays = +opt.days > 0 ? +opt.days : 365, vatPct = opt.vatPct === undefined || opt.vatPct === null || opt.vatPct === '' ? 15 : +opt.vatPct;
     const rows = merged.t.rows.filter(r => r.posting && r['Yes / No'] === 'Yes');
     const byCode = {}; merged.t.rows.forEach(r => byCode[r['كود الحساب']] = r);
     const sum = f => rows.filter(f).reduce((a, r) => a + r.net, 0);
     const st = pre => sum(r => r['كود الحساب'].startsWith(pre));
     const l2 = nm => sum(r => r['المستوى الثاني'] === nm), l1 = nm => sum(r => r['المستوى الأول'] === nm);
     const tot = { assets: l1('الأصول'), liab: -l1('الخصوم'), equityBook: -l1('حقوق الملكية'), rev: -l1('الإيرادات'), exp: l1('المصروفات') };
+    // a current-year-profit account inside equity plus live P&L rows would count the profit twice (ROE, debt/equity, zakat)
+    const eqCurPL = -rows.filter(r => r['المستوى الأول'] === 'حقوق الملكية' && /ربح\s*(العام|السنة|الفترة)|أرباح\s*(العام|السنة|الفترة)|current year (profit|earnings)|profit for the (year|period)|net income/i.test(String(r['اسم الحساب'] || ''))).reduce((a, r) => a + r.net, 0);
     const revenue = -l2('إيرادات المبيعات'), otherRev = -l2('إيرادات أخرى'), cogs = l2('تكلفة المبيعات');
     const adminExp = l2('مصروفات إدارية وعمومية'), dep = l2('مصروفات الإهلاك'), otherExp = l2('مصروفات أخرى') + l2('مصروفات تشغيلية'), sellExp = l2('مصروفات بيعية وتسويقية');
     // totals come from level 1, so an account whose level 2 is missing or unknown can never fall out of net profit
@@ -155,6 +158,7 @@
     if (!ar) ar = rx(curA, /عميل|عملاء|مدينو|customer|receivable/i, /^12041/).filter(r => r.net > 0 && !/جاري/.test(nm(r))).reduce((a, r) => a + r.net, 0);
     if (!ap) ap = -rx(liabR.filter(r => !/vat|ضريب|wage|salar|رواتب|أجور|اجور|accrued|مستحق/i.test(nm(r))), /مورد|دائنو|supplier|payable/i, /^2211/).reduce((a, r) => a + r.net, 0);
     const ca = bs.assetsCurrent.total, cl = bs.liabCurrent.total;
+    const dblPL = eqCurPL && Math.abs(net) > 0.5; const eqTot = tot.equityBook - (dblPL ? eqCurPL : 0) + net;
     const ratios = {
       'نسبة التداول (Current ratio)': cl ? ca / cl : null,
       'النسبة السريعة (Quick ratio)': cl ? (ca - inv) / cl : null,
@@ -164,13 +168,16 @@
       'هامش صافي الربح %': revenue ? net / revenue * 100 : null,
       'مصروفات التشغيل إلى الإيرادات %': revenue ? opex / revenue * 100 : null,
       'العائد على الأصول ROA %': tot.assets ? net / tot.assets * 100 : null,
-      'العائد على حقوق الملكية ROE %': (tot.equityBook + net) ? net / (tot.equityBook + net) * 100 : null,
-      'إجمالي الخصوم إلى حقوق الملكية': (tot.equityBook + net) ? tot.liab / (tot.equityBook + net) : null,
-      'أيام التحصيل DSO (أرصدة العملاء المدينة / الإيراد شامل الضريبة)': revenue ? ar / (revenue * 1.15) * 365 : null,
-      'أيام السداد DPO (على التكلفة)': cogs ? ap / cogs * 365 : null,
-      'أيام المخزون DIO': cogs ? inv / cogs * 365 : null
+      'العائد على حقوق الملكية ROE %': eqTot ? net / eqTot * 100 : null,
+      'إجمالي الخصوم إلى حقوق الملكية': eqTot ? tot.liab / eqTot : null,
+      'أيام التحصيل DSO (أرصدة العملاء المدينة / الإيراد شامل الضريبة)': revenue ? ar / (revenue * (1 + vatPct / 100)) * pdays : null,
+      'أيام السداد DPO (على التكلفة)': cogs ? ap / cogs * pdays : null,
+      'أيام المخزون DIO': cogs ? inv / cogs * pdays : null
     };
     const sanity = []; const pf = (c, m) => c && sanity.push(m);
+    pf(dblPL, 'حقوق الملكية فيها حساب أرباح العام (' + Math.round(eqCurPL) + ') وفي الميزان حسابات إيرادات ومصروفات حية: خُصم حساب الأرباح من حقوق الملكية في ROE ونسبة الخصوم إلى الملكية والزكاة حتى لا يُعدّ الربح مرتين. راجع.');
+    pf(opt.days === undefined || +opt.days === 365, 'أيام DSO وDPO وDIO محسوبة على ' + pdays + ' يومًا. إن كان الميزان لجزء من السنة فاكتب عدد أيام الفترة في صفحة النسب (وإلا تظهر الأيام أقل من الحقيقة).');
+    pf(vatPct === 15 && revenue > 0, 'DSO يفترض أن كل المبيعات بضريبة ' + vatPct + '% (الإيراد × 1.15). إن كان جزء من مبيعاتك معفى أو صفريًا عدّل نسبة الضريبة الفعلية في صفحة النسب.');
     pf(cl && ca / cl > 20, 'نسبة التداول ' + (ca / cl).toFixed(1) + ' مرتفعة جدًا: الخصوم المتداولة (' + Math.round(cl) + ') صغيرة مقابل الأصول المتداولة (' + Math.round(ca) + '). راجع تصنيف الخصوم وهل مورّدون وعملاء مقدّمون مسجّلون في حسابات مصنفة خطأً، أو أن الدفاتر لا تحمل التزامات فعلًا.');
     pf(!cl, 'لا توجد خصوم متداولة في الميزان: نسب التداول غير قابلة للحساب.');
     pf(!inv && cogs > 0, 'لا يوجد مخزون مصنف رغم وجود تكلفة مبيعات: DIO والنسبة السريعة غير دقيقين.');
@@ -186,7 +193,7 @@
     { const seen = {}, dups = []; merged.t.rows.forEach(r => { const k = [r['كود الحساب'], r['اسم الحساب'], r['مدين (SAR)'], r['دائن (SAR)']].join('|'); if (seen[k] && (r['مدين (SAR)'] || r['دائن (SAR)'])) dups.push(r['كود الحساب'] + ' ' + r['اسم الحساب']); seen[k] = 1; }); if (dups.length) sanity.push('صفوف مكررة بنفس الكود والاسم والمبالغ في الميزان (' + dups.length + '): قد تكون مضافة مرتين. ' + dups.slice(0, 5).join('، ')); }
     { const rd = rows.reduce((a, r) => a + r['مدين (SAR)'], 0), rc = rows.reduce((a, r) => a + r['دائن (SAR)'], 0); if (Math.abs(rd - rc) > 1) sanity.push('الميزان لا يتوازن بعد استبعاد صفوف «No» والصفوف الأب: مدين ' + Math.round(rd) + ' ودائن ' + Math.round(rc) + ' (الفرق ' + Math.round(rd - rc) + '). راجع الصفوف المستبعدة أو المكررة.'); }
     const mgmt = { 'نسبة التداول بعد استبعاد جاري الشركاء': cl ? (ca - partners) / cl : null, 'النسبة السريعة بعد استبعاد جاري الشركاء': cl ? (ca - inv - partners) / cl : null };
-    return { mgmt, sanity, unclassified: { exp: unclExp, rev: unclRev, rows: unclRows }, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, sellExp, opex, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['كود الحساب'].startsWith('4'), -1), cogs: sect('تكلفة المبيعات', r => r['كود الحساب'].startsWith('51'), 1), exp: sect('المصروفات', r => /^5[2-9]/.test(r['كود الحساب']), 1) } };
+    return { pdays, vatPct, eqCurPL, dblPL, eqTot, mgmt, sanity, unclassified: { exp: unclExp, rev: unclRev, rows: unclRows }, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, sellExp, opex, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['كود الحساب'].startsWith('4'), -1), cogs: sect('تكلفة المبيعات', r => r['كود الحساب'].startsWith('51'), 1), exp: sect('المصروفات', r => /^5[2-9]/.test(r['كود الحساب']), 1) } };
   }
 
   // ---- 4. Clients / suppliers
@@ -460,7 +467,7 @@
   function synthMerged(tbP, override) {
     const p = new Pipe('Merge (synthesized chart from trial balance)', 'دمج (دليل حسابات مُولّد من الميزان)', tbP.t); override = override || {}; const NAMED = [], UNCL = []; p.named = NAMED; p.uncl = UNCL;
     p.step('Classify accounts (code digits, else keywords in name/type)', 'Level 2 from first two digits (1x/2x/3x/4x/5x) or EN/AR keywords; unclassified accounts can be assigned manually', t => T(['كود الحساب', 'اسم الحساب', 'مدين (SAR)', 'دائن (SAR)', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'Yes / No'], t.rows.map((r, i) => {
-      const key = r.Code || r.Name; const inf = classifyInfo(r.Name, r.Code, r.Type), l2 = override[key] || inf.cat; if (!override[key] && (inf.src === 'name' || inf.src === 'conflict')) NAMED.push({ code: r.Code || '', name: r.Name, cat: l2, src: inf.src }); if (!l2) UNCL.push({ code: r.Code || '', name: r.Name }); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
+      const key = r.Code || r.Name; const inf = classifyInfo(r.Name, r.Code, r.Type), l2 = override[key] || inf.cat; if (!override[key] && (inf.src === 'name' || inf.src === 'conflict')) NAMED.push({ key, code: r.Code || '', name: r.Name, cat: l2, src: inf.src }); if (!l2) UNCL.push({ code: r.Code || '', name: r.Name }); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
       return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(r.Code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
     })));
     
@@ -475,7 +482,7 @@
         const r = all[i], me = nv(r); if (Math.abs(me) < 0.005) continue;
         const nx = all[i + 1], cr = String(r['كود الحساب']), cn = String(nx['كود الحساب']);
         if (L(nx) <= L(r)) { // codes do not always nest (e.g. 2212 followed by child 241): accept a single child with the same balance when it is not a sibling of this row
-          if (Math.abs(me) >= 5 && cn.slice(0, cr.length - 1) !== cr.slice(0, cr.length - 1) && nx.posting && Math.abs(nv(nx) - me) < 0.01) { r.posting = false; nx.att = true; np++; }
+          if (L(nx) < L(r) && cn[0] === cr[0] && Math.abs(me) >= 5 && cn.slice(0, cr.length - 1) !== cr.slice(0, cr.length - 1) && nx.posting && Math.abs(nv(nx) - me) < 0.01) { r.posting = false; nx.att = true; np++; }
           continue;
         }
         let run = 0; for (let k = i + 1; k < all.length && (L(all[k]) > L(r) || all[k].att); k++) { if (all[k].posting) run += nv(all[k]); if (Math.abs(run - me) < 1 && run !== 0) { r.posting = false; np++; break; } }
@@ -512,14 +519,16 @@
   }
   // ---- Zakat / income tax worksheet (summary-level indirect method; draft)
   function zakatWorksheet(fin, i) {
-    const equity = fin.tot.equityBook, lt = fin.bs.liabLong.total, fixed = fin.bs.assetsFixed.total;
+    const equity = fin.tot.equityBook - (fin.dblPL ? fin.eqCurPL : 0), lt = fin.bs.liabLong.total, fixed = fin.bs.assetsFixed.total;
     const adjProfit = fin.net + (i.addBack || 0); const profitAdd = Math.max(adjProfit, 0);
     const additions = equity + lt + (i.provisions || 0) + (i.otherAdd || 0) + profitAdd;
     const deductions = fixed + (i.otherDed || 0) + (i.priorLoss || 0);
     const raw = additions - deductions; const minBase = profitAdd; const base = Math.max(raw, minBase);
+    const warn = []; if ((i.priorLoss || 0) > 0) warn.push('خسائر سنوات سابقة مخصومة (' + Math.round(i.priorLoss) + '): الخسائر المتراكمة تظهر عادةً سالبة داخل حقوق الملكية فتنخفض بها الوعاء أصلًا، وخصمها مرة ثانية يكرّرها. وقاعدة هيئة الزكاة لخصم الخسائر المرحّلة غير مؤكدة هنا: تحقق من اللائحة أو المحاسب قبل الاعتماد.');
+    if (fin.dblPL) warn.push('حُذف حساب أرباح العام من حقوق الملكية في الوعاء لأن الربح يُضاف مرة منفصلة.');
     const days = i.days || 354; const rate = 0.025 * days / 354; const saudi = (i.saudiPct === undefined ? 100 : i.saudiPct) / 100;
     const zakat = base * rate * saudi; const cit = Math.max(adjProfit, 0) * 0.20 * (1 - saudi);
-    return { equity, lt, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, days, rate, saudi, zakat, cit, total: zakat + cit };
+    return { warn, equity, lt, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
   const api = { BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
