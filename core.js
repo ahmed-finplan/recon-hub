@@ -8,17 +8,25 @@
   function toNum(v) {
     if (v === null || v === undefined || v === '') return null;
     if (typeof v === 'number') return isFinite(v) ? v : null;
-    let s = normDigits(v).trim().replace(/\s/g, '').replace(/[A-Za-zر\.س]{2,}$/g, m => m === '.' ? m : '');
-    s = s.replace(/SAR|SR|ريال|ر\.س/gi, '');
-    let neg = false;
+    let s = normDigits(v).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u061c\u00a0]/g, '').replace(/[\u2212\u2013\u2014\u2010\u2011]/g, '-').trim().replace(/\s/g, '');
+    let neg = false, dr = false, cr = false;
+    if (/(DR|CR)$/i.test(s)) { if (/DR$/i.test(s)) dr = true; else cr = true; s = s.slice(0, -2); }
+    else if (/^(DR|CR)/i.test(s)) { if (/^DR/i.test(s)) dr = true; else cr = true; s = s.slice(2); }
+    s = s.replace(/SAR|SR|ريال|ر\.س/gi, '').replace(/[A-Za-z]{2,}$/g, '');
     if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
-    if (/-$/.test(s)) { neg = true; s = s.slice(0, -1); }
+    if (/-$/.test(s)) { neg = !neg; s = s.slice(0, -1); }
     if (/^-/.test(s)) { neg = !neg; s = s.slice(1); }
-    if (/(CR|DR)$/i.test(s)) { if (/DR$/i.test(s)) neg = !neg; s = s.slice(0, -2); }
-    s = s.replace(/,/g, '');
+    if (/^\+/.test(s)) s = s.slice(1);
+    const hc = s.indexOf(',') >= 0, hd = s.indexOf('.') >= 0;
+    if (hc && hd) { if (s.lastIndexOf(',') > s.lastIndexOf('.')) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); }
+    else if (hc) { if (/^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, ''); else if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.'); else s = s.replace(/,/g, ''); }
+    else if (hd && (s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
     if (!/^\d*\.?\d+$/.test(s) && !/^\d+\.?$/.test(s)) return null;
     const n = parseFloat(s);
-    return isNaN(n) ? null : (neg ? -n : n);
+    if (isNaN(n)) return null;
+    let r = neg ? -n : n;
+    if (dr) r = -r; // DR = debit: negative, CR = credit: positive (same convention as before)
+    return r;
   }
   const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
   function iso(y, m, d) {
@@ -107,7 +115,7 @@
   const r2 = x => Math.round(x * 100) / 100;
   function normalize(ds, map, opt) {
     opt = opt || {};
-    const out = [];
+    const out = []; const skipped = []; Object.defineProperty(out, 'skipped', { value: skipped, enumerable: false });
     ds.rows.forEach((r, i) => {
       const g = k => (map[k] === undefined || map[k] === '' || map[k] === null) ? '' : r[map[k]];
       const date = toDate(g('date'));
@@ -118,8 +126,8 @@
         if (d || c) amt = opt.debitIsIn ? d - c : c - d;
       }
       if (amt === null && map.amount !== undefined && map.amount !== '') { amt = toNum(g('amount')); if (amt !== null && map.type !== undefined && map.type !== '' && !hasDC) { const tv = String(g('type')); const isIn = /دائن|credit|\bcr\b|ايداع|إيداع|deposit|وارد|incoming|received/i.test(tv), isOut = /مدين|debit|\bdr\b|سحب|خصم|withdraw|صادر|outgoing|paid|دفع/i.test(tv); if (isOut && !isIn) amt = -Math.abs(amt); else if (isIn && !isOut) amt = Math.abs(amt); } }
-      if (amt === null || amt === 0) return;
-      if (!date && !opt.allowNoDate) return;
+      if (amt === null || amt === 0) { if (g('debit') !== '' || g('credit') !== '' || g('amount') !== '') skipped.push({ row: i + 1, reason: amt === 0 ? 'zero' : 'amount' }); return; }
+      if (!date && !opt.allowNoDate) { skipped.push({ row: i + 1, reason: 'date' }); return; }
       if (opt.invert) amt = -amt;
       out.push({ i, row: i + 1, date, desc: cellStr(g('desc')), ref: cellStr(g('ref')), amt: r2(amt),
         supplier: cellStr(g('supplier')), cc: cellStr(g('cc')) });
@@ -171,8 +179,8 @@
         let best = -1, bd = 1e9;
         led.forEach((l, j) => {
           if (lm[j] >= 0 || days(b.date, l.date) > o.tolDays) return;
-          const d = Math.abs(l.amt - b.amt);
-          if (d <= o.tolAmt && d < bd) { bd = d; best = j; }
+          const d = Math.abs(Math.round(l.amt * 100) - Math.round(b.amt * 100)) / 100;
+          if (d <= o.tolAmt + 1e-9 && d < bd) { bd = d; best = j; }
         });
         if (best >= 0) add([bi], [best], 'فرق مبلغ بسيط');
       });
