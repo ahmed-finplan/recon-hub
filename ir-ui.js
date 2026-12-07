@@ -271,7 +271,7 @@ async function processFile(F) {
 }
 async function run() {
   await needQr();
-  if (S.running) return; if (!getKey()) { S.msg = 'أضف مفتاح Gemini المجاني من إعدادات المساعد الذكي أولاً.'; ui(); toast(S.msg); return; }
+  if (S.running) return; if (!getKey()) { S.msg = 'أدخل مفتاح الذكاء الاصطناعي المجاني أولاً (الشريط الأصفر أعلى الصفحة).'; ui(); toast(S.msg); if (window.__AIKEYBOX) window.__AIKEYBOX.open(); return; }
   if (!LS('ir_ok') && !window.__IR_FAST) { if (!confirm('تنبيه: الملفات التي ترفعها تُرسل إلى مزوّد الذكاء الاصطناعي (Google) لقراءتها. تأكد أنك مخوّل بذلك. هل تريد المتابعة؟')) return; LS('ir_ok', '1'); }
   S.running = true; S.paused = false; S.msg = ''; ui();
   try {
@@ -279,7 +279,7 @@ async function run() {
       if (S.paused) break; if (F.st !== 'wait') continue;
       try { await processFile(F); } catch (e) {
         if (e instanceof DayLimit) { F.st = 'wait'; F.msg = ''; S.msg = 'انتهى الحد اليومي المجاني للقراءة. النتائج محفوظة. ارفع نفس الملفات لاحقاً (غداً مثلاً) وسيكمل من حيث توقف.'; S.paused = true; break; }
-        if (e instanceof Fatal) { F.st = 'wait'; F.msg = ''; S.msg = e.message === 'badkey' ? 'المفتاح غير صالح. تأكد منه وأعد المحاولة.' : e.message === 'no key' ? 'أضف مفتاح Gemini المجاني أولاً.' : 'تم الإيقاف المؤقت.'; S.paused = true; break; }
+        if (e instanceof Fatal) { F.st = 'wait'; F.msg = ''; S.msg = e.message === 'badkey' ? 'المفتاح غير صالح. تأكد منه وأعد المحاولة.' : e.message === 'no key' ? 'أدخل مفتاح الذكاء الاصطناعي المجاني أولاً (الشريط الأصفر أعلى الصفحة).' : 'تم الإيقاف المؤقت.'; S.paused = true; break; }
         const inv = localParse(F.f, { pages: 0, text: [], qr: [] }); inv.notes.push({ page: 1, field: '', note: 'خطأ أثناء القراءة: ' + (e && e.message) }); validate(inv); F.invs = [inv]; F.st = 'err'; F.msg = 'خطأ غير متوقع';
       }
       dupPass(); renderAll(); renderFiles();
@@ -405,7 +405,7 @@ function onEdit(e) {
 window.addEventListener('change', e => { const t = e.target; if (t && t.id === 'ir-file') { e.stopPropagation(); if (t.files && t.files.length) addFiles(t.files); t.value = ''; } }, true);
 const VIEW = () => `<div class="ir-root" data-noflt="1">
 <div class="ir-card"><h3>قراءة الفواتير وتحليلها</h3>
-<div class="ir-hint">ارفع الفواتير (PDF أو صور) وخذ جدولاً جاهزاً في Excel. تستخدم القراءة الذكية المفتاح المجاني المضاف في المساعد.</div>
+<div class="ir-hint">ارفع الفواتير (PDF أو صور) وخذ جدولاً جاهزاً في Excel. تستخدم القراءة الذكية مفتاح الذكاء الاصطناعي المجاني. <button class="ir-btn" data-aikey="1">🔑 إدخال / تغيير المفتاح</button></div>
 <details><summary>إعدادات اختيارية</summary>
 <div class="ir-row"><label>اسم شركتك أو رقمها الضريبي (لتحديد مبيعات/مشتريات):</label><input id="ir-me" type="text" placeholder="اختياري"></div>
 <div class="ir-row"><label>الفاصل بين كل طلبين (ثانية):</label><input id="ir-gap" type="number" min="1" max="60" value="5" style="width:80px"><span class="ir-hint">زوّده لو ظهرت رسائل حد الاستخدام.</span></div></details>
