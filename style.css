@@ -67,3 +67,4 @@ body.menu-open #ai-keybar{padding-inline-start:266px!important}@media(max-width:
 #ai-keybar,#co-bar,#databar{box-sizing:border-box;max-width:100%;overflow-wrap:anywhere}
 
 @media(max-width:700px){.rp,.card,.fs{max-width:100%;overflow-x:auto}.rp table,.card table{max-width:100%}main{overflow-x:hidden}.row{flex-wrap:wrap}}
+@media(max-width:700px){main{padding-bottom:70px}#ai-keybar{max-height:40vh;overflow:auto}.vatbox{overflow-x:visible}.vatbox table{width:100%;table-layout:fixed}.vatbox th:nth-child(6),.vatbox td:nth-child(6),.vatbox th:nth-child(4),.vatbox td:nth-child(4){display:none}.vatbox th,.vatbox td{padding:4px 3px;font-size:12px;word-break:break-word}.vatbox th:nth-child(1),.vatbox td:nth-child(1){width:8%}.vatbox th:nth-child(2),.vatbox td:nth-child(2){width:34%}.vatbox input{width:100%;min-width:0;box-sizing:border-box;padding:3px;font-size:12px}}
