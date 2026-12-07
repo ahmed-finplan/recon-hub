@@ -14,7 +14,7 @@
   function tbl(headers, rows, o) {
     o = o || {}; const lim = o.limit || 200, numCols = o.num || [];
     let h = '<div class="tbl"><table><thead><tr>' + headers.map(x => '<th>' + esc(x) + '</th>').join('') + '</tr></thead><tbody>';
-    rows.slice(0, lim).forEach(r => { h += '<tr' + (o.rowCls ? ' class="' + o.rowCls(r) + '"' : '') + '>' + r.map((v, j) => { const isN = typeof v === 'number' || numCols.includes(j); return '<td class="' + (isN ? 'n ' : '') + (typeof v === 'number' ? (v < 0 ? 'neg' : '') : '') + '">' + esc(typeof v === 'number' ? fmt(v) : v) + '</td>'; }).join('') + '</tr>'; });
+    rows.slice(0, lim).forEach(r => { h += '<tr' + (o.rowCls ? ' class="' + o.rowCls(r) + '"' : '') + '>' + r.map((v, j) => { const isN = typeof v === 'number' || numCols.includes(j); return '<td class="' + (isN ? 'n ' : '') + (typeof v === 'number' ? (v < 0 ? 'neg' : '') : '') + '">' + esc(typeof v === 'number' ? (Number.isInteger(v) && /رقم|عدد|كود|^\s*#|\bno\b|number|count|\bid\b|سطر الملف/i.test(String(headers[j] || '')) ? String(v) : fmt(v)) : v) + '</td>'; }).join('') + '</tr>'; });
     h += '</tbody></table></div>';
     if (rows.length > lim) h += '<div class="hint">يعرض أول ' + lim + ' صف من ' + rows.length + '. التحميل يحتوي كل الصفوف.</div>';
     if (!rows.length) h += '<div class="hint">لا توجد صفوف.</div>';
