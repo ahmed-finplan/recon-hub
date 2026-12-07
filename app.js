@@ -127,7 +127,7 @@
     $('rmds').onclick = () => { S.ds.splice(S.cur, 1); S.cur = 0; S.recon = null; render(); };
     $('undo').onclick = () => { const u = S.undo.pop(); if (!u || !S.ds[u.i]) return toast('لا يوجد تراجع'); const x = S.ds[u.i]; x.raw = u.raw; x.hdr = u.hdr; rebuild(x); S.cur = u.i; render(); };
     $('dlx').onclick = () => download([['البيانات', [d.headers].concat(d.rows)]], d.name.replace(/[^\w\u0600-\u06FF ]+/g, '_') + '.xlsx');
-    $('dlc').onclick = () => { const csv = '\ufeff' + [d.headers].concat(d.rows).map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'data.csv'; a.click(); };
+    $('dlc').onclick = () => { const csv = '\ufeff' + [d.headers].concat(d.rows).map(r => r.map(v => '"' + String(v).replace(/^([=+\-@\t\r])(?![\d.,]+$)/, "'$1").replace(/"/g, '""') + '"').join(',')).join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'data.csv'; a.click(); };
     $('opcol').onchange = e => S.f.opcol = +e.target.value; $('op').onchange = e => S.f.op = e.target.value;
     $('apply').onclick = () => {
       const j = +$('opcol').value, op = $('op').value, v = $('opval').value; S.f.opcol = j; S.f.op = op; pushUndo();
@@ -309,6 +309,7 @@
       if (bm.date === undefined || lm.date === undefined || (bm.debit === undefined && bm.credit === undefined && bm.amount === undefined) || (lm.debit === undefined && lm.credit === undefined && lm.amount === undefined)) return toast('حدد عمود التاريخ وأعمدة المبلغ في الملفين');
       const bank = C.normalize(bd, bm, { debitIsIn: false }), led = C.normalize(ld, lm, { debitIsIn: $('dir').value === 'in' });
       { const jeI = ld.headers.indexOf('رقم القيد'); led.forEach(l => { const v = jeI >= 0 && ld.rows[l.i] ? ld.rows[l.i][jeI] : ''; l.je = String(v !== '' && v !== undefined && v !== null ? v : l.ref || ''); }); bank.forEach(b => { b.je = (b.ref ? b.ref + ' ' : '') + '(سطر ' + b.row + ')'; }); }
+      S.skip = { b: bank.skipped.length, l: led.skipped.length }; if (S.skip.b || S.skip.l) toast('تنبيه: تم تجاهل ' + S.skip.b + ' سطر من البنك و' + S.skip.l + ' سطر من الدفتر (مبلغ أو تاريخ غير مقروء أو صفر).');
       if (!bank.length || !led.length) return toast('ما لقيت حركات صالحة. راجع الأعمدة وصف العناوين.');
       const dm = (arr, sg) => { const m = {}; arr.forEach(x => { m[x.date] = (m[x.date] || 0) + sg * x.amt; }); return m; };
       const score = (bm, lmp) => { const ks = Object.keys(bm); let ok = 0; ks.forEach(k => { if (Math.abs(bm[k] - (lmp[k] || 0)) < 0.01) ok++; }); return ks.length ? ok / ks.length : 0; };
