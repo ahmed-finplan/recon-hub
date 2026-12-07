@@ -18,9 +18,21 @@
   }
   function ensurePrefix() { const c = coaInfo(); ST.coa = c; if (c) { if (!ST.pcSet && c.cust) ST.pc = c.cust; if (!ST.psSet && c.sup) ST.ps = c.sup; } }
   function jds() { return (H().S.ds || []).find(d => ['التاريخ', 'كود الحساب', 'مدين', 'دائن'].every(h => d.headers.includes(h)) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد'))); }
+  const ARD = x => String(x == null ? '' : x).replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632)).replace(/[\u06F0-\u06F9]/g, c => String(c.charCodeAt(0) - 1776)).replace(/\u066B/g, '.').replace(/[\u066C\u060C]/g, ',');
+  // amount -> integer halalas, once at import (100, "100", 99.99999999 all give 10000)
+  const cents = x => { if (typeof x === 'number') return isFinite(x) ? Math.round(x * 100 + (x < 0 ? -1e-7 : 1e-7)) : 0; let t = ARD(x).trim(), neg = /^\(.*\)$/.test(t) || /-\s*$/.test(t); t = t.replace(/[^0-9.\-]/g, ''); const v = parseFloat(t); return isFinite(v) ? Math.round((neg && v > 0 ? -v : v) * 100 + (v < 0 ? -1e-7 : 1e-7)) : 0; };
+  const META = { blankNo: 0, badDates: 0, noCur: false, n: 0 };
   function lines() {
-    const d = jds(); if (!d) return null; const hx = n => d.headers.indexOf(n);
-    return d.rows.map((r, i) => ({ row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '') : '', date: dt(r[hx('التاريخ')]), no: hx('رقم القيد') >= 0 ? String(r[hx('رقم القيد')]) : '', ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || ''), code: String(r[hx('كود الحساب')] || ''), acct: hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '') : '', dr: num(r[hx('مدين')]), cr: num(r[hx('دائن')]), cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '' })).filter(l => l.date);
+    const d = jds(); if (!d) return null; const hx = n => d.headers.indexOf(n), hf = a => { for (let i = 0; i < a.length; i++) { const j = hx(a[i]); if (j >= 0) return j; } return -1; };
+    const iId = hf(['معرف القيد', 'معرّف القيد', 'الرقم التسلسلي', 'journal_id', 'id', 'ID']), iTy = hf(['نوع القيد', 'نوع المصدر', 'المصدر', 'النوع']), iBr = hf(['الفرع', 'branch']);
+    META.noCur = hx('العملة') < 0 && hx('Currency') < 0; META.blankNo = 0; META.badDates = 0;
+    const out = d.rows.map((r, i) => {
+      const date = dt(r[hx('التاريخ')]); const no = hx('رقم القيد') >= 0 ? String(r[hx('رقم القيد')] == null ? '' : r[hx('رقم القيد')]).trim() : '';
+      const drc = cents(r[hx('مدين')]), crc = cents(r[hx('دائن')]);
+      const ek = iId >= 0 && String(r[iId] || '').trim() ? 'id|' + String(r[iId]).trim() : no ? [iTy >= 0 ? String(r[iTy] || '').trim() : '', iBr >= 0 ? String(r[iBr] || '').trim() : '', String(date).slice(0, 4), no].join('|') : '';
+      return { row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), code: String(r[hx('كود الحساب')] || '').trim(), acct: hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '').trim() : '', drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '' };
+    }).filter(l => { if (!l.date) return false; if (!/^\d{4}-\d{2}-\d{2}$/.test(l.date)) { META.badDates++; return false; } return true; });
+    out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; return out;
   }
   const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
   // FIFO ageing of open items: open side = debits for customers, credits for suppliers
@@ -30,16 +42,16 @@
   }
   function build() {
     const L = lines(); if (!L) return null; const cust = ST.kind !== 'sup'; const pre = cust ? ST.pc : ST.ps;
-    const ccE = {}; L.forEach(l => { if (l.cc && l.no) (ccE[l.no] = ccE[l.no] || new Set()).add(l.cc); });
-    const effCc = l => l.cc || (l.no && ccE[l.no] ? [...ccE[l.no]].join(' + ') : '');
+    const ccE = {}; L.forEach(l => { if (l.cc && l.ek) (ccE[l.ek] = ccE[l.ek] || new Set()).add(l.cc); });
+    const effCc = l => l.cc || (l.ek && ccE[l.ek] ? [...ccE[l.ek]].join(' + ') : '');
     const dates = L.map(l => l.date).sort(); const from = ST.from || '', to = ST.to || dates[dates.length - 1], asOf = to;
     const by = {}; L.filter(l => l.code.startsWith(pre)).forEach(l => { (by[l.code + ' - ' + l.acct] = by[l.code + ' - ' + l.acct] || []).push(l); });
-    const byEntry = {}; L.forEach(l => { if (l.no) (byEntry[l.no] = byEntry[l.no] || []).push(l); });
+    const byEntry = {}; L.forEach(l => { if (l.ek) (byEntry[l.ek] = byEntry[l.ek] || []).push(l); });
     const rows = Object.keys(by).sort().map(k => {
       const all = by[k].filter(l => l.date <= to), per = all.filter(l => !from || l.date >= from); const sg = l => cust ? l.dr - l.cr : l.cr - l.dr;
       const open = from ? all.filter(l => l.date < from).reduce((t, l) => t + sg(l), 0) : 0, dr = per.reduce((t, l) => t + l.dr, 0), cr = per.reduce((t, l) => t + l.cr, 0), close = all.reduce((t, l) => t + sg(l), 0);
       const ag = ageing(all, asOf, cust), ccs = [...new Set(per.map(effCc).filter(Boolean).flatMap(x => x.split(' + ')))];
-      let rev = 0; const seen = new Set(); per.forEach(l => { if (l.no && !seen.has(l.no)) { seen.add(l.no); rev += (byEntry[l.no] || []).filter(x => /^4/.test(x.code)).reduce((t, x) => t + (x.cr - x.dr), 0); } });
+      let rev = 0; const seen = new Set(); per.forEach(l => { if (l.ek && !seen.has(l.ek)) { seen.add(l.ek); rev += (byEntry[l.ek] || []).filter(x => /^4/.test(x.code)).reduce((t, x) => t + (x.cr - x.dr), 0); } });
       return { key: k, lines: per, all, open: R2(open), dr: R2(dr), cr: R2(cr), close: R2(close), ag, over60: R2(ag[2] + ag[3]), ccs, rev: R2(rev), last: all.length ? all[all.length - 1].date : '' };
     });
     return { L, rows, cust, from, to, effCc, byEntry };
@@ -104,7 +116,7 @@
     if ($('jx')) $('jx').onclick = exportX;
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__JSTCOA = () => { ensurePrefix(); return ST.coa ? { cust: ST.coa.cust, sup: ST.coa.sup, acc: ST.coa.acc, parents: ST.coa.parents } : null; }; window.__STMT = { lines, build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
+  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__STMTMETA = META; window.__JSTCOA = () => { ensurePrefix(); return ST.coa ? { cust: ST.coa.cust, sup: ST.coa.sup, acc: ST.coa.acc, parents: ST.coa.parents } : null; }; window.__STMT = { lines, build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
   // ---- Daftra trial balance (pulled) vs balances computed from the journal lines
   const TC = { to: '', all: false };
   function tbcView() {
@@ -140,7 +152,7 @@
     const today = new Date().toISOString().slice(0, 10);
     const rows = C.rows.map(r => {
       const c = CS[r.key] || {}, ccs = [...new Set(r.ccs.concat(c.ccs || []))].filter(x => !(c.hide || []).includes(x));
-      const inv = r.all.filter(l => l.dr > 0).map(l => ({ date: l.date, no: l.no, ds: l.ds, gross: R2(l.dr), ex: R2((C.byEntry[l.no] || []).filter(x => /^4/.test(x.code)).reduce((t, x) => t + (x.cr - x.dr), 0)), cc: C.effCc(l) }));
+      const inv = r.all.filter(l => l.dr > 0).map(l => ({ date: l.date, no: l.no, ds: l.ds, gross: R2(l.dr), ex: R2((C.byEntry[l.ek] || []).filter(x => /^4/.test(x.code)).reduce((t, x) => t + (x.cr - x.dr), 0)), cc: C.effCc(l) }));
       const seenE = new Set(); inv.forEach(i => { if (i.no && seenE.has(i.no)) i.ex = 0; seenE.add(i.no); });
       const billed = sm(inv, i => i.gross), billedEx = sm(inv, i => i.ex) > 0 ? sm(inv, i => i.ex) : billed, exFromRev = sm(inv, i => i.ex) > 0;
       const pays = r.all.filter(l => l.cr > 0).map(l => ({ date: l.date, no: l.no, ds: l.ds, amt: R2(l.cr) })), collected = sm(pays, p => p.amt);
@@ -207,7 +219,7 @@
       if (cust) { // costs of the cost centers linked to this customer
         D.L.forEach(l => { const e = D.effCc(l); if (!e) return; const hit = e.split(' + ').filter(x => ccSet.has(x)); if (hit.length) addL(l, hit.join(' + ')); });
       } else { // costs inside the supplier's own entries
-        const seen = new Set(); r.lines.forEach(sl => { if (!sl.no || seen.has(sl.no)) return; seen.add(sl.no); (D.byEntry[sl.no] || []).forEach(l => addL(l, D.effCc(l))); });
+        const seen = new Set(); r.lines.forEach(sl => { if (!sl.ek || seen.has(sl.ek)) return; seen.add(sl.ek); (D.byEntry[sl.ek] || []).forEach(l => addL(l, D.effCc(l))); });
       }
       return { key: r.key, ccs: [...ccSet], close: r.close, items, total: R2(total), nItems: Object.keys(items).length };
     }).filter(x => x.nItems || x.ccs.length || Math.abs(x.close) > 0.005);
