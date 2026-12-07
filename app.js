@@ -510,8 +510,10 @@
   // ------------------------------------------------------------ router
   function render() {
     const MENU = window.EXT && EXT.menu; const VIS = MENU ? MENU.map(m => [m[0], I18N.en() ? m[2] : m[1]]) : TABS;
-    $('tabs').innerHTML = VIS.map(t => '<button data-t="' + t[0] + '" class="' + (S.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('');
-    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; render(); });
+    const cur = S.tab === 'acct' && window.__ACCT ? 'acct:' + window.__ACCT.sub : S.tab;
+    const hasSub = VIS.some(t => t[0] === cur);
+    $('tabs').innerHTML = VIS.map(t => t[0] === '#' ? '<span class="mgrp">' + t[1] + '</span>' : '<button data-t="' + t[0] + '" class="' + ((hasSub ? cur : S.tab) === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('');
+    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; render(); });
     const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab] || (window.EXT && EXT.views[S.tab]);
     $('view').innerHTML = v();
     ({ files: bindFiles, recon: bindRecon, cmp: bindCmp, api: bindApi, bi: bindBI }[S.tab] || (window.EXT && EXT.binds[S.tab]) || (() => { }))();
