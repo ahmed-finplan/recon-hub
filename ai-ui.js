@@ -6,21 +6,53 @@
   const GK = 'rh_gem_v1'; const cid = () => (co() || { id: '_none' }).id;
   let gs = {}; try { gs = JSON.parse(sessionStorage.getItem(GK) || '{}'); } catch (e) { }
   let gl = {}; try { gl = JSON.parse(localStorage.getItem(GK) || '{}'); } catch (e) { }
-  const gkey = () => gs[cid()] || gl[cid()] || '';
+  const PV = [['gemini', 'Gemini (Google)', 'https://aistudio.google.com/apikey'], ['groq', 'Groq', 'https://console.groq.com/keys'], ['openrouter', 'OpenRouter (free models)', 'https://openrouter.ai/keys'], ['mistral', 'Mistral', 'https://console.mistral.ai/api-keys']];
+  const kk = p => p === 'gemini' ? cid() : cid() + '|' + p;
+  const pkey = p => gs[kk(p)] || gl[kk(p)] || '';
+  const setPKey = (p, k, rem) => { if (k) gs[kk(p)] = k; else delete gs[kk(p)]; try { sessionStorage.setItem(GK, JSON.stringify(gs)); } catch (e) { } if (rem && k) gl[kk(p)] = k; else delete gl[kk(p)]; try { localStorage.setItem(GK, JSON.stringify(gl)); } catch (e) { } };
+  const gkey = () => pkey('gemini');
   const setKey = (k, rem) => { gs[cid()] = k; try { sessionStorage.setItem(GK, JSON.stringify(gs)); } catch (e) { } if (rem) gl[cid()] = k; else delete gl[cid()]; try { localStorage.setItem(GK, JSON.stringify(gl)); } catch (e) { } };
   const LOG = []; let pending = null, busy = false;
   const live = () => { const c = co(); return !!(c && c.activated && c.key && c.sub); };
   const say = (who, html) => { LOG.push({ who, html }); window.__render(); setTimeout(() => { const b = $('ai-log'); if (b) b.scrollTop = b.scrollHeight; }, 0); };
 
   // ---- command understanding: Gemini (free tier) when a key exists, otherwise simple built-in rules
-  const SYS = 'You turn a user request about an accounting system into ONE JSON command. Reply with JSON only. Schemas: {"action":"get_statement","kind":"customer|supplier","name":"..."} | {"action":"add_supplier","business_name":"...","email":"","phone":""} | {"action":"add_invoice","customer":"...","date":"YYYY-MM-DD","items":[{"description":"...","qty":1,"unit_price":0}],"vat_percent":15} | {"action":"unknown","reason":"..."}. Never invent amounts, names or dates that the user did not say; leave them empty instead. Arabic and English input are both allowed.';
+  const SYS = 'You turn a user request about an accounting system into ONE JSON command. Reply with JSON only. Schemas: {"action":"get_statement","kind":"customer|supplier","name":"..."} | {"action":"add_supplier","business_name":"...","email":"","phone":""} | {"action":"add_invoice","customer":"...","date":"YYYY-MM-DD","items":[{"description":"...","qty":1,"unit_price":0}],"vat_percent":15} | {"action":"open_page","page":"customer_statement|supplier_statement|account_statement|reconciliation|sales|dashboard|financial_reports|feasibility|contracts|settings"} | {"action":"unknown","reason":"..."}. Use open_page when the user asks to make, show or open a report or screen without naming one customer or supplier (for example "make my account statement" = account_statement). Never invent amounts, names or dates that the user did not say; leave them empty instead. Arabic and English input are both allowed.';
+  const GM = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3-flash-preview'];
+  const why = (st, msg) => { const m = String(msg || '').slice(0, 160); return st === 400 ? T('المفتاح غير صالح أو الطلب خاطئ', 'The key is invalid or the request is wrong') + ' (400)' : st === 401 || st === 403 ? T('المفتاح مرفوض أو مقيّد (تأكد أنه مفتاح Gemini من Google AI Studio وغير مقيّد بموقع آخر)', 'The key was rejected or restricted (use a Gemini key from Google AI Studio, not restricted to another site)') + ' (' + st + ')' : st === 404 ? T('اسم النموذج غير متاح لمفتاحك', 'The model name is not available for your key') + ' (404)' : st === 429 ? T('تجاوزت حد الاستخدام المجاني. انتظر دقيقة أو حتى الغد', 'Free usage limit reached. Wait a minute or until tomorrow') + ' (429)' : T('خطأ من Gemini', 'Gemini error') + ' (' + st + ')'; };
+  async function listModels() { try { const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100', { headers: { 'x-goog-api-key': gkey() } }); if (!r.ok) return []; const j = await r.json(); return (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /flash/i.test(m.name) && !/tts|image|live|audio|omni|embed/i.test(m.name)).map(m => m.name.replace(/^models\//, '')); } catch (e) { return []; } }
   async function gemini(text) {
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': gkey() }, body: JSON.stringify({ systemInstruction: { parts: [{ text: SYS }] }, contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } }) });
-    if (!r.ok) throw new Error('Gemini ' + r.status);
+    const call = async model => fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': gkey() }, body: JSON.stringify({ systemInstruction: { parts: [{ text: SYS }] }, contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } }) });
+    let tried = [], model = sessionStorage.getItem('rh_gem_model') || GM[0], r, last = 0;
+    const order = [model].concat(GM.filter(x => x !== model));
+    for (let i = 0; i < order.length; i++) { r = await call(order[i]); last = r.status; tried.push(order[i]); if (r.ok) { model = order[i]; break; } if (r.status !== 404 && r.status !== 429) break; }
+    if (!r.ok && last === 404) { const L = (await listModels()).filter(x => !tried.includes(x)).slice(0, 3); for (const m of L) { r = await call(m); last = r.status; if (r.ok) { model = m; break; } } }
+    if (!r.ok) { let msg = ''; try { msg = (await r.json()).error.message; } catch (e) { } const er = new Error(why(last, msg)); er.plain = true; throw er; }
+    try { sessionStorage.setItem('rh_gem_model', model); } catch (e) { }
     const j = await r.json(); const t = j.candidates && j.candidates[0] && j.candidates[0].content.parts.map(p => p.text).join(''); return JSON.parse(t);
+  }
+  const PG = { customer_statement: 'pinc', supplier_statement: 'pins', account_statement: 'acs', reconciliation: 'recon', sales: 'sales', dashboard: 'pindb', financial_reports: 'acct', feasibility: 'feas', contracts: 'pinct', settings: 'settings' };
+  const PN = { customer_statement: ['كشف حساب العملاء', 'Customer statements'], supplier_statement: ['كشف حساب الموردين', 'Supplier statements'], account_statement: ['كشوف الحسابات', 'Account statements'], reconciliation: ['مطابقة الحسابات', 'Account reconciliation'], sales: ['تحليل المبيعات', 'Sales analysis'], dashboard: ['لوحة التحكم', 'Dashboard'], financial_reports: ['المحاسبة والتقارير', 'Accounting and reports'], feasibility: ['دراسة الجدوى', 'Feasibility study'], contracts: ['العقود', 'Contracts'], settings: ['الإعدادات', 'Settings'] };
+  // other free-tier providers (OpenAI-compatible APIs); the model is discovered from the provider's own model list
+  const OA = { groq: { base: 'https://api.groq.com/openai/v1', pref: [/gpt-oss-20b|gpt-oss-120b/, /llama-3\.3-70b/, /llama/] }, openrouter: { base: 'https://openrouter.ai/api/v1', pref: [/llama.*:free$/, /(qwen|gemma|mistral).*:free$/, /:free$/] }, mistral: { base: 'https://api.mistral.ai/v1', pref: [/mistral-small-latest/, /mistral-small/, /ministral/] } };
+  async function openai(pv, text) {
+    const o = OA[pv], H0 = { Authorization: 'Bearer ' + pkey(pv) };
+    let model = sessionStorage.getItem('rh_m_' + pv);
+    if (!model) { const r = await fetch(o.base + '/models', { headers: H0 }); if (!r.ok) { const er = new Error(why2(pv, r.status)); throw er; } const ids = ((await r.json()).data || []).map(m => m.id).filter(i => !/whisper|tts|guard|embed|moderation|vision|image|audio|ocr/i.test(i)); for (const rx of o.pref) { model = ids.find(i => rx.test(i)); if (model) break; } if (!model) throw new Error(T('لا يوجد نموذج مناسب في حسابك', 'No suitable model on your account')); }
+    const r = await fetch(o.base + '/chat/completions', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, H0), body: JSON.stringify({ model, temperature: 0, messages: [{ role: 'system', content: SYS }, { role: 'user', content: text }], response_format: pv === 'openrouter' ? undefined : { type: 'json_object' } }) });
+    if (!r.ok) { sessionStorage.removeItem('rh_m_' + pv); throw new Error(why2(pv, r.status)); }
+    try { sessionStorage.setItem('rh_m_' + pv, model); } catch (e) { }
+    const t = (await r.json()).choices[0].message.content; const m = String(t).match(/\{[\s\S]*\}/); return JSON.parse(m ? m[0] : t);
+  }
+  const why2 = (pv, st) => pv + ': ' + why(st, '');
+  async function askAI(text) {
+    const errs = [];
+    for (const [pv] of PV) { if (!pkey(pv)) continue; try { return pv === 'gemini' ? await gemini(text) : await openai(pv, text); } catch (e) { errs.push((pv === 'gemini' ? 'Gemini: ' : '') + e.message); } }
+    const er = new Error(errs.join(' | ')); throw er;
   }
   function rules(text) {
     const t = text.trim(); let m;
+    if (/^(?:افتح|اعرض|open|show|make|اعمل|اعمل لي|اريد|أريد)(?:\s|$)/i.test(t) || /كشف حسابي|account statement/i.test(t)) { const k = /مبيعات|sales/i.test(t) ? 'sales' : /جدوى|feasib/i.test(t) ? 'feasibility' : /مطابق|reconcil/i.test(t) ? 'reconciliation' : /لوحة|dashboard/i.test(t) ? 'dashboard' : /عقود|contract/i.test(t) ? 'contracts' : /ميزانية|قوائم|تقارير|financial|balance sheet|income/i.test(t) ? 'financial_reports' : /مورد|supplier/i.test(t) ? 'supplier_statement' : /عميل|customer/i.test(t) && !/كشف حسابي/.test(t) ? 'customer_statement' : /كشف|statement/i.test(t) ? 'account_statement' : ''; if (k && !/(?:كشف(?: حساب)?|statement of)\s+(?:العميل|المورد|عميل|مورد|customer|supplier)\s+\S+/i.test(t)) return { action: 'open_page', page: k }; }
     if ((m = t.match(/(?:كشف(?: حساب)?|statement(?: of| for)?)\s+(?:(?:العميل|عميل|customer|client)\s+)?(?:(?:المورد|مورد|supplier|vendor)\s+)?(.+)/i))) { const sup = /مورد|المورد|supplier|vendor/i.test(t); return { action: 'get_statement', kind: sup ? 'supplier' : 'customer', name: m[1].trim() }; }
     if ((m = t.match(/(?:add|create|new)\s+(?:a\s+)?supplier\s+(.+)|(?:أضف|اضف|إضافة|سجل)\s+مورد(?:ا)?\s+(.+)/i))) return { action: 'add_supplier', business_name: (m[1] || m[2]).trim(), email: '', phone: '' };
     if (/invoice|فاتورة/i.test(t)) return { action: 'unknown', reason: 'invoice needs the Gemini key to read the details' };
@@ -61,22 +93,22 @@
   }
   async function run(text) {
     if (busy) return; busy = true; pending = null; say('me', esc(text));
-    let cmd; try { cmd = gkey() ? await gemini(text) : rules(text); } catch (e) { say('bot', T('تعذر استخدام Gemini (' + esc(e.message) + '). جرّبت القواعد البسيطة.', 'Gemini failed (' + esc(e.message) + '). Using simple rules.')); cmd = rules(text); }
+    let cmd; try { cmd = PV.some(x => pkey(x[0])) ? await askAI(text) : rules(text); } catch (e) { say('bot', T('تعذر استخدام الذكاء الاصطناعي: ', 'AI failed: ') + esc(e.message) + T('. استخدمت الأوامر المحلية البسيطة بدلًا منه.', '. Using the simple local commands instead.')); cmd = rules(text); }
     busy = false;
-    if (cmd.action === 'get_statement') statement(cmd); else if (cmd.action === 'add_supplier' || cmd.action === 'add_invoice') preview(cmd);
+    if (cmd.action === 'open_page' && PG[cmd.page]) { H().S.tab = PG[cmd.page]; window.__render(); window.scrollTo(0, 0); H().toast(T('فتحت: ' + PN[cmd.page][0], 'Opened: ' + PN[cmd.page][1])); } else if (cmd.action === 'get_statement') statement(cmd); else if (cmd.action === 'add_supplier' || cmd.action === 'add_invoice') preview(cmd);
     else say('bot', T('لم أفهم الطلب. جرّب: "كشف حساب العميل ..." أو "أضف مورد ...".', 'I did not get that. Try: "statement of customer ..." or "add supplier ...".'));
   }
   function view() {
     const c = co(), mode = live() ? '<span style="color:#b91c1c">' + T('🔴 حقيقي: الكتابة تذهب إلى Daftra بعد تأكيدك', 'LIVE: writes go to Daftra after your confirmation') + '</span>' : '<span style="color:#475569">' + T('⚪ وضع تجريبي: لا شيء يُرسل إلى Daftra', 'SAMPLE mode: nothing is sent to Daftra') + '</span>';
     return '<div class="card"><h3>' + T('المساعد الذكي (Gemini المجاني)', 'AI assistant (free Gemini)') + '</h3><p class="muted">' + T('اكتب أمرًا بالعربي أو الإنجليزي: "كشف حساب العميل ...", "أضف مورد ...", أو فاتورة بتفاصيلها. القراءة تتم مباشرة، وكل كتابة تظهر لك معاينة وتنتظر تأكيدك. المفاتيح تبقى في متصفحك فقط. بدون مفتاح Gemini تعمل أوامر بسيطة فقط. تنبيه: مع مفتاح Gemini المجاني يُرسل النص الذي تكتبه إلى Google، فلا تكتب بيانات عملاء حقيقية دون موافقتك.', 'Type a command in Arabic or English: "statement of customer ...", "add supplier ...", or an invoice with its details. Reads run directly; every write shows a preview and waits for your confirmation. Keys stay in this browser only. Without a Gemini key only simple commands work. Note: with the free Gemini key the text you type is sent to Google, so do not type real client data unless you accept that.') + '</p><div>' + mode + (c ? ' · ' + esc(c.name || '') : '') + '</div>' +
-      '<div style="margin:8px 0"><label>Gemini API key <input id="ai-key" type="password" autocomplete="off" value="' + esc(gkey()) + '" style="min-width:260px"></label> <label><input type="checkbox" id="ai-rem"' + (gl[cid()] ? ' checked' : '') + '> ' + T('تذكّر على هذا الجهاز', 'Remember on this device') + '</label> <button id="ai-save">' + T('حفظ', 'Save') + '</button></div>' +
+      '<div style="margin:8px 0">' + PV.map(x => '<div><label>' + x[1] + ' API key <input data-pk="' + x[0] + '" type="password" autocomplete="off" value="' + esc(pkey(x[0])) + '" style="min-width:240px"></label> <a href="' + x[2] + '" target="_blank" rel="noopener noreferrer">' + T('احصل على مفتاح مجاني', 'Get a free key') + '</a></div>').join('') + '<label><input type="checkbox" id="ai-rem"' + (gl[cid()] ? ' checked' : '') + '> ' + T('تذكّر المفاتيح على هذا الجهاز', 'Remember keys on this device') + '</label> <button id="ai-save">' + T('حفظ', 'Save') + '</button><div class="muted"><small>' + T('الترتيب: Gemini ثم Groq ثم OpenRouter ثم Mistral. أول مزوّد يعمل يُستخدم، وإن فشلوا كلهم تعمل الأوامر المحلية البسيطة. Claude وChatGPT ليس لهما API مجاني، لذلك غير مضافين.', 'Order: Gemini, then Groq, then OpenRouter, then Mistral. The first provider that works is used; if all fail the simple local commands run. Claude and ChatGPT have no free API, so they are not included.') + '</small></div></div>' +
       '<div id="ai-log" style="border:1px solid #cbd5e1;border-radius:8px;padding:8px;max-height:420px;min-height:120px;overflow:auto;background:#fff">' + (LOG.length ? LOG.map(m => '<div style="margin:6px 0;' + (m.who === 'me' ? 'background:#eef2ff;' : 'background:#f8fafc;') + 'padding:6px 8px;border-radius:6px">' + m.html + '</div>').join('') : '<small>' + T('لا رسائل بعد.', 'No messages yet.') + '</small>') + '</div>' +
       '<div style="display:flex;gap:6px;margin-top:8px"><input id="ai-in" style="flex:1" placeholder="' + T('اكتب أمرك هنا...', 'Type your command here...') + '"><button class="btn" id="ai-send">' + T('إرسال', 'Send') + '</button></div></div>';
   }
   function bind() {
     const go = () => { const v = $('ai-in').value.trim(); if (v) run(v); };
     if ($('ai-send')) $('ai-send').onclick = go; if ($('ai-in')) $('ai-in').onkeydown = e => { if (e.key === 'Enter') go(); };
-    if ($('ai-save')) $('ai-save').onclick = () => { setKey($('ai-key').value.trim(), $('ai-rem').checked); H().toast(T('تم الحفظ', 'Saved')); };
+    if ($('ai-save')) $('ai-save').onclick = () => { document.querySelectorAll('[data-pk]').forEach(i => setPKey(i.dataset.pk, i.value.trim(), $('ai-rem').checked)); ['gemini', 'groq', 'openrouter', 'mistral'].forEach(x => sessionStorage.removeItem('rh_m_' + x)); sessionStorage.removeItem('rh_gem_model'); H().toast(T('تم الحفظ', 'Saved')); };
     if ($('ai-ok')) $('ai-ok').onclick = confirmSend; if ($('ai-no')) $('ai-no').onclick = () => { pending = null; say('bot', T('أُلغي. لم يُرسل شيء.', 'Cancelled. Nothing was sent.')); };
   }
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
