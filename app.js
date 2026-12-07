@@ -3,7 +3,7 @@
   const C = window.Core;
   const $ = id => document.getElementById(id);
   const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const fmt = n => (n === null || n === undefined || n === '') ? '' : Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmt = n => (n === null || n === undefined || n === '') ? '' : (Math.abs(Number(n)) < 0.005 ? 0 : Number(n)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const S = { tab: 'home', ds: [], cur: 0, undo: [], recon: null, rsub: 'matched', cmp: null, f: {} };
   const TABS = [['files', '١. الملفات وتجهيز البيانات'], ['recon', '٢. مطابقة الحسابات'], ['cmp', '٣. فروقات التقارير'], ['sup', '٤. الموردين ومراكز التكلفة'], ['dash', '٥. لوحة وتحليل مالي'], ['api', '٦. الربط (API / Power BI / Odoo / دفترة)'], ['bi', '٧. Power BI']];
 
