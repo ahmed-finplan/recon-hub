@@ -37,7 +37,7 @@
   // every existing drop zone / file input in the app routes through the same store
   const route = (e, files) => { e.preventDefault(); e.stopImmediatePropagation(); intake([...files]); };
   document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('.drop,.dz'); if (z && z.id !== 'gdrop' && e.dataTransfer && e.dataTransfer.files.length) route(e, e.dataTransfer.files); }, true);
-  document.addEventListener('change', e => { const t = e.target; if (t && t.type === 'file' && t.id !== 'gfi' && t.files && t.files.length) { route(e, t.files); t.value = ''; } }, true);
+  document.addEventListener('change', e => { const t = e.target; if (t && t.type === 'file' && t.id !== 'gfi' && t.id !== 'ai-doc' && t.files && t.files.length) { route(e, t.files); t.value = ''; } }, true);
   const orig = window.__render; window.__render = function () { orig(); if (!document.getElementById('gdrop')) paint(); else { const ch = bar.querySelector('.chips'); } };
   paint();
   const lb = document.getElementById('lang'); if (lb) lb.addEventListener('click', () => setTimeout(paint, 0));
