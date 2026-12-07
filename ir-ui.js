@@ -273,7 +273,7 @@ async function processFile(F) {
 async function run() {
   await needQr();
   if (S.running) return; if (!getKey()) { S.msg = 'أدخل مفتاح الذكاء الاصطناعي المجاني أولاً (الشريط الأصفر أعلى الصفحة).'; ui(); toast(S.msg); if (window.__AIKEYBOX) window.__AIKEYBOX.open(); return; }
-  if (!LS('ir_ok') && !window.__IR_FAST) { if (!confirm('تنبيه: الملفات التي ترفعها تُرسل إلى مزوّد الذكاء الاصطناعي (Google) لقراءتها. تأكد أنك مخوّل بذلك. هل تريد المتابعة؟')) return; LS('ir_ok', '1'); }
+  if (!LS('ir_ok') && !window.__IR_FAST) { if (!confirm('تنبيه: الملفات التي ترفعها تُرسل إلى مزوّد (أو مزوّدي) الذكاء الاصطناعي الذين أدخلت مفاتيحهم (مثل Google أو Groq أو OpenAI أو Anthropic) لقراءتها. تأكد أنك مخوّل بذلك. هل تريد المتابعة؟')) { S.msg = 'تم الإلغاء: لم تبدأ القراءة لأنك لم توافق على إرسال الملفات إلى مزوّد الذكاء الاصطناعي. اضغط «ابدأ القراءة» وأكّد للمتابعة.'; ui(); toast(S.msg); return; } LS('ir_ok', '1'); }
   S.running = true; S.paused = false; S.msg = ''; ui();
   try {
     for (const F of S.files) {
