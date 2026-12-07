@@ -351,7 +351,7 @@
     return sec(T('فحص الأصول الثابتة والإهلاك', 'Fixed assets and depreciation check'), b + '<div style="font-size:11px;color:#555;margin-top:6px;line-height:1.7">' + T('الفحص يعتمد على أسماء الحسابات والبيان داخل الفترة المحمّلة فقط. هذه تنبيهات للمراجعة وليست أخطاء مؤكدة.', 'The check relies on account names and narration inside the loaded period only. These are review flags, not confirmed errors.') + '</div>');
   }
   // ---- mini balance sheet for one activity (cost center and/or keyword), built from the loaded journal lines
-  const ACT = { cc: '', kw: '', pp: '' };
+  const ACT = { cc: '', kw: '', pp: '', inc: '' };
   const nrm = s => String(s || '').toLowerCase().replace(/[\u064B-\u0652ـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
   const roleOf = l => { const a = l.acct || ''; return isAcc(l) ? 'مجمع إهلاك' : /مدير|manager/i.test(a) && !/^[4-6]/.test(l.code) ? 'مدير' : isCust(l) ? 'عهدة' : isPartner(l) ? 'شريك' : (/^1/.test(l.code) && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(a)) ? 'نقد/بنك' : /^4/.test(l.code) ? 'إيراد' : isExp(l) ? 'مصروف' : /^1/.test(l.code) ? 'أصل' : /^2/.test(l.code) ? 'التزام' : /^3/.test(l.code) ? 'ملكية' : 'أخرى'; };
   function actData(D) {
@@ -360,27 +360,32 @@
     const R = { entries: [], lines: [], amb: [], roles: {}, people: {}, cashIn: 0, cashOut: 0, dr: 0, cr: 0, sel: !!(ACT.cc || kw), pers: {}, persAmb: [] };
     if (!R.sel) return R;
     const roles = ['إيراد', 'مصروف', 'نقد/بنك', 'شريك', 'مدير', 'عهدة', 'أصل', 'مجمع إهلاك', 'التزام', 'ملكية', 'أخرى']; roles.forEach(r => R.roles[r] = { dr: 0, cr: 0 });
+    const incP = String(ACT.inc || '').split('|').filter(Boolean), ppsA = String(ACT.pp || '').split('|').filter(Boolean), pkA = l => l.code + ' - ' + l.acct, INC = new Set(), ekOf = l => l.ek || l.no || ('r' + l.row);
+    R.pgroups = {}; R.pinc = {};
+    ppsA.forEach(p => { R.pgroups[p] = { n: 0, amt: 0, from: '', to: '' }; R.pinc[p] = { n: 0, amt: 0 }; });
+    Object.keys(by).forEach(k => { const es = by[k]; if (es.some(hit)) return; const pl = es.filter(l => ppsA.includes(pkA(l))); pl.forEach(l => { const p = pkA(l), tgt = incP.includes(p) ? R.pinc[p] : R.pgroups[p]; tgt.n++; tgt.amt += (l.dr || 0) + (l.cr || 0); if (!incP.includes(p)) { const d = String(l.date || ''); if (!tgt.from || d < tgt.from) tgt.from = d; if (!tgt.to || d > tgt.to) tgt.to = d; } }); if (pl.some(l => incP.includes(pkA(l)))) INC.add(k); });
+    const hitE = l => hit(l) || INC.has(ekOf(l));
     Object.keys(by).forEach(k => {
-      const es = by[k]; if (!es.some(hit)) return; R.entries.push(k);
-      const other = es.filter(l => !hit(l) && ['مصروف', 'إيراد', 'أصل', 'التزام'].includes(roleOf(l)));
+      const es = by[k]; if (!es.some(hitE)) return; R.entries.push(k);
+      const other = es.filter(l => !hitE(l) && ['مصروف', 'إيراد', 'أصل', 'التزام'].includes(roleOf(l)));
       const ccs = new Set(es.map(l => l.cc || '').filter(Boolean));
-      if (other.length && es.some(l => hit(l) && ['مصروف', 'إيراد', 'أصل'].includes(roleOf(l)))) R.amb.push({ no: es[0].no || ('سطر ' + es[0].row), date: es[0].date, why: T('القيد يمس النشاط وأيضًا بنودًا أخرى بدون نفس المركز/الكلمة: ' + other.map(l => l.acct).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join('، '), 'Entry touches the activity and other lines'), amt: other.reduce((t, l) => t + Math.max(l.dr || 0, l.cr || 0), 0) });
+      if (other.length && es.some(l => hitE(l) && ['مصروف', 'إيراد', 'أصل'].includes(roleOf(l)))) R.amb.push({ no: es[0].no || ('سطر ' + es[0].row), date: es[0].date, why: T('القيد يمس النشاط وأيضًا بنودًا أخرى بدون نفس المركز/الكلمة: ' + other.map(l => l.acct).filter((v, i, a) => a.indexOf(v) === i).slice(0, 3).join('، '), 'Entry touches the activity and other lines'), amt: other.reduce((t, l) => t + Math.max(l.dr || 0, l.cr || 0), 0) });
       else if (ccs.size > 1) R.amb.push({ no: es[0].no || ('سطر ' + es[0].row), date: es[0].date, why: T('القيد يضم أكثر من مركز تكلفة: ' + Array.from(ccs).join('، '), 'Entry has several cost centers'), amt: es.reduce((t, l) => t + Math.max(l.dr || 0, l.cr || 0), 0) / 2 });
-      es.forEach(l => { const r = roleOf(l), o = R.roles[r]; o.dr += l.dr || 0; o.cr += l.cr || 0; R.dr += l.dr || 0; R.cr += l.cr || 0; R.lines.push({ l, r, hit: hit(l) });
+      es.forEach(l => { const r = roleOf(l), o = R.roles[r]; o.dr += l.dr || 0; o.cr += l.cr || 0; R.dr += l.dr || 0; R.cr += l.cr || 0; R.lines.push({ l, r, hit: hitE(l) });
         if (r === 'نقد/بنك') { R.cashIn += l.dr || 0; R.cashOut += l.cr || 0; }
         if (['شريك', 'مدير', 'عهدة'].includes(r)) { const kk = r + '|' + l.code + ' - ' + l.acct; const p = R.people[kk] = R.people[kk] || { r, name: l.code + ' - ' + l.acct, dr: 0, cr: 0 }; p.dr += l.dr || 0; p.cr += l.cr || 0; } });
     });
     const pps = String(ACT.pp || '').split('|').filter(Boolean), pk = l => l.code + ' - ' + l.acct;
     if (pps.length) Object.keys(by).forEach(k => { const es = by[k], pl = es.filter(l => pps.includes(pk(l))); if (!pl.length) return;
       if (R.entries.includes(k)) pl.forEach(l => { const p = R.pers[pk(l)] = R.pers[pk(l)] || { name: pk(l), r: roleOf(l), dr: 0, cr: 0 }; p.dr += l.dr || 0; p.cr += l.cr || 0; });
-      else R.amb.push({ no: es[0].no || ('سطر ' + es[0].row), date: es[0].date, why: T('قيد على حساب شخص مختار (' + pl.map(pk).filter((v, i, a) => a.indexOf(v) === i).join('، ') + ') بدون أي بند يخص النشاط. لم يُحسب. قرّر هل هو من النشاط.', 'Entry on a selected person account with no activity line. Not counted. Decide if it belongs.'), amt: pl.reduce((t, l) => t + Math.max(l.dr || 0, l.cr || 0), 0) }); });
+      else { /* grouped in R.pgroups */ } });
     R.rev = R.lines.filter(x => x.hit && x.r === 'إيراد').reduce((t, x) => t + (x.l.cr || 0) - (x.l.dr || 0), 0);
     R.exp = R.lines.filter(x => x.hit && x.r === 'مصروف').reduce((t, x) => t + (x.l.dr || 0) - (x.l.cr || 0), 0);
     R.cap = R.lines.filter(x => x.hit && x.r === 'أصل').reduce((t, x) => t + (x.l.dr || 0) - (x.l.cr || 0), 0);
     return R;
   }
   function bars(a) { const mx = Math.max(1, ...a.map(x => Math.abs(x[1]))); return '<div>' + a.map(x => '<div style="display:flex;align-items:center;gap:6px;margin:3px 0;font-size:12px"><span style="width:150px">' + esc(x[0]) + '</span><span style="display:inline-block;height:14px;border-radius:3px;background:' + x[2] + ';width:' + Math.max(2, Math.round(Math.abs(x[1]) / mx * 260)) + 'px"></span><b>' + fmt(x[1]) + '</b></div>').join('') + '</div>'; }
-  function actReport(D) {
+  function actReport(D, pr) {
     const R = actData(D), pc = new Set((D.L || []).map(l => l.cc).filter(Boolean));
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('ميزانية مصغرة لنشاط: ', 'Activity mini balance sheet: ') + esc((ACT.cc ? ACT.cc.split('|').join('، ') : '') + (ACT.cc && ACT.kw ? ' + ' : '') + (ACT.kw || '') || '-') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>' + warnBox(D);
     h += '<div style="font-size:12px;margin:6px 0">' + T('تعريف النشاط المستخدم: ', 'Activity defined by: ') + (ACT.cc ? T('مركز التكلفة "' + esc(ACT.cc.split('|').join('، ')) + '"', 'cost center "' + esc(ACT.cc.split('|').join('، ')) + '"') : '') + (ACT.cc && ACT.kw ? T(' أو ', ' or ') : '') + (ACT.kw ? T('كلمة "' + esc(ACT.kw) + '" في المركز أو الحساب أو البيان', 'keyword "' + esc(ACT.kw) + '" in center, account or narration') : '') + (ACT.pp ? T('. الأشخاص المرتبطون: ' + esc(ACT.pp.split('|').join('، ')) + ' (يُحسب قيدهم فقط إذا كان فيه بند يخص النشاط، وغير ذلك يظهر في النقاط غير الواضحة)', '. People tied: ' + esc(ACT.pp.split('|').join(', '))) : '') + '</div>';
@@ -389,12 +394,18 @@
     const net = R.rev - R.exp;
     h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('الإيراد', 'Revenue'), fmt(R.rev), '#2ca02c') + card(T('المصروف', 'Expenses'), fmt(R.exp), '#d62728') + card(T('صافي النشاط', 'Net'), fmt(net), net >= 0 ? '#0b6e4f' : '#c2185b') + card(T('داخل للبنك/النقد', 'Cash in'), fmt(R.cashIn), '#1f77b4') + card(T('خارج من البنك/النقد', 'Cash out'), fmt(R.cashOut), '#9467bd') + '</div>';
     h += '<div style="margin:10px 0;border:1px solid #cbd5e1;border-radius:8px;padding:8px">' + bars([[T('الإيراد', 'Revenue'), R.rev, '#2ca02c'], [T('المصروف', 'Expenses'), R.exp, '#d62728'], [T('الصافي', 'Net'), net, net >= 0 ? '#0b6e4f' : '#c2185b'], [T('داخل بنك/نقد', 'Cash in'), R.cashIn, '#1f77b4'], [T('خارج بنك/نقد', 'Cash out'), R.cashOut, '#ff7f0e']]) + '</div>';
+    h += '<div style="background:#f1f5f9;border-radius:8px;padding:10px;font-size:13px;line-height:1.9;margin:8px 0"><b>' + T('بالكلام العادي: ', 'In plain words: ') + '</b>' + T('الصرف الفعلي للنشاط: مصروفات ' + fmt(R.exp) + (R.cap ? ' + شراء أصول ' + fmt(R.cap) + ' (ليست مصروفًا)' : '') + '. جدول "ملخص فني" تحت يجمع المدين والدائن لكل أسطر القيود، فرقمه أكبر بكثير ولا يعني أنه صُرف.', 'Actual spend of the activity: expenses ' + fmt(R.exp) + '. The technical summary below adds debit and credit of whole entries, so it is much bigger and is not spend.') + '</div>';
     const ps = Object.keys(R.pers).map(k => R.pers[k]); if (ps.length) { h += sec(T('الأشخاص المرتبطون بالنشاط: دفعوا / سحبوا (من قيود النشاط فقط)', 'People tied to the activity: contributed / withdrew'), tbl([T('الحساب', 'Account'), T('دفع لصالح النشاط (دائن)', 'Contributed (credit)'), T('سحب / استلم (مدين)', 'Withdrew (debit)'), T('الصافي (دائن − مدين)', 'Net (credit − debit)')], ps.map(p => [esc(p.name), fmt(p.cr), fmt(p.dr), fmt(p.cr - p.dr)]))); h += bars(ps.map(p => [p.name, p.cr - p.dr, p.cr - p.dr >= 0 ? '#1f77b4' : '#ff7f0e'])); }
+    if (!R.cashIn && !R.cashOut) h += '<div style="font-size:12px;color:#555;margin:6px 0">' + T('لا توجد حركة بنك أو نقد في قيود النشاط، فأرقام البنك صفر. هذا طبيعي لو المصروفات اتدفعت من حسابات الشركاء الجارية أو العهد بدل البنك. تجدها في جدول الأشخاص تحت.', 'No bank or cash lines in the activity entries, so bank numbers are zero. Expected when partners or custodies paid.') + '</div>';
     h += sec(T('حركة النقد والبنك (للقيود التي تمس النشاط)', 'Cash and bank movement'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [[T('داخل (مدين)', 'In (debit)'), fmt(R.cashIn)], [T('خارج (دائن)', 'Out (credit)'), fmt(R.cashOut)], ['<b>' + T('الصافي', 'Net') + '</b>', '<b>' + fmt(R.cashIn - R.cashOut) + '</b>']]));
     const pp = Object.keys(R.people).map(k => R.people[k]); h += sec(T('المدير والشركاء والعهد (حركة هذا النشاط فقط)', 'Manager, partners and custodies'), pp.length ? tbl([T('النوع', 'Type'), T('الحساب', 'Account'), T('مدين', 'Debit'), T('دائن', 'Credit'), T('الصافي', 'Net'), T('الوضع', 'Position')], pp.map(p => { const n = p.dr - p.cr; return [esc(p.r), esc(p.name), fmt(p.dr), fmt(p.cr), fmt(n), n > 0 ? T('عليه', 'owes') : n < 0 ? T('له', 'owed to') : '-']; })) + '<div style="font-size:11px;color:#555;margin-top:4px">' + T('الصافي = مدين − دائن: الموجب "عليه" والسالب "له". هذه حركة قيود النشاط فقط وليست الرصيد الكلي للحساب.', 'Net = debit − credit: positive owes, negative owed to. Activity entries only, not the full account balance.') + '</div>' : '<p style="margin:0">' + T('لا توجد حركة مدير أو شريك أو عهدة في قيود هذا النشاط.', 'No manager/partner/custody movement.') + '</p>');
-    const order = ['إيراد', 'مصروف', 'نقد/بنك', 'أصل', 'مجمع إهلاك', 'التزام', 'ملكية', 'شريك', 'مدير', 'عهدة', 'أخرى']; h += sec(T('ملخص حسب نوع الحساب (كل أسطر قيود النشاط)', 'Summary by account type'), tbl([T('النوع', 'Type'), T('مدين', 'Debit'), T('دائن', 'Credit'), T('الصافي (مدين − دائن)', 'Net (Dr − Cr)')], order.filter(r => R.roles[r].dr || R.roles[r].cr).map(r => [esc(r), fmt(R.roles[r].dr), fmt(R.roles[r].cr), fmt(R.roles[r].dr - R.roles[r].cr)]).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(R.dr) + '</b>', '<b>' + fmt(R.cr) + '</b>', '<b>' + fmt(R.dr - R.cr) + '</b>']])));
+    const order = ['إيراد', 'مصروف', 'نقد/بنك', 'أصل', 'مجمع إهلاك', 'التزام', 'ملكية', 'شريك', 'مدير', 'عهدة', 'أخرى']; h += sec(T('ملخص فني حسب نوع الحساب: مجاميع المدين والدائن لكل أسطر القيود، وليست مبلغًا مصروفًا', 'Summary by account type'), tbl([T('النوع', 'Type'), T('مدين', 'Debit'), T('دائن', 'Credit'), T('الصافي (مدين − دائن)', 'Net (Dr − Cr)')], order.filter(r => R.roles[r].dr || R.roles[r].cr).map(r => [esc(r), fmt(R.roles[r].dr), fmt(R.roles[r].cr), fmt(R.roles[r].dr - R.roles[r].cr)]).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(R.dr) + '</b>', '<b>' + fmt(R.cr) + '</b>', '<b>' + fmt(R.dr - R.cr) + '</b>']])));
     h += '<div style="font-size:12px;margin:4px 0;color:' + (Math.abs(R.dr - R.cr) < 0.01 ? '#0b6e4f' : '#c2185b') + '">' + T('مطابقة: عدد القيود ' + R.entries.length + '، عدد الأسطر ' + R.lines.length + '، المدين ' + fmt(R.dr) + '، الدائن ' + fmt(R.cr) + (Math.abs(R.dr - R.cr) < 0.01 ? ' (متوازن)' : ' (غير متوازن: بعض القيود تمتد خارج الفترة)'), 'Tie-out: ' + R.entries.length + ' entries, ' + R.lines.length + ' lines') + '</div>';
-    if (R.cap) h += '<div style="font-size:12px;color:#555">' + T('مشتريات أصول مرتبطة بالنشاط: ', 'Asset purchases linked to the activity: ') + fmt(R.cap) + T(' (لا تدخل في المصروف).', ' (not expenses).') + '</div>';
+    if (R.cap) h += '<div style="font-size:12px;color:#555">' + T('مشتريات أصول مرتبطة بالنشاط: ', 'Asset purchases linked to the activity: ') + fmt(R.cap) + T(' (لا تدخل في المصروف). هذا الرقم من أسطر النشاط نفسها، أما سطر "أصل" في ملخص النوع فيشمل كل أسطر القيود فقد يختلف عنه.', ' (not expenses).') + '</div>';
+    { const pg = Object.keys(R.pgroups || {}), incP = String(ACT.inc || '').split('|').filter(Boolean);
+      const rows = []; pg.forEach(p => { const g = R.pgroups[p], gi = R.pinc[p], on = incP.includes(p); if (!g.n && !gi.n) return;
+        rows.push([esc(p), on ? gi.n : g.n, fmt(on ? gi.amt : g.amt), on ? '' : esc(g.from + ' → ' + g.to), on ? '<b style="color:#0b6e4f">' + T('محسوبة على النشاط', 'Counted') + '</b>' + (pr ? '' : ' <button class="btn" data-pg="' + esc(p) + '" data-d="out">' + T('استبعدها', 'Exclude') + '</button>') : '<b style="color:#c2185b">' + T('غير محسوبة', 'Not counted') + '</b>' + (pr ? '' : ' <button class="btn" data-pg="' + esc(p) + '" data-d="in">' + T('احسبها كلها على النشاط', 'Count all') + '</button>')]); });
+      if (rows.length) h += sec(T('قيود الشركاء/العهد المختارين التي ليس فيها أي بند للنشاط (مجمّعة)', 'Selected people entries with no activity line (grouped)'), '<p style="font-size:12px;margin:0 0 6px">' + T('كل صف هو شخص واحد: عدد أسطره وإجمالي حركته ومدى تواريخه. غالبًا هذه مصروفات شخصية أو لأنشطة أخرى، لذلك الأصل أنها غير محسوبة. اضغط "احسبها كلها" فقط لو متأكد أنها كلها للنشاط. القرار يغيّر كل أرقام التقرير فورًا.', 'One row per person. Not counted by default. Press Count all only if they all belong to the activity.') + '</p>' + tbl([T('الحساب', 'Account'), T('عدد الأسطر', 'Lines'), T('إجمالي الحركة', 'Total movement'), T('من → إلى', 'From → to'), T('القرار', 'Decision')], rows)); }
     h += sec(T('نقاط غير واضحة (' + R.amb.length + ')', 'Ambiguous items (' + R.amb.length + ')'), R.amb.length ? tbl([T('القيد', 'Entry'), T('التاريخ', 'Date'), T('السبب', 'Why'), T('المبلغ', 'Amount')], R.amb.slice(0, 40).map(a => [esc(a.no), esc(a.date), esc(a.why), fmt(a.amt)])) : '<p style="margin:0;color:#0b6e4f">' + T('لا توجد قيود مختلطة ظاهرة.', 'No mixed entries found.') + '</p>');
     h += sec(T('كل حركات النشاط', 'All activity movements'), tbl([T('التاريخ', 'Date'), T('القيد', 'Entry'), T('الحساب', 'Account'), T('النوع', 'Type'), T('البيان', 'Narration'), T('المركز', 'Center'), T('مدين', 'Debit'), T('دائن', 'Credit')], R.lines.slice(0, 400).map(x => [esc(x.l.date), esc(x.l.no || ''), esc(x.l.code + ' - ' + x.l.acct), esc(x.r), esc(x.l.ds || ''), esc(x.l.cc || ''), fmt(x.l.dr || 0), fmt(x.l.cr || 0)])) + (R.lines.length > 400 ? '<div style="font-size:11px;color:#555">' + T('عُرض أول 400 سطر، والباقي في ملف Excel.', 'First 400 lines shown; all in Excel.') + '</div>' : ''));
     h += '<div style="font-size:12px;line-height:1.8;margin-top:8px">' + T('كيف تقرأ التقرير: الإيراد هو ما دخل للنشاط والمصروف ما خرج عليه، والفرق بينهما صافي النشاط. "داخل" و"خارج" هما حركة البنك والنقد في نفس قيود النشاط. جدول المدير والشركاء يبيّن من دفع أو استلم نيابة عن النشاط، وإن كان الصافي موجبًا فالحساب مدين وإن كان سالبًا فهو دائن. القيود في "نقاط غير واضحة" تخلط النشاط مع غيره، راجعها وقرر بنفسك.', 'How to read: revenue came in, expenses went out, the difference is net. Cash in/out is bank movement of the same entries. The manager/partner table shows who paid or received for the activity. Ambiguous entries mix the activity with others, review them.') + '</div>';
@@ -418,9 +429,10 @@
   }
   function bindAct() {
     bindPeriod(); const g = document.getElementById('ac-go'); if (g) g.onclick = () => { const c = document.getElementById('ac-cc'), k = document.getElementById('ac-kw'); ACT.cc = c ? Array.from(c.selectedOptions).map(o => o.value).join('|') : ''; ACT.kw = k ? k.value.trim() : ''; const q = document.getElementById('ac-pp'); ACT.pp = q ? Array.from(q.selectedOptions).map(o => o.value).join('|') : ''; window.__render(); };
-    const p = document.getElementById('ac-pdf'); if (p) p.onclick = () => { const D = data(); if (D) printNow(actReport(D)); }; const x = document.getElementById('ac-xl'); if (x) x.onclick = () => { const D = data(); if (D) actXl(D); };
+    document.querySelectorAll('[data-pg]').forEach(b => b.onclick = () => { const p = b.dataset.pg, cur = String(ACT.inc || '').split('|').filter(Boolean).filter(x => x !== p); if (b.dataset.d === 'in') cur.push(p); ACT.inc = cur.join('|'); window.__render(); });
+    const p = document.getElementById('ac-pdf'); if (p) p.onclick = () => { const D = data(); if (D) printNow(actReport(D, 1)); }; const x = document.getElementById('ac-xl'); if (x) x.onclick = () => { const D = data(); if (D) actXl(D); };
   }
-  window.__ACTRPT = { set: (cc, kw, pp) => { ACT.cc = cc || ''; ACT.kw = kw || ''; ACT.pp = pp || ''; }, data: () => actData(data()), html: () => actReport(data()) };
+  window.__ACTRPT = { set: (cc, kw, pp, inc) => { ACT.cc = cc || ''; ACT.kw = kw || ''; ACT.pp = pp || ''; ACT.inc = inc || ''; }, data: () => actData(data()), html: () => actReport(data()) };
   function notesReport(D) {
     const G = dupGroups(D.L), DT = dupTotals(G), lines = DT.lines;
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('تقرير الملاحظات (تكرارات محتملة، وليست أخطاء مؤكدة)', 'Review report (possible repeats, not confirmed errors)') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>' + warnBox(D);
@@ -453,6 +465,114 @@
     const p = document.getElementById('nt-pdf'); if (p) p.onclick = () => { const D = data(); if (D) printNow(notesReport(D)); };
     const x = document.getElementById('nt-xl'); if (x) x.onclick = () => { const D = data(); if (D) notesXl(D); };
   }
+  // ===== Division split: one ledger that holds several companies. Rules assign each entry to exactly one division.
+  const DVK = 'rh_divs_v1', DV_DEF = { divs: [{ id: 'ad', name: 'الدعاية والإعلان' }, { id: 'ac', name: 'التكييفات' }, { id: 'ct', name: 'المقاولات' }], rules: [] };
+  let DV = (() => { try { const j = JSON.parse(localStorage.getItem(DVK)); if (j && Array.isArray(j.divs) && Array.isArray(j.rules)) return j; } catch (e) { } return JSON.parse(JSON.stringify(DV_DEF)); })();
+  const dvSave = () => { try { localStorage.setItem(DVK, JSON.stringify(DV)); } catch (e) { } };
+  const ekOf2 = l => l.ek || l.no || ('r' + l.row), dvName = id => (DV.divs.find(d => d.id === id) || {}).name || id, TIER = { ent: 4, cc: 3, acct: 2, kw: 1 };
+  const isVat = l => /ضريب|vat/i.test(l.acct || ''), PAYR = ['نقد/بنك', 'شريك', 'مدير', 'عهدة'];
+  const dvMatch = (r, l) => r.t === 'ent' ? ekOf2(l) === r.v : r.t === 'cc' ? l.cc === r.v : r.t === 'acct' ? (l.code + ' - ' + l.acct) === r.v : nrm((l.cc || '') + ' ' + l.acct + ' ' + (l.ds || '')).includes(nrm(r.v));
+  const RT = { ent: 'قيد محدد', cc: 'مركز تكلفة', acct: 'حساب', kw: 'كلمة' };
+  function dvAssign(L) {
+    const by = {}; L.forEach(l => { const k = ekOf2(l); (by[k] = by[k] || []).push(l); });
+    const A = { by, asg: {}, conf: [], un: [], keys: Object.keys(by) };
+    A.keys.forEach(k => { const es = by[k]; let best = 0, set = new Set();
+      DV.rules.forEach(r => { const t = TIER[r.t] || 1; if (!es.some(l => dvMatch(r, l))) return; if (t > best) { best = t; set = new Set(); } if (t === best) set.add(r.d); });
+      if (set.size === 1) A.asg[k] = Array.from(set)[0]; else if (set.size > 1) A.conf.push({ k, ds: Array.from(set).sort() }); else A.un.push(k); });
+    return A;
+  }
+  function dvStats(keys, by) {
+    const S = { n: keys.length, rev: 0, exp: 0, cap: 0, vat: 0, liab: 0, pay: {}, oth: 0, move: 0 };
+    keys.forEach(k => by[k].forEach(l => { const r = roleOf(l), n = (l.dr || 0) - (l.cr || 0); S.move += l.dr || 0;
+      if (r === 'مصروف') S.exp += n; else if (r === 'إيراد') S.rev -= n; else if (r === 'أصل') { if (isVat(l)) S.vat += n; else S.cap += n; } else if (r === 'التزام') S.liab -= n;
+      else if (PAYR.includes(r)) { const a = l.code + ' - ' + l.acct; S.pay[a] = S.pay[a] || { r, v: 0 }; S.pay[a].v -= n; } else S.oth += n; }));
+    return S;
+  }
+  const uniq = a => a.filter((v, i) => a.indexOf(v) === i);
+  function dvWords(es) {
+    const what = [], pay = {}, liab = []; let amt = 0, rv = 0;
+    es.forEach(l => { const r = roleOf(l), n = (l.dr || 0) - (l.cr || 0);
+      if (r === 'مصروف' || (r === 'أصل' && !isVat(l))) { amt += n; if (n > 0) what.push(l.acct); } else if (r === 'إيراد') rv -= n;
+      else if (PAYR.includes(r)) { if (Math.abs(n) > 0.004) pay[l.acct] = (pay[l.acct] || 0) - n; } else if (r === 'التزام' && n < 0) liab.push(l.acct); });
+    const d = (es.find(l => l.ds) || {}).ds || '', p = [];
+    if (Math.abs(rv) > 0.004) p.push(T('إيراد ', 'Revenue ') + fmt(rv));
+    if (Math.abs(amt) > 0.004) p.push(T('صُرف ', 'Spent ') + fmt(amt) + T(' على ', ' on ') + uniq(what).slice(0, 3).join('، '));
+    const pk = Object.keys(pay); if (pk.length) p.push(T('الحركة من/إلى: ', 'Via: ') + pk.slice(0, 3).map(a => a + ' (' + (pay[a] >= 0 ? T('دفع ', 'paid ') : T('استلم ', 'received ')) + fmt(Math.abs(pay[a])) + ')').join('، '));
+    if (liab.length) p.push(T('آجل على ', 'On credit with ') + uniq(liab).slice(0, 2).join('، '));
+    return p.join(' | ') + (d ? ' | ' + String(d).slice(0, 90) : '');
+  }
+  const mainAcct = es => { let b = null, bv = -1; es.forEach(l => { const r = roleOf(l); if (['مصروف', 'أصل', 'إيراد', 'التزام'].includes(r) && !isVat(l)) { const v = (l.dr || 0) + (l.cr || 0); if (v > bv) { bv = v; b = l; } } }); if (!b) es.forEach(l => { const v = (l.dr || 0) + (l.cr || 0); if (v > bv) { bv = v; b = l; } }); return b ? b.code + ' - ' + b.acct : '-'; };
+  const dvEntNo = es => es[0].no || ('سطر ' + es[0].row);
+  const dvStat = (S) => ({ spent: S.exp + S.cap + S.vat });
+  function dvTie(D, A) {
+    const L = D.L || [], all = dvStats(A.keys, A.by), rows = [], tot = { n: 0, exp: 0, cap: 0, vat: 0, rev: 0 };
+    DV.divs.forEach(d => { const ks = A.keys.filter(k => A.asg[k] === d.id), S = dvStats(ks, A.by); rows.push({ name: d.name, S }); });
+    const un = dvStats(A.un, A.by), cf = dvStats(A.conf.map(c => c.k), A.by); rows.push({ name: T('غير موزّع', 'Unassigned'), S: un, warn: A.un.length > 0 }); rows.push({ name: T('متعارض (أكثر من نشاط)', 'Conflicting'), S: cf, warn: A.conf.length > 0 });
+    rows.forEach(r => ['n', 'exp', 'cap', 'vat', 'rev'].forEach(f => tot[f] += r.S[f]));
+    const seen = new Set(); let dup = 0; A.keys.forEach(k => { const c = (A.asg[k] ? 1 : 0) + (A.conf.some(x => x.k === k) ? 1 : 0) + (A.un.includes(k) ? 1 : 0); if (c !== 1) dup++; seen.add(k); });
+    const close = f => Math.abs(tot[f] - all[f]) < 0.01, ok = tot.n === all.n && close('exp') && close('cap') && close('vat') && close('rev') && dup === 0;
+    return { rows, all, tot, ok, dup, lines: L.length };
+  }
+  const dvCards = S => '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0">' + card(T('الإيراد', 'Revenue'), fmt(S.rev), '#2ca02c') + card(T('المصروفات', 'Expenses'), fmt(S.exp), '#d62728') + card(T('صافي النتيجة', 'Net'), fmt(S.rev - S.exp), S.rev - S.exp >= 0 ? '#0b6e4f' : '#c2185b') + card(T('أصول (ليست مصروفًا)', 'Assets (not expense)'), fmt(S.cap), '#1f77b4') + card(T('ضريبة مدخلات', 'Input VAT'), fmt(S.vat), '#7f7f7f') + '</div>';
+  function dvDivReport(d, A, D) {
+    const ks = A.keys.filter(k => A.asg[k] === d.id), S = dvStats(ks, A.by), tt = S.exp + S.cap + S.vat;
+    let h = '<div style="margin:16px 0;page-break-before:always"><h2 style="color:#14285a;margin:0">' + T('ميزانية مصغرة: ', 'Mini balance sheet: ') + esc(d.name) + '</h2><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + T(' | عدد القيود: ', ' | entries: ') + S.n + '</div>';
+    if (!S.n) return h + '<p>' + T('لا توجد قيود موزّعة على هذا النشاط بعد. أضف قواعد في الأعلى.', 'No entries assigned yet.') + '</p></div>';
+    h += dvCards(S);
+    h += '<div style="background:#f1f5f9;border-radius:8px;padding:10px;font-size:13px;line-height:1.9;margin:8px 0"><b>' + T('بالكلام العادي: ', 'In plain words: ') + '</b>' + T('النشاط صرف فعليًا ' + fmt(S.exp) + ' مصروفات' + (S.cap ? ' + ' + fmt(S.cap) + ' شراء أصول (ليست مصروفًا)' : '') + (S.vat ? ' + ' + fmt(S.vat) + ' ضريبة قيمة مضافة مدخلات (تُسترد وليست مصروفًا)' : '') + '. إجمالي ما خرج للأطراف الخارجية ' + fmt(tt) + '.' + (S.rev ? ' وإيراد النشاط ' + fmt(S.rev) + '.' : ' ولا يوجد إيراد مسجّل على هذا النشاط.') + ' الأرقام هنا هي المصروف الفعلي فقط، وليست مجاميع المدين والدائن للقيود.', 'The division actually spent the amounts above. These are real spend figures, not debit/credit totals.') + '</div>';
+    const pr = Object.keys(S.pay).map(a => [esc(a), esc(S.pay[a].r), S.pay[a].v >= 0 ? fmt(S.pay[a].v) : '', S.pay[a].v < 0 ? fmt(-S.pay[a].v) : '']);
+    if (S.liab || pr.length) h += sec(T('من أين دُفع؟ (المدفوع من كل حساب)', 'Who paid'), tbl([T('الحساب', 'Account'), T('النوع', 'Type'), T('دفع لصالح النشاط', 'Paid for the activity'), T('استلم / سحب', 'Received / withdrew')], pr.concat(S.liab ? [[T('موردون (آجل، لم يُسدد في هذه القيود)', 'Suppliers (on credit)'), '', fmt(S.liab), '']] : [])) + '<p style="font-size:11px;color:#555;margin:4px 0">' + T('"دفع لصالح النشاط" يعني أن هذا الحساب (بنك أو شريك أو عهدة) خرجت منه الفلوس للنشاط. لو الحساب شريك فهذا مبلغ له عند الشركة.', 'Credit side = money came out of that account.') + '</p>');
+    const bars0 = [[T('الإيراد', 'Revenue'), S.rev, '#2ca02c'], [T('المصروفات', 'Expenses'), S.exp, '#d62728'], [T('أصول', 'Assets'), S.cap, '#1f77b4']].concat(Object.keys(S.pay).slice(0, 6).map(a => [a, S.pay[a].v, '#ff7f0e'])); h += '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px;margin:8px 0">' + bars(bars0) + '</div>';
+    h += sec(T('كل قيد بالكلام (' + S.n + ')', 'Entries in words'), tbl([T('التاريخ', 'Date'), T('القيد', 'No.'), T('ماذا حدث', 'What happened')], ks.slice(0, 500).map(k => [esc(A.by[k][0].date), esc(dvEntNo(A.by[k])), esc(dvWords(A.by[k]))])));
+    return h + '</div>';
+  }
+  function dvReport(D, pr) {
+    const A = dvAssign(D.L || []), TI = dvTie(D, A);
+    let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('فصل الأنشطة: ميزانية مصغرة لكل نشاط', 'Division split: mini balance sheet per division') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>' + warnBox(D);
+    h += sec(T('مطابقة: مجموع الأنشطة = كل دفتر الأستاذ', 'Tie-out: divisions add up to the whole ledger'), tbl([T('النشاط', 'Division'), T('عدد القيود', 'Entries'), T('مصروفات', 'Expenses'), T('أصول', 'Assets'), T('ضريبة مدخلات', 'Input VAT'), T('إيراد', 'Revenue')], TI.rows.map(r => [(r.warn ? '<b style="color:#c2185b">' : '') + esc(r.name) + (r.warn ? '</b>' : ''), r.S.n, fmt(r.S.exp), fmt(r.S.cap), fmt(r.S.vat), fmt(r.S.rev)]).concat([['<b>' + T('مجموع الأنشطة', 'Sum of divisions') + '</b>', '<b>' + TI.tot.n + '</b>', '<b>' + fmt(TI.tot.exp) + '</b>', '<b>' + fmt(TI.tot.cap) + '</b>', '<b>' + fmt(TI.tot.vat) + '</b>', '<b>' + fmt(TI.tot.rev) + '</b>'], ['<b>' + T('كل الدفتر', 'Whole ledger') + '</b>', '<b>' + TI.all.n + '</b>', '<b>' + fmt(TI.all.exp) + '</b>', '<b>' + fmt(TI.all.cap) + '</b>', '<b>' + fmt(TI.all.vat) + '</b>', '<b>' + fmt(TI.all.rev) + '</b>']])) + '<div style="font-size:12px;margin-top:6px;color:' + (TI.ok ? '#0b6e4f' : '#c2185b') + '">' + (TI.dup ? T('تحذير: ' + TI.dup + ' قيد محسوب أكثر من مرة أو لا مكان له.', 'Warning: some entries counted twice or nowhere.') : T('كل قيد محسوب في مكان واحد فقط.', 'Every entry is counted in exactly one place.')) + ' ' + (TI.ok ? T('المجاميع تطابق الدفتر كله.', 'Totals match the whole ledger.') : T('المجاميع لا تطابق: راجع.', 'Totals do not match.')) + (A.un.length ? T(' المبلغ غير الموزّع ' + fmt(TI.rows[DV.divs.length].S.exp + TI.rows[DV.divs.length].S.cap) + ' (' + A.un.length + ' قيد) يحتاج قرارك.', ' Unassigned amounts need your decision.') : T(' لا توجد قيود غير موزّعة.', ' Nothing unassigned.')) + '</div>');
+    DV.divs.forEach(d => { h += dvDivReport(d, A, D); });
+    h += '<div style="font-size:11px;color:#555;line-height:1.7;margin-top:8px">' + T('طريقة التوزيع: كل قيد يذهب إلى نشاط واحد حسب القواعد المحفوظة (مركز التكلفة أقوى، ثم الحساب، ثم الكلمة). لو تعارضت قاعدتان من نفس القوة يظهر القيد في "متعارض". ما لا تنطبق عليه قاعدة يظهر في "غير موزّع".', 'Each entry goes to one division by saved rules.') + '</div>';
+    return h + foot() + '</div>';
+  }
+  function dvXl(D) {
+    const A = dvAssign(D.L || []), TI = dvTie(D, A), wb = XLSX.utils.book_new(), sm = [['فصل الأنشطة'], ['من', D.from, 'إلى', D.to], [], ['النشاط', 'عدد القيود', 'مصروفات', 'أصول', 'ضريبة مدخلات', 'إيراد']];
+    TI.rows.forEach(r => sm.push([r.name, r.S.n, r.S.exp, r.S.cap, r.S.vat, r.S.rev])); sm.push(['مجموع الأنشطة', TI.tot.n, TI.tot.exp, TI.tot.cap, TI.tot.vat, TI.tot.rev], ['كل الدفتر', TI.all.n, TI.all.exp, TI.all.cap, TI.all.vat, TI.all.rev], [], ['إعداد: أحمد المغازي ومحمد اللواتي']);
+    const w0 = XLSX.utils.aoa_to_sheet(sm); w0['!cols'] = [30, 12, 16, 16, 16, 16].map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, w0, 'Summary');
+    const sheet = (nm, ks) => { const rows = [['التاريخ', 'القيد', 'ماذا حدث', 'مصروفات', 'أصول', 'ضريبة مدخلات', 'إيراد']]; ks.forEach(k => { const S = dvStats([k], A.by); rows.push([String(A.by[k][0].date), String(dvEntNo(A.by[k])), dvWords(A.by[k]), S.exp, S.cap, S.vat, S.rev]); }); const w = XLSX.utils.aoa_to_sheet(rows); w['!cols'] = [12, 10, 90, 14, 14, 14, 14].map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, w, nm.replace(/[\\\/\?\*\[\]:]/g, ' ').slice(0, 28)); };
+    DV.divs.forEach((d, i) => sheet(d.name, A.keys.filter(k => A.asg[k] === d.id))); sheet('غير موزّع', A.un); if (A.conf.length) sheet('متعارض', A.conf.map(c => c.k));
+    wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' };
+    (window.__xlsave ? window.__xlsave(wb, 'activities-split.xlsx') : XLSX.writeFile(wb, 'activities-split.xlsx'));
+  }
+  function viewDv() {
+    const D = data(); if (!D) return '<div class="card"><h3>' + T('🏢 فصل الأنشطة', 'Division split') + '</h3><p>' + T('ارفع ملف القيود أو اسحبه من دفترة أولًا.', 'Load the journal entries first.') + '</p></div>';
+    const A = dvAssign(D.L || []), ccs = uniq((D.L || []).map(l => l.cc).filter(Boolean)).sort(), accs = uniq((D.L || []).map(l => l.code + ' - ' + l.acct)).sort();
+    const dsel = id => '<select id="' + id + '">' + DV.divs.map(d => '<option value="' + esc(d.id) + '">' + esc(d.name) + '</option>').join('') + '</select>';
+    let h = '<div class="card">' + periodBar() + '<p style="font-size:13px;line-height:1.8;margin:6px 0">' + T('الدفتر عندك فيه أكثر من شركة (دعاية، تكييفات، مقاولات). هنا تعرّف الأداة كيف تفصل بينها بقواعد بسيطة، وكل قيد يذهب لنشاط واحد فقط. القواعد تُحفظ في متصفحك وتتعلم مما تقرره.', 'One ledger, several divisions. Define simple rules; each entry goes to exactly one division.') + '</p>';
+    h += '<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><b>' + T('أضف قاعدة:', 'Add rule:') + '</b><select id="dv-t"><option value="kw">' + T('كلمة (في المركز أو الحساب أو البيان)', 'Keyword') + '</option><option value="cc">' + T('مركز تكلفة', 'Cost center') + '</option><option value="acct">' + T('حساب (مثل حساب شريك)', 'Account') + '</option></select><input id="dv-v" list="dv-dl" placeholder="' + T('مثال: فيلا 101 أو Sci-fi', 'e.g. Villa 101') + '" style="min-width:220px"><datalist id="dv-dl">' + ccs.concat(accs).map(x => '<option value="' + esc(x) + '">').join('') + '</datalist> ' + T('تخص:', 'belongs to:') + ' ' + dsel('dv-d') + ' <button class="btn" id="dv-add">' + T('إضافة', 'Add') + '</button></div>';
+    h += '<div style="margin:8px 0;font-size:12px">' + (DV.rules.length ? DV.rules.map((r, i) => '<span style="display:inline-block;background:#eef2ff;border-radius:12px;padding:3px 10px;margin:2px">' + esc(RT[r.t] || r.t) + ': <b>' + esc(r.t === 'ent' ? 'قيد ' + r.v : r.v) + '</b> ← ' + esc(dvName(r.d)) + ' <a href="#" data-dvdel="' + i + '" style="color:#c2185b">✕</a></span>').join('') : T('لا توجد قواعد بعد.', 'No rules yet.')) + '</div>';
+    h += '<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><input id="dv-nn" placeholder="' + T('اسم نشاط جديد', 'New division') + '"> <button class="btn" id="dv-nadd">' + T('إضافة نشاط', 'Add division') + '</button> <button class="btn" id="dv-exp">' + T('تصدير القواعد', 'Export rules') + '</button> <label class="btn" style="cursor:pointer">' + T('استيراد قواعد', 'Import rules') + '<input type="file" id="dv-imp" accept=".json" style="display:none"></label> <button class="btn" id="dv-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="dv-xl">⬇ Excel</button></div></div>';
+    // unassigned groups
+    const g = {}; A.un.forEach(k => { const m = mainAcct(A.by[k]); const o = g[m] = g[m] || { n: 0, amt: 0, ex: '' }; const S = dvStats([k], A.by); o.n++; o.amt += S.exp + S.cap + Math.max(0, S.rev); if (!o.ex) o.ex = dvWords(A.by[k]); });
+    const gk = Object.keys(g).sort((a, b) => g[b].amt - g[a].amt);
+    if (gk.length) h += '<div class="card"><h3>' + T('غير موزّع (' + A.un.length + ' قيد): اختر النشاط لكل مجموعة', 'Unassigned: pick a division per group') + '</h3><p style="font-size:12px;margin:0 0 6px">' + T('كل صف مجموعة قيود تشترك في نفس الحساب الرئيسي. اختر النشاط واضغط "اعتمد": تُحفظ قاعدة "كل قيد فيه هذا الحساب يخص هذا النشاط" وتتعلمها الأداة.', 'Each row groups entries by main account.') + '</p>' + tbl([T('الحساب الرئيسي', 'Main account'), T('القيود', 'Entries'), T('المبلغ', 'Amount'), T('مثال', 'Example'), T('القرار', 'Decision')], gk.slice(0, 60).map((a, i) => [esc(a), g[a].n, fmt(g[a].amt), esc(g[a].ex.slice(0, 120)), '<select data-dvgs="' + i + '">' + DV.divs.map(d => '<option value="' + esc(d.id) + '">' + esc(d.name) + '</option>').join('') + '</select> <button class="btn" data-dvga="' + i + '">' + T('اعتمد', 'Apply') + '</button>'])) + '</div>';
+    if (A.conf.length) h += '<div class="card"><h3>' + T('متعارض (' + A.conf.length + ' قيد): ينطبق عليه أكثر من نشاط', 'Conflicts') + '</h3>' + tbl([T('القيد', 'No.'), T('الأنشطة المتنافسة', 'Competing'), T('ماذا حدث', 'What'), T('القرار', 'Decision')], A.conf.slice(0, 80).map((c, i) => [esc(dvEntNo(A.by[c.k])), esc(c.ds.map(dvName).join(' / ')), esc(dvWords(A.by[c.k]).slice(0, 140)), '<select data-dvcs="' + i + '">' + c.ds.map(x => '<option value="' + esc(x) + '">' + esc(dvName(x)) + '</option>').join('') + '</select> <button class="btn" data-dvca="' + i + '">' + T('اعتمد', 'Apply') + '</button>'])) + '</div>';
+    DV._A = A; return h + '<div class="card" id="ex-body">' + dvReport(D) + '</div>';
+  }
+  function bindDv() {
+    bindPeriod(); const $d = id => document.getElementById(id), re = () => { dvSave(); window.__render(); };
+    if ($d('dv-add')) $d('dv-add').onclick = () => { const v = $d('dv-v').value.trim(); if (!v) return; DV.rules.push({ t: $d('dv-t').value, v, d: $d('dv-d').value }); re(); };
+    document.querySelectorAll('[data-dvdel]').forEach(a => a.onclick = e => { e.preventDefault(); DV.rules.splice(+a.dataset.dvdel, 1); re(); });
+    if ($d('dv-nadd')) $d('dv-nadd').onclick = () => { const n = $d('dv-nn').value.trim(); if (!n) return; DV.divs.push({ id: 'd' + Date.now().toString(36), name: n }); re(); };
+    if ($d('dv-exp')) $d('dv-exp').onclick = () => { const b = new Blob([JSON.stringify({ divs: DV.divs, rules: DV.rules }, null, 1)], { type: 'application/json' }), u = URL.createObjectURL(b), a = document.createElement('a'); a.href = u; a.download = 'قواعد-الأنشطة.json'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); };
+    if ($d('dv-imp')) $d('dv-imp').onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { const j = JSON.parse(r.result); if (j && Array.isArray(j.divs) && Array.isArray(j.rules)) { DV.divs = j.divs; DV.rules = j.rules; re(); } } catch (x) { } }; r.readAsText(f); };
+    const A = DV._A; const gk = () => { const g = {}; A.un.forEach(k => { const m = mainAcct(A.by[k]); const o = g[m] = g[m] || { amt: 0 }; const S = dvStats([k], A.by); o.amt += S.exp + S.cap + Math.max(0, S.rev); }); return Object.keys(g).sort((a, b) => g[b].amt - g[a].amt); };
+    document.querySelectorAll('[data-dvga]').forEach(b => b.onclick = () => { const i = +b.dataset.dvga, k = gk()[i], s = document.querySelector('[data-dvgs="' + i + '"]'); if (k && s) { DV.rules.push({ t: 'acct', v: k, d: s.value }); re(); } });
+    document.querySelectorAll('[data-dvca]').forEach(b => b.onclick = () => { const i = +b.dataset.dvca, c = A.conf[i], s = document.querySelector('[data-dvcs="' + i + '"]'); if (c && s) { DV.rules.push({ t: 'ent', v: c.k, d: s.value }); re(); } });
+    if ($d('dv-pdf')) $d('dv-pdf').onclick = () => { const D = data(); if (D) printNow(dvReport(D, 1)); };
+    if ($d('dv-xl')) $d('dv-xl').onclick = () => { const D = data(); if (D) dvXl(D); };
+  }
+  window.__DIVRPT = { reset: () => { DV = JSON.parse(JSON.stringify(DV_DEF)); }, add: (t, v, d) => DV.rules.push({ t, v, d }), assign: () => dvAssign(data().L), tie: () => dvTie(data(), dvAssign(data().L)), html: () => dvReport(data()), view: () => viewDv() };
+  E.tabs.push(['div', '🏢 فصل الأنشطة']); E.views.div = viewDv; E.binds.div = bindDv;
   E.tabs.push(['act', '🧊 ميزانية مصغرة لنشاط']); E.views.act = viewAct; E.binds.act = bindAct;
   E.tabs.push(['notes', '🔎 تقرير الملاحظات']); E.views.notes = viewNotes; E.binds.notes = bindNotes;
 })();
