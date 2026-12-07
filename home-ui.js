@@ -64,6 +64,8 @@
     ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'],
     ['ai', '🤖 المساعد الذكي', '🤖 AI assistant'],
     ['#', 'أدوات أخرى', 'Other'],
+    ['invread', '🧾 قراءة الفواتير وتحليلها', '🧾 Invoice reader'],
+    ['fs', '📐 دراسة جدوى', '📐 Feasibility study'],
     ['pbi3', '🔌 Power BI', '🔌 Power BI'],
     ['act', '🧊 ميزانية مصغرة لنشاط', '🧊 Activity mini balance sheet'],
     ['guide', '📖 دليل المستخدم', '📖 User guide'],
