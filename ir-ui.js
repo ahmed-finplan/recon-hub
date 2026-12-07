@@ -109,6 +109,7 @@ Rules:
 - subtotal = amount before VAT (after any discount). vat = VAT amount. total = amount after VAT. Numbers must be plain numbers with a dot decimal, no thousands separator and no currency text. Convert Arabic-Indic digits to Western digits. If the date is Hijri, convert to Gregorian when you can and add a note.
 - items: EVERY line item with its description exactly as printed (keep Arabic as Arabic), e.g. sand, gravel, materials; for a fuel station invoice list the fuel type, liters (qty), price per liter and amounts. Do not merge lines.
 - payment_terms: "cash" if the invoice says cash or was paid immediately, "credit" if it is on account / due later, else "unknown". payment_method as printed (cash, bank transfer, card/mada, cheque, online).
+- The document may be crooked, faint, handwritten, mixed Arabic/English or contain typos: still read every line. If prices are printed VAT-inclusive (شامل الضريبة), compute subtotal = total/1.15 and vat = total - subtotal, and say so in notes. If subtotal + vat does not equal total, keep the printed numbers and add a note naming the difference. VAT rate is 15% unless the document prints another rate; zero-rated or exempt lines get vat 0.
 - If a QR code or barcode is visible, put any readable number under it in barcode_text.
 - notes: add one for each unclear, cut-off, handwritten, stamped-over, or inconsistent value, with the exact page number and the field name.
 - For a bank statement fill doc_type="bank_statement" with all transactions (debit = money out, credit = money in) and leave invoice fields empty.
@@ -406,7 +407,7 @@ function onEdit(e) {
 window.addEventListener('change', e => { const t = e.target; if (t && t.id === 'ir-file') { e.stopPropagation(); if (t.files && t.files.length) addFiles(t.files); t.value = ''; } }, true);
 const VIEW = () => `<div class="ir-root" data-noflt="1">
 <div class="ir-card"><h3>قراءة الفواتير وتحليلها</h3>
-<div class="ir-hint">ارفع الفواتير (PDF أو صور) وخذ جدولاً جاهزاً في Excel. تستخدم القراءة الذكية مفتاح الذكاء الاصطناعي المجاني. <button class="ir-btn" data-aikey="1">🔑 إدخال / تغيير المفتاح</button></div>
+<div class="ir-hint">ارفع الفواتير (PDF أو صور) وخذ جدولاً جاهزاً في Excel. تستخدم القراءة الذكية مفتاح الذكاء الاصطناعي المجاني. <button class="ir-btn" data-aikey="1">🔑 كل المفاتيح</button><br><span class="rh-qk"></span></div>
 <details><summary>إعدادات اختيارية</summary>
 <div class="ir-row"><label>اسم شركتك أو رقمها الضريبي (لتحديد مبيعات/مشتريات):</label><input id="ir-me" type="text" placeholder="اختياري"></div>
 <div class="ir-row"><label>الفاصل بين كل طلبين (ثانية):</label><input id="ir-gap" type="number" min="1" max="60" value="5" style="width:80px"><span class="ir-hint">زوّده لو ظهرت رسائل حد الاستخدام.</span></div></details>
