@@ -75,16 +75,36 @@
   }
   function build2(kind) { const J = window.__JST, S = window.__STMTST; if (!J || !S) return null; const old = S.kind; S.kind = kind === 'supplier' ? 'sup' : 'cust'; try { return J.build(); } catch (e) { return null; } finally { S.kind = old; } }
   function context() { const out = []; ['customer', 'supplier'].forEach(k => { const B = build2(k); if (B && B.rows.length) out.push('Loaded ' + k + 's (' + B.rows.length + ', "code - name"): ' + B.rows.slice(0, 350).map(r => r.key).join(' | ')); }); return out.length ? '\nData currently loaded in the page:\n' + out.join('\n') : '\nNo journal entries are loaded yet.'; }
+  let ASK = null; const PICKS = [];
+  function exactHit(rows, name) {
+    const raw = String(name || ''), code = (raw.match(/\d{5,}/) || [])[0], n = norm(raw.replace(/\d{5,}/g, ' ').replace(/[|\-]/g, ' '));
+    if (code) { const h = rows.filter(r => String(r.key).split(' - ')[0].trim() === code); if (h.length === 1) return h[0]; }
+    if (n) { const h = rows.filter(r => norm(String(r.key).split(' - ').slice(1).join(' ').replace(/[|\-]/g, ' ')) === n); if (h.length === 1) return h[0]; }
+    return null;
+  }
+  const OPTS = [['full', 'كشف كامل', 'Full statement'], ['30', 'آخر 30 يومًا', 'Last 30 days'], ['90', 'آخر 3 شهور', 'Last 3 months'], ['year', 'هذه السنة', 'This year'], ['cr', 'الدائن فقط (تحصيلات/دفعات مستلمة)', 'Credits only'], ['dr', 'المدين فقط', 'Debits only']];
+  const pickBtn = (kind, r) => { PICKS.push({ kind, key: r.key }); const i = String(r.key).indexOf(' - '); return '<button class="btn" data-act="pick" data-i="' + (PICKS.length - 1) + '" style="margin:3px">' + esc(i > 0 ? r.key.slice(i + 3) + ' | ' + r.key.slice(0, i) : r.key) + '</button>'; };
   function statement(cmd) {
-    const J = window.__JST, S = window.__STMTST; if (!J || !S) return say('bot', T('وحدة الكشوف غير جاهزة.', 'Statements module is not ready.'));
-    const old = S.kind; S.kind = cmd.kind === 'supplier' ? 'sup' : 'cust'; let B; try { B = J.build(); } finally { S.kind = old; }
+    const kind = cmd.kind === 'supplier' ? 'supplier' : 'customer';
+    const B = build2(kind); if (!window.__JST) return say('bot', T('وحدة الكشوف غير جاهزة.', 'Statements module is not ready.'));
     if (!B) return say('bot', T('لا توجد قيود محمّلة. ارفع ملف القيود أو اسحبه من Daftra أولًا.', 'No journal entries loaded. Upload the entries file or pull it from Daftra first.'));
-    const q = norm(cmd.name), hits = fuzzy(B.rows, cmd.name);
-    if (!q || !hits.length) return say('bot', T('لم أجد "' + esc(cmd.name) + '" بين ' + (cmd.kind === 'supplier' ? 'الموردين.' : 'العملاء.'), 'No match for "' + esc(cmd.name) + '" among ' + (cmd.kind === 'supplier' ? 'suppliers.' : 'customers.')));
-    if (hits.length > 1) return say('bot', T('أكثر من نتيجة، اكتب الاسم أدق: ', 'More than one match, be more specific: ') + hits.slice(0, 6).map(h => esc(h.key)).join(' | '));
-    const r = hits[0], f = H().fmt;
-    const rows = r.lines.slice(-15).map(l => '<tr><td>' + esc(l.date) + '</td><td>' + esc(l.no) + '</td><td>' + esc(l.ds) + '</td><td>' + f(l.dr) + '</td><td>' + f(l.cr) + '</td></tr>').join('');
-    say('bot', '<b>' + esc(r.key) + '</b><br>' + T('رصيد أول المدة', 'Opening') + ': ' + f(r.open) + ' · ' + T('مدين', 'Debit') + ': ' + f(r.dr) + ' · ' + T('دائن', 'Credit') + ': ' + f(r.cr) + ' · <b>' + T('الرصيد', 'Closing') + ': ' + f(r.close) + '</b><div style="overflow:auto;max-height:240px"><table class="t"><tr><th>' + T('التاريخ', 'Date') + '</th><th>' + T('القيد', 'Entry') + '</th><th>' + T('البيان', 'Description') + '</th><th>' + T('مدين', 'Debit') + '</th><th>' + T('دائن', 'Credit') + '</th></tr>' + rows + '</table></div><small>' + T('آخر 15 حركة. الكشف الكامل في تبويب الكشوف.', 'Last 15 lines. The full statement is on the Statements tab.') + '</small>');
+    let r = cmd.exact ? B.rows.find(x => x.key === cmd.name) : exactHit(B.rows, cmd.name);
+    if (!r) {
+      const hits = fuzzy(B.rows, cmd.name);
+      if (!cmd.name || !hits.length) { ASK = null; return say('bot', T('لم أجد "' + esc(cmd.name) + '" بين ' + (kind === 'supplier' ? 'الموردين' : 'العملاء') + '. جرّب جزءًا من الاسم أو الكود.', 'No match for "' + esc(cmd.name) + '". Try part of the name or the code.')); }
+      if (hits.length > 1) { ASK = { kind, rows: hits, opt: cmd.opt }; return say('bot', T('وجدت ' + hits.length + ' أسماء قريبة. اضغط على المطلوب (أو اكتب كوده):', 'I found ' + hits.length + ' close names. Tap the right one (or type its code):') + '<div>' + hits.map(h => pickBtn(kind, h)).join('') + '</div>'); }
+      r = hits[0];
+    }
+    ASK = null;
+    if (!cmd.opt) { PICKS.push({ kind, key: r.key }); const pi = PICKS.length - 1; return say('bot', '<b>' + esc(r.key) + '</b><br>' + T('ماذا تريد أن أعرض؟', 'What would you like to see?') + '<div>' + OPTS.map(o => '<button class="btn" data-act="opt" data-i="' + pi + '" data-o="' + o[0] + '" style="margin:3px">' + T(o[1], o[2]) + '</button>').join('') + '</div>'); }
+    const f = H().fmt, now = Date.now(); let L = r.lines;
+    if (cmd.opt === '30' || cmd.opt === '90') L = L.filter(l => { const t = Date.parse(l.date); return isNaN(t) || now - t <= +cmd.opt * 864e5; });
+    else if (cmd.opt === 'year') L = L.filter(l => { const t = Date.parse(l.date); return isNaN(t) || new Date(t).getFullYear() === new Date().getFullYear(); });
+    else if (cmd.opt === 'cr') L = L.filter(l => l.cr > 0); else if (cmd.opt === 'dr') L = L.filter(l => l.dr > 0);
+    const dr = L.reduce((t, l) => t + l.dr, 0), cr = L.reduce((t, l) => t + l.cr, 0), shown = L.slice(-40);
+    const rows = shown.map(l => '<tr><td>' + esc(l.date) + '</td><td>' + esc(l.no) + '</td><td>' + esc(l.ds) + '</td><td>' + f(l.dr) + '</td><td>' + f(l.cr) + '</td></tr>').join('');
+    const full = cmd.opt === 'full';
+    say('bot', '<b>' + esc(r.key) + '</b><br>' + (full ? T('رصيد أول المدة', 'Opening') + ': ' + f(r.open) + ' · ' : '') + T('مدين', 'Debit') + ': ' + f(dr) + ' · ' + T('دائن', 'Credit') + ': ' + f(cr) + (full ? ' · <b>' + T('الرصيد', 'Closing') + ': ' + f(r.close) + '</b>' : '') + '<div style="overflow:auto;max-height:260px"><table class="t"><tr><th>' + T('التاريخ', 'Date') + '</th><th>' + T('القيد', 'Entry') + '</th><th>' + T('البيان', 'Description') + '</th><th>' + T('مدين', 'Debit') + '</th><th>' + T('دائن', 'Credit') + '</th></tr>' + rows + '</table></div><small>' + (L.length > 40 ? T('آخر 40 حركة من ' + L.length + '. ', 'Last 40 of ' + L.length + '. ') : '') + T('الكشف الكامل في تبويب الكشوف.', 'Full statement is in the statements tab.') + '</small>');
   }
   function getCode(cmd) {
     if (!cmd.name) return say('bot', T('اكتب اسم ' + (cmd.kind === 'supplier' ? 'المورد' : 'العميل') + ' بعد الأمر، مثال: "كود عميل باسم احمد العطار". لإضافة عميل بكود: "أضف عميل شركة المثال بكود 1203".', 'Type the ' + cmd.kind + ' name after the command, e.g. "customer code of Ahmed Alattar". To add a customer with a code: "add customer Example Co code 1203".'));
@@ -134,7 +154,7 @@
   }
   async function run(text) {
     if (busy) return; busy = true; pending = null; say('me', esc(text));
-    HIST.push(text); HIST.splice(0, HIST.length - 6); let cmd; try { cmd = PV.some(x => pkey(x[0])) ? await askAI(HIST.length > 1 ? 'Earlier messages from the user in this chat (for context only):\n' + HIST.slice(0, -1).join('\n') + '\n\nCurrent message:\n' + text : text) : rules(text); } catch (e) { say('bot', T('تعذر استخدام الذكاء الاصطناعي: ', 'AI failed: ') + esc(e.message) + T('. استخدمت الأوامر المحلية البسيطة بدلًا منه.', '. Using the simple local commands instead.')); cmd = rules(text); }
+    if (ASK) { const B0 = build2(ASK.kind), hit = B0 && exactHit(ASK.rows, text); if (hit) { busy = false; const k0 = ASK.kind; ASK = null; return statement({ kind: k0, name: hit.key, exact: true }); } } HIST.push(text); HIST.splice(0, HIST.length - 6); let cmd; try { cmd = PV.some(x => pkey(x[0])) ? await askAI(HIST.length > 1 ? 'Earlier messages from the user in this chat (for context only):\n' + HIST.slice(0, -1).join('\n') + '\n\nCurrent message:\n' + text : text) : rules(text); } catch (e) { say('bot', T('تعذر استخدام الذكاء الاصطناعي: ', 'AI failed: ') + esc(e.message) + T('. استخدمت الأوامر المحلية البسيطة بدلًا منه.', '. Using the simple local commands instead.')); cmd = rules(text); }
     busy = false;
     if (cmd && cmd.action === 'unknown') { const c2 = rules(text); if (c2.action !== 'unknown') cmd = c2; }
     if (cmd.action === 'open_page' && PG[cmd.page]) { H().S.tab = PG[cmd.page]; window.__render(); window.scrollTo(0, 0); H().toast(T('فتحت: ' + PN[cmd.page][0], 'Opened: ' + PN[cmd.page][1])); } else if (cmd.action === 'get_statement') statement(cmd); else if (cmd.action === 'answer' && cmd.text) say('bot', esc(cmd.text)); else if (cmd.action === 'find') getCode(Object.assign({}, cmd, { kind: cmd.kind || 'customer' })); else if (cmd.action === 'get_code') getCode(cmd); else if (cmd.action === 'add_supplier' || cmd.action === 'add_customer' || cmd.action === 'add_invoice' || cmd.action === 'add_journal_entry') preview(cmd);
@@ -151,6 +171,7 @@
     const go = () => { const v = $('ai-in').value.trim(); if (v) run(v); };
     if ($('ai-send')) $('ai-send').onclick = go; if ($('ai-in')) $('ai-in').onkeydown = e => { if (e.key === 'Enter') go(); };
     if ($('ai-save')) $('ai-save').onclick = () => { document.querySelectorAll('[data-pk]').forEach(i => setPKey(i.dataset.pk, i.value.trim(), $('ai-rem').checked)); ['gemini', 'groq', 'openrouter', 'mistral'].forEach(x => sessionStorage.removeItem('rh_m_' + x)); sessionStorage.removeItem('rh_gem_model'); H().toast(T('تم الحفظ', 'Saved')); };
+    const lg = $('ai-log'); if (lg) lg.onclick = e => { const b = e.target.closest && e.target.closest('[data-act]'); if (!b) return; const P = PICKS[+b.dataset.i]; if (!P) return; if (b.dataset.act === 'pick') { say('me', esc(b.textContent)); statement({ kind: P.kind, name: P.key, exact: true }); } else { say('me', esc(b.textContent)); statement({ kind: P.kind, name: P.key, exact: true, opt: b.dataset.o }); } };
     if ($('ai-ok')) $('ai-ok').onclick = confirmSend; if ($('ai-no')) $('ai-no').onclick = () => { pending = null; say('bot', T('أُلغي. لم يُرسل شيء.', 'Cancelled. Nothing was sent.')); };
   }
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
