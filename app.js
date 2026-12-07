@@ -520,6 +520,8 @@
     const lb = $('lang'); if (lb) { lb.textContent = I18N.en() ? 'العربية' : 'English'; lb.onclick = () => { localStorage.setItem('lang', I18N.en() ? 'ar' : 'en'); render(); }; }
     I18N.apply();
     if (!I18N.en()) termDom(document.body);
+    try { document.querySelectorAll('#view table').forEach(tb => { const rs = [...tb.rows].filter(r => !r.querySelector('th')); if (rs.length < 8 || tb.dataset.sr) return; tb.dataset.sr = 1; if (tb.previousElementSibling && tb.previousElementSibling.classList && tb.previousElementSibling.classList.contains('tsearch')) return; const inp = document.createElement('input'); inp.className = 'tsearch'; inp.placeholder = '🔍 ' + (I18N.en() ? 'Search this table' : 'بحث في هذا الجدول'); inp.style.cssText = 'display:block;margin:6px 0;min-width:240px'; const nz = s => String(s || '').toLowerCase().replace(/[\u064B-\u0652ـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه'); inp.oninput = () => { const q = nz(inp.value).trim(); rs.forEach(r => { r.style.display = !q || nz(r.textContent).includes(q) ? '' : 'none'; }); }; const host = tb.parentElement && tb.parentElement.style && /overflow/.test(tb.parentElement.getAttribute('style') || '') ? tb.parentElement : tb; host.parentNode.insertBefore(inp, host); }); } catch (e) { }
+
   }
   window.__S = S; window.__render = render; window.__H = { esc, fmt, tbl, download, toast, sel, S, loadFiles };
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
