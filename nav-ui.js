@@ -59,5 +59,6 @@
     ['notes', '🔎 تقرير الملاحظات', '🔎 Review report'],
     ['reports', '📑 كل التقارير', '📑 All reports'],
     ['#', 'الإعدادات', 'Settings'],
+    ['guide', '📖 دليل المستخدم', '📖 User guide'],
     ['settings', '⚙ الإعدادات والربط', '⚙ Settings & connections']];
 })();
