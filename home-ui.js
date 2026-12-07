@@ -42,7 +42,7 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.fsxUrl = '1-fs-export.js?v=1796674000';
+  EXT.fsxUrl = '1-fs-export.js?v=1796675000';
   EXT.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
     ['#', 'التقارير', 'Reports'],
     ['acct:cls', '📊 المركز المالي وقائمة الدخل', '📊 Balance sheet & income'],
@@ -133,5 +133,5 @@
   const draw = () => { b.textContent = '🤖 ' + T('المساعد الذكي', 'AI assistant'); m.innerHTML = '<button data-go="fsa">' + T('🤖 مساعد الدراسة والإدارة', '🤖 Study & management assistant') + '</button><button data-go="ai">' + T('🧾 مساعد القيود والتقارير', '🧾 Journal & reports assistant') + '</button>'; };
   draw(); document.body.appendChild(b); document.body.appendChild(m);
   b.onclick = () => { draw(); m.style.display = m.style.display === 'block' ? 'none' : 'block'; };
-  m.onclick = e => { const g = e.target.closest('[data-go]'); if (!g) return; m.style.display = 'none'; try { window.__H.S.tab = g.dataset.go; window.__render(); window.scrollTo(0, 0); } catch (er) { } };
+  m.onclick = e => { const g = e.target.closest('[data-go]'); if (!g) return; m.style.display = 'none'; try { window.__S.tab = g.dataset.go; window.__render(); window.scrollTo(0, 0); } catch (er) { } };
 })();
