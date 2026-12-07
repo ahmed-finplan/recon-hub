@@ -25,11 +25,15 @@
   const bindGo = () => document.querySelectorAll('#view [data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
   E.views.reports = () => '<div class="card"><h3>' + T('📑 التقارير', '📑 Reports') + '</h3><p class="muted">' + T('كل التقارير في قائمة واحدة. اختر التقرير.', 'All reports in one list. Pick a report.') + '</p>' + grid(REP) + '</div>';
   E.binds.reports = bindGo;
+  E.views.gsearch = () => '<div class="card"><h3>' + T('🔍 بحث في كل شيء', '🔍 Search everything') + '</h3><p class="muted">' + T('اكتب في خانة البحث بالأعلى: عميل، مورد، حساب، مشروع أو رقم قيد. أظهرها لك الآن.', 'Type in the search box at the top: customer, supplier, account, project or entry number.') + '</p></div>';
+  E.binds.gsearch = () => { window.scrollTo(0, 0); const i = document.getElementById('gs'); if (i) { i.focus(); i.style.outline = '3px solid #f5a623'; setTimeout(() => { i.style.outline = ''; }, 2500); } };
+  E.tabs.push(['gsearch', '🔍']);
   E.tabs.push(['reports', T('📑 التقارير', '📑 Reports')]);
   const sv = E.views.settings, sb = E.binds.settings;
   E.views.settings = () => '<div class="card"><h3>' + T('⚙ الإعدادات والربط', '⚙ Settings & connections') + '</h3><p class="muted">' + T('الربط مع دفترة، مفاتيح المساعد الذكي، Power BI وباقي الأدوات.', 'Daftra connection, AI assistant keys, Power BI and other tools.') + '</p>' + grid(SET) + '</div>' + (sv ? sv() : '');
   E.binds.settings = () => { bindGo(); if (sb) sb(); };
   E.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
+    ['gsearch', '🔍 بحث في كل شيء', '🔍 Search everything'],
     ['ai', '🤖 المساعد الذكي', '🤖 AI assistant'],
     ['#', 'المالية', 'Financial'],
     ['pindb', '📊 لوحة التحكم', '📊 Dashboard'],
