@@ -42,7 +42,7 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.fsxUrl = '1-fs-export.js?v=1796682000';
+  EXT.fsxUrl = '1-fs-export.js?v=1796682100';
   EXT.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
     ['#', 'التقارير', 'Reports'],
     ['acct:cls', '📊 المركز المالي وقائمة الدخل', '📊 Balance sheet & income'],
@@ -135,12 +135,11 @@
   draw(); document.body.appendChild(b); document.body.appendChild(m);
   // keep the button off every control: try several spots and take the first with no overlap
   const SEL = 'button,a,input,select,textarea,summary,[role=button],[data-go],.b';
-  const spots = [{ b: 16, e: 16 }, { b: 16, s: 16 }, { b: 16, c: 1 }, { m: 1, e: 16 }, { m: 1, s: 16 }, { t: 70, e: 16 }, { t: 70, s: 16 }];
-  const hits = () => { const r = b.getBoundingClientRect(); let n = 0; document.querySelectorAll(SEL).forEach(x => { if (x === b || m.contains(x)) return; const q = x.getBoundingClientRect(); if (q.width < 4 || q.height < 4) return; if (q.bottom < 0 || q.top > innerHeight) return; const cs = getComputedStyle(x); if (cs.visibility === 'hidden' || cs.display === 'none') return; if (!(r.right < q.left || r.left > q.right || r.bottom < q.top || r.top > q.bottom)) n++; }); return n; };
-  const put = p => { ['top', 'bottom', 'left', 'right', 'transform', 'insetInlineEnd', 'insetInlineStart'].forEach(k => { b.style[k] = ''; }); if (p.b !== undefined) b.style.bottom = p.b + 'px'; if (p.t !== undefined) b.style.top = p.t + 'px'; if (p.m) b.style.top = '50%'; if (p.e !== undefined) b.style.insetInlineEnd = p.e + 'px'; if (p.s !== undefined) b.style.insetInlineStart = p.s + 'px'; if (p.c) { b.style.left = '50%'; b.style.transform = 'translateX(-50%)'; } };
-  const place = () => { if (m.style.display === 'block') return; let best = 0, bn = 1e9; for (let i = 0; i < spots.length; i++) { put(spots[i]); const n = hits(); if (n < bn) { bn = n; best = i; } if (!n) break; } if (bn) put(spots[best]); else put(spots[Math.max(0, spots.findIndex((p, i) => { put(p); return !hits(); }))]); };
+  const put = p => { ['top', 'bottom', 'right', 'transform', 'insetInlineEnd', 'insetInlineStart'].forEach(k => { b.style[k] = ''; }); b.style.left = p.l + 'px'; b.style.top = p.t + 'px'; };
+  const cands = () => { const W = innerWidth, H = innerHeight, bw = b.offsetWidth || 160, bh = b.offsetHeight || 40, L = []; const ys = []; for (let y = H - bh - 16; y > 70; y -= 36) ys.push(y); const xs = [W - bw - 16, 16, Math.round((W - bw) / 2), Math.round(W * 0.25), Math.round(W * 0.75 - bw)]; ys.forEach((y, k) => { if (k < 1) xs.forEach(x => L.push({ l: x, t: y })); else { L.push({ l: W - bw - 8, t: y }); L.push({ l: 8, t: y }); } }); return L; };
+  const place = () => { if (m.style.display === 'block') return; const full = b.dataset.full || (b.dataset.full = b.textContent); let best = null, bn = 1e9; for (const mode of [0, 1]) { b.textContent = mode ? '🤖' : full; for (const p of cands()) { put(p); const n = hits(); if (n < bn) { bn = n; best = p; } if (!n) break; } if (!bn) break; } put(best); if (bn && b.textContent === '🤖') { /* still touching: keep least overlap */ } };
   let tm = 0; const sched = () => { clearTimeout(tm); tm = setTimeout(place, 120); };
   addEventListener('scroll', sched, { passive: true }); addEventListener('resize', sched); setInterval(place, 900); setTimeout(place, 200);
-  b.onclick = () => { draw(); const open = m.style.display !== 'block'; if (open) { const r = b.getBoundingClientRect(); m.style.bottom = 'auto'; m.style.top = Math.max(8, r.top - 100) + 'px'; m.style.insetInlineEnd = 'auto'; m.style.left = Math.max(8, Math.min(innerWidth - 240, r.left)) + 'px'; } m.style.display = open ? 'block' : 'none'; };
+  b.onclick = () => { draw(); b.dataset.full = ''; const open = m.style.display !== 'block'; if (open) { const r = b.getBoundingClientRect(); m.style.bottom = 'auto'; m.style.top = Math.max(8, r.top - 100) + 'px'; m.style.insetInlineEnd = 'auto'; m.style.left = Math.max(8, Math.min(innerWidth - 240, r.left)) + 'px'; } m.style.display = open ? 'block' : 'none'; };
   m.onclick = e => { const g = e.target.closest('[data-go]'); if (!g) return; m.style.display = 'none'; try { window.__S.tab = g.dataset.go; window.__render(); window.scrollTo(0, 0); } catch (er) { } };
 })();
