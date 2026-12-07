@@ -15,6 +15,7 @@
   };
   const act = () => ST.items.find(c => c.id === ST.active) || null;
   const keyOf = c => c ? (sess[c.id] || c.key || '') : '';
+  const actMsg = c => !c.sub ? T('فُعّلت، لكن النطاق الفرعي ناقص. اكتبه في الإعدادات (مثال: mycompany قبل .daftra.com).', 'Activated, but the subdomain is missing. Enter it in Settings (e.g. mycompany from mycompany.daftra.com).') : !keyOf(c) ? T('فُعّلت، لكن مفتاح API غير مكتوب. اكتبه في الإعدادات ثم اضغط اختبار.', 'Activated, but the API key is not entered. Enter it in Settings, then press Test.') : T('✅ تم التفعيل للشركة «' + (c.name || c.sub) + '». لن يُسحب شيء حتى تضغط سحب بنفسك. اضغط اختبار في الإعدادات للتأكد.', '✅ Activated for "' + (c.name || c.sub) + '". Nothing is pulled until you press pull. Press Test in Settings to check.');
   const uid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
   { const st = document.createElement('style'); st.textContent = 'body.menu-open #co-bar{padding-inline-start:266px!important}@media(max-width:899px){body.menu-open #co-bar{padding-inline-start:12px!important}}'; document.head.appendChild(st); }
@@ -34,8 +35,9 @@
     if (!bar) { const h = document.querySelector('header'); if (!h) return; bar = document.createElement('div'); bar.id = 'co-bar'; bar.style.cssText = 'display:flex;gap:6px;align-items:center;padding:6px 12px;background:#eef2ff;border-bottom:1px solid #c7d2fe;flex-wrap:wrap'; h.insertAdjacentElement('afterend', bar); }
     const c = act();
     bar.innerHTML = '<b>' + T('🏢 الشركة:', '🏢 Company:') + '</b><select id="co-sel" style="min-width:160px"><option value="">' + T('— بدون شركة (إدخال يدوي) —', '— No company (manual) —') + '</option>' + ST.items.map(x => '<option value="' + x.id + '"' + (x.id === ST.active ? ' selected' : '') + '>' + esc(x.name || 'بدون اسم') + '</option>').join('') + '</select>' +
-      '<span style="font-size:13px">' + (c ? (c.activated ? T('🟢 مفعّلة', '🟢 Activated') : T('⚪ غير مفعّلة (لن تتصل بـ Daftra)', '⚪ Not activated (will not connect to Daftra)')) : '') + '</span><button class="b" id="co-set">' + T('⚙ الإعدادات', '⚙ Settings') + '</button><span style="margin-inline-start:auto;font-size:11px;color:#555">' + T('إصدار: 7 ديسمبر 15:58 (fix-25)', 'Version: Dec 7, 15:58 (fix-25)') + '</span>';
+      (c ? '<button class="b" id="co-act" style="font-size:13px">' + (c.activated ? T('🟢 مفعّلة (اضغط للإيقاف)', '🟢 Activated (click to turn off)') : T('⚪ غير مفعّلة، اضغط للتفعيل', '⚪ Not activated, click to activate')) + '</button>' : '') + '<button class="b" id="co-set">' + T('⚙ الإعدادات', '⚙ Settings') + '</button><span style="margin-inline-start:auto;font-size:11px;color:#555">' + T('إصدار: 7 ديسمبر 16:00 (fix-26)', 'Version: Dec 7, 16:00 (fix-26)') + '</span>';
     document.getElementById('co-sel').onchange = e => switchTo(e.target.value);
+    const ca = document.getElementById('co-act'); if (ca) ca.onclick = () => { const c0 = act(); if (!c0) return; c0.activated = !c0.activated; persist(); applyToConnect(); drawBar(); if (c0.activated) { H().toast(actMsg(c0)); if (!c0.sub || !keyOf(c0)) { H().S.tab = 'settings'; } } else H().toast(T('أُوقف الاتصال. لن يتصل بـ Daftra.', 'Connection turned off. Nothing will reach Daftra.')); window.__render(); };
     document.getElementById('co-set').onclick = () => { H().S.tab = 'settings'; window.__render(); window.scrollTo(0, 0); };
   }
 
@@ -58,7 +60,7 @@
       const c = ST.items.find(x => x.id === el.dataset.id); if (!c) return; const f = el.dataset.f;
       if (f === 'key') { sess[c.id] = el.value.trim(); if (c.remember) c.key = sess[c.id]; }
       else if (f === 'remember') { c.remember = el.checked; if (el.checked) c.key = sess[c.id] || c.key || ''; else delete c.key; }
-      else if (f === 'activated') { if (el.checked && !confirm(T('تفعيل الاتصال بحساب «' + (c.name || '') + '» الحقيقي؟ لن يُسحب شيء حتى تضغط سحب بنفسك.', 'Activate the connection to the real account of "' + (c.name || '') + '"? Nothing is pulled until you press pull yourself.'))) { el.checked = false; return; } c.activated = el.checked; }
+      else if (f === 'activated') { c.activated = el.checked; if (el.checked) H().toast(actMsg(c)); }
       else c[f] = el.value.trim();
       persist(); applyToConnect(); drawBar(); if (f === 'activated') window.__render();
     });
