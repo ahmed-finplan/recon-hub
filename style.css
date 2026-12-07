@@ -67,4 +67,14 @@ body.menu-open #ai-keybar{padding-inline-start:266px!important}@media(max-width:
 #ai-keybar,#co-bar,#databar{box-sizing:border-box;max-width:100%;overflow-wrap:anywhere}
 
 @media(max-width:700px){.rp,.card,.fs{max-width:100%;overflow-x:auto}.rp table,.card table{max-width:100%}main{overflow-x:hidden}.row{flex-wrap:wrap}}
-@media(max-width:700px){main{padding-bottom:70px}#ai-keybar{max-height:40vh;overflow:auto}.vatbox{overflow-x:visible}.vatbox table{width:100%;table-layout:fixed}.vatbox th:nth-child(6),.vatbox td:nth-child(6),.vatbox th:nth-child(4),.vatbox td:nth-child(4){display:none}.vatbox th,.vatbox td{padding:4px 3px;font-size:12px;word-break:break-word}.vatbox th:nth-child(1),.vatbox td:nth-child(1){width:8%}.vatbox th:nth-child(2),.vatbox td:nth-child(2){width:34%}.vatbox input{width:100%;min-width:0;box-sizing:border-box;padding:3px;font-size:12px}}
+@media(max-width:700px){main{padding-bottom:70px}#ai-keybar{max-height:40vh;overflow:auto}
+.vatbox{overflow-x:visible}.vatbox table,.vatbox tbody{display:block;width:100%}.vatbox thead{display:none}
+.vatbox tr{display:grid;grid-template-columns:1fr 1fr 1fr;gap:2px 6px;padding:6px 4px;border-bottom:1px solid #d5dbe8}
+.vatbox td{display:block;padding:0;border:0;font-size:12px;word-break:break-word;min-width:0}
+.vatbox td:nth-child(1){grid-column:1;font-weight:700}.vatbox td:nth-child(2){grid-column:2/4;font-weight:700}
+.vatbox td:nth-child(3){grid-column:1}.vatbox td:nth-child(4){grid-column:2}.vatbox td:nth-child(5){grid-column:3}
+.vatbox td:nth-child(3)::before{content:'المبلغ';display:block;color:#666;font-size:10px}.vatbox td:nth-child(4)::before{content:'التعديلات';display:block;color:#666;font-size:10px}.vatbox td:nth-child(5)::before{content:'الضريبة';display:block;color:#666;font-size:10px}
+.vatbox td:nth-child(6){grid-column:1/4;font-size:10px;color:#666}
+.vatbox td:empty{display:none}.vatbox td:nth-child(3):empty::before{display:none}
+.vatbox input{width:100%;min-width:0;box-sizing:border-box;padding:3px;font-size:12px}}
+@media(max-width:700px){#ai-fabm{max-width:calc(100vw - 16px);box-sizing:border-box}#ai-fabm button{white-space:normal;max-width:100%}}
