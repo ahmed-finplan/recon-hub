@@ -152,6 +152,7 @@
       if (!cmd.business_name) return say('bot', T('ما اسم المورد؟', 'What is the supplier name?'));
       pending = { cmd, body: { Supplier: { business_name: cmd.business_name, is_offline: cmd.email ? 0 : 1, email: cmd.email || undefined, mobile: cmd.phone || undefined } }, path: '/suppliers.json' };
     } else if (cmd.action === 'add_journal_entry') {
+      { const bad = (cmd.lines || []).filter(l => l && /\(اختر\)|\(choose\)/i.test(String(l.account || ''))); if (bad.length) return say('bot', '⛔ ' + T('لا يمكن المتابعة: ' + bad.length + ' سطر بدون حساب محدد (اختر). اكتب اسم الحساب من دليل حساباتك وأعد المحاولة. لن أختار حسابًا بالنيابة عنك.', bad.length + ' line(s) have no account chosen. Type the account from your chart. I will not pick one for you.')); }
       if (resolveLines(cmd)) return;
       const L = (cmd.lines || []).filter(l => l && l.account && (+l.debit > 0 || +l.credit > 0)); const D = L.reduce((t, l) => t + (+l.debit || 0), 0), C = L.reduce((t, l) => t + (+l.credit || 0), 0);
       if (L.length < 2) return say('bot', T('فهمت أنك تريد تسجيل قيد، لكن ينقصني الحسابات والمبالغ (طرف مدين وطرف دائن). اكتبها مثل: "سجل قيد عهدة محمد رياض 5000 من حساب البنك".', 'I understood you want to record an entry, but I need the accounts and amounts (a debit and a credit side). For example: "record an entry: custody Mohamed Riyad 5000 from the bank".'));
@@ -177,12 +178,13 @@
         '<div>' + (pending.draftJ ? T('سيُرسل إلى دفترة كقيد مسودة (draft) بالعملة SAR، وتراجعه وتعتمده من دفترة.', 'Will be sent to Daftra as a DRAFT journal (currency SAR); you review and approve it in Daftra.') : live() ? T('وضع حقيقي: سيُرسل إلى Daftra الشركة المفعّلة.', 'LIVE: will be sent to the activated company on Daftra.') : T('وضع تجريبي: لن يُرسل إلى Daftra (الشركة غير مفعّلة).', 'SAMPLE mode: will NOT be sent to Daftra (company not activated).')) + '</div><button class="btn" id="ai-ok">' + T('تأكيد وإرسال', 'Confirm and send') + '</button> ') + '<div style="margin-top:6px"><b>' + T('أسجل ولا لأ؟ (اكتب: سجّل / لا)', 'Post it or not? (type: yes / no)') + '</b></div><button id="ai-no">' + T('إلغاء', 'Cancel') + '</button>');
   }
   async function confirmSend() { await confirmSend0(); nextQ(); }
+  let SENDING = false;
   async function confirmSend0() {
-    const p = pending; pending = null; if (!p) return; if (p.cmd && p.cmd._docs) p.cmd._docs.forEach(d => d._done = true); if (p.noSend || p.miss) return say('bot', T('تم الاطلاع. لم يُرسل شيء إلى Daftra لأن إرسال الفواتير والقيود غير مفعّل بعد. أخبرني إن أردت تعديلًا.', 'Noted. Nothing was sent to Daftra because sending invoices and entries is not enabled yet. Tell me if you want a change.'));
+    if (SENDING) return; const p = pending; pending = null; if (!p) return; document.querySelectorAll('#ai-ok,#ai-no').forEach(b => { b.disabled = true; }); if (p.cmd && p.cmd._docs) p.cmd._docs.forEach(d => d._done = true); if (p.noSend || p.miss) return say('bot', T('تم الاطلاع. لم يُرسل شيء إلى Daftra لأن إرسال الفواتير والقيود غير مفعّل بعد. أخبرني إن أردت تعديلًا.', 'Noted. Nothing was sent to Daftra because sending invoices and entries is not enabled yet. Tell me if you want a change.'));
     if (!live()) return say('bot', T('تمت المحاكاة فقط (وضع تجريبي). لم يتغير شيء في Daftra.', 'Simulated only (sample mode). Nothing changed in Daftra.'));
     const c = co(); try {
       const r = await fetch('https://' + c.sub + '.' + c.host + '/api2' + p.path, { method: 'POST', headers: { apikey: c.key, Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(p.post || p.body) });
-      const t = await r.text(); if (r.ok && p.draftJ) { let id = ''; try { id = JSON.parse(t).id || ''; } catch (e) { } return say('bot', '✅ ' + T('سُجّل كمسودة في دفترة' + (id ? ' (رقم ' + id + ')' : '') + '. راجعه واعتمده من دفترة.', 'Saved as a draft in Daftra' + (id ? ' (id ' + id + ')' : '') + '. Review and approve it in Daftra.')); } say('bot', (r.ok ? '✅ ' : '❌ ') + 'Daftra ' + r.status + '<pre style="white-space:pre-wrap;direction:ltr;text-align:left">' + esc(t.slice(0, 600)) + '</pre>');
+      const t = await r.text(); if (r.ok) logSent(p); if (r.ok && p.draftJ) { let id = ''; try { id = JSON.parse(t).id || ''; } catch (e) { } return say('bot', '✅ ' + T('سُجّل كمسودة في دفترة' + (id ? ' (رقم ' + id + ')' : '') + '. راجعه واعتمده من دفترة.', 'Saved as a draft in Daftra' + (id ? ' (id ' + id + ')' : '') + '. Review and approve it in Daftra.')); } say('bot', (r.ok ? '✅ ' : '❌ ') + 'Daftra ' + r.status + '<pre style="white-space:pre-wrap;direction:ltr;text-align:left">' + esc(t.slice(0, 600)) + '</pre>');
     } catch (e) { say('bot', '❌ ' + T('فشل الاتصال بـ Daftra: ', 'Could not reach Daftra: ') + esc(e.message)); }
   }
   async function run(text) {
@@ -277,8 +279,29 @@
     if (inv.date && rc.date && Math.abs(new Date(inv.date) - new Date(rc.date)) <= 10 * 864e5) sc += 0.5;
     return sc;
   }
+
+  // ---- round-3 safety guards: hard blocks before any entry is prepared
+  const SENT = () => { try { return JSON.parse(localStorage.getItem('rh_sendlog') || '[]'); } catch (e) { return []; } };
+  const dkey = inv => ((inv.party || '') + '|' + (inv.number || '')).replace(/\s+/g, '').toLowerCase();
+  function logSent(p) { try { const d = p && p.cmd && p.cmd._docs && p.cmd._docs[0]; if (!d || !d.number) return; const L = SENT(); L.push({ k: dkey(d), t: new Date().toISOString() }); localStorage.setItem('rh_sendlog', JSON.stringify(L.slice(-300))); } catch (e) { } }
+  function docIssues(inv, rc) {
+    const B = [], r2 = x => Math.round(x * 100) / 100, sub = num(inv.subtotal), vat = num(inv.vat), tot = num(inv.total);
+    if (inv.direction !== 'purchase' && inv.direction !== 'sales') B.push(T('لم أستطع تحديد هل هي فاتورة شراء أم بيع. لن أخمّن الاتجاه.', 'Direction (purchase or sales) is unclear. I will not guess it.'));
+    if (inv.currency && !/^(SAR|SR|ريال|ر\.?س)/i.test(String(inv.currency).trim()) && !(num(inv.rate) > 0)) B.push(T('العملة ' + esc(inv.currency) + ' وليست الريال ولا يوجد سعر صرف. القيد يكون بالريال فقط.', 'Currency ' + esc(inv.currency) + ' is not SAR and no exchange rate is given. Entries are in SAR only.'));
+    if (tot < 0 || /credit\s*note|إشعار دائن|اشعار دائن|مرتجع|إشعار مدين|اشعار مدين|debit\s*note/i.test((inv.notes || '') + ' ' + (inv.type || '') + ' ' + (inv.number || ''))) B.push(T('تبدو إشعارًا دائنًا/مدينًا أو مرتجعًا. لا أسجّلها تلقائيًا، سجّلها يدويًا.', 'This looks like a credit/debit note or a return. I do not post these automatically.'));
+    if (!(tot > 0)) B.push(T('لم أقرأ إجمالي الفاتورة.', 'The invoice total was not read.'));
+    else if (!(sub > 0) && !(vat > 0)) B.push(T('الإجمالي موجود لكن لا يوجد مبلغ قبل الضريبة ولا ضريبة. أحتاج الاثنين للتأكد.', 'Total found but no subtotal or VAT. I need both to verify.'));
+    else if (Math.abs(r2(sub + vat) - r2(tot)) > 0.011) B.push(T('المبلغ قبل الضريبة ' + H().fmt(sub) + ' + الضريبة ' + H().fmt(vat) + ' = ' + H().fmt(r2(sub + vat)) + ' ولا يساوي الإجمالي ' + H().fmt(tot) + '. قد تكون قراءة خاطئة.', 'Subtotal + VAT = ' + H().fmt(r2(sub + vat)) + ' but total is ' + H().fmt(tot) + '. Probably a misread.'));
+    else if (vat > 0 && sub > 0 && Math.abs(vat / sub - 0.15) > 0.012) B.push(T('نسبة الضريبة ' + (vat / sub * 100).toFixed(1) + '% وليست 15%. راجع الفاتورة (قد تكون معفاة أو بخصم أو قراءة خاطئة).', 'VAT rate is ' + (vat / sub * 100).toFixed(1) + '%, not 15%. Check the invoice.'));
+    if (inv.direction === 'purchase' && vat > 0) { const vn = String(inv.vat_number || '').replace(/\D/g, ''); if (!/^3\d{13}3$/.test(vn)) B.push(T('الرقم الضريبي للمورد ' + (vn ? 'غير صحيح (' + esc(vn) + ')' : 'غير موجود') + '. المطلوب 15 رقمًا يبدأ وينتهي بـ 3. لن تُحتسب الضريبة كقابلة للاسترداد قبل اختيارك.', 'Supplier VAT number is ' + (vn ? 'invalid (' + esc(vn) + ')' : 'missing') + '. It must be 15 digits starting and ending with 3. VAT will not be treated as recoverable until you decide.')); }
+    if (inv.number && SENT().some(x => x.k === dkey(inv))) B.push(T('الفاتورة ' + esc(inv.number) + ' من نفس الطرف سبق إرسالها من هذا المتصفح. خوفًا من التسجيل المزدوج لن أجهزها.', 'Invoice ' + esc(inv.number) + ' from the same party was already sent from this browser. Not preparing it again to avoid double registration.'));
+    if (rc && rc._used) B.push(T('إيصال التحويل هذا سبق ربطه بفاتورة أخرى.', 'This receipt was already matched to another invoice.'));
+    return B;
+  }
   function showItem(it) {
-    const inv = it.inv, rc = it.rc; if (rc) {
+    const inv = it.inv, rc = it.rc;
+    { const B = docIssues(inv, rc); if (B.length) { say('bot', '⛔ <b>' + T('توقفت قبل تجهيز القيد', 'Stopped before preparing the entry') + '</b> (' + esc(inv.party || '') + ' ' + esc(inv.number || '') + ')<ul>' + B.map(x => '<li>' + x + '</li>').join('') + '</ul>' + T('صحّح الفاتورة أو ارفع صورة أوضح. لم يُجهَّز ولم يُرسل شيء.', 'Fix the invoice or upload a clearer image. Nothing was prepared or sent.')); [inv, rc].forEach(d => { if (d) d._done = true; }); return nextQ(); } }
+    if (rc) {
       const Tt = num(inv.total), P = num(rc.total), df = Math.round((Tt - P) * 100) / 100;
       if (Math.abs(df) < 0.01) say('bot', T('✅ الفاتورة ' + esc(inv.number || '') + ' والتحويل متطابقان (' + H().fmt(Tt) + '). قيد واحد: مشتريات + ضريبة + مورد + سداد من البنك.', '✅ Invoice ' + esc(inv.number || '') + ' and the transfer match (' + H().fmt(Tt) + '). One entry: purchase + VAT + supplier + bank payment.'));
       else say('bot', '⚠️ ' + T('فرق ' + H().fmt(Math.abs(df)) + ' بين الفاتورة (' + H().fmt(Tt) + ') والتحويل (' + H().fmt(P) + '). ' + (df > 0 ? 'افترضت دفعة جزئية: المتبقي ' + H().fmt(df) + ' يبقى على المورد.' : 'افترضت أنه رسوم بنكية ' + H().fmt(-df) + '.') + ' لو غير كده اكتب: دفعة جزئية / رسوم بنكية / استقطاع.', 'Difference ' + H().fmt(Math.abs(df)) + ' between invoice (' + H().fmt(Tt) + ') and transfer (' + H().fmt(P) + '). Assumed ' + (df > 0 ? 'a partial payment' : 'a bank fee') + '. Type: partial / bank fee / withholding to change.'));
@@ -292,7 +315,8 @@
     it.mode = m; say('me', esc(text)); pending = null; showItem(it); return true;
   }
   async function readDocs(files) {
-    if (!files.length) return; say('me', T('📎 رفعت ' + files.length + ' مستند', '📎 uploaded ' + files.length + ' document(s)'));
+    if (!files.length) return; if (!sessionStorage.getItem('rh_upok')) { if (!window.confirm(T('تنبيه: الصور والملفات سترسل إلى مزوّد الذكاء الاصطناعي (Gemini أو Groq) لقراءتها. لا ترفع مستندات لا تريد مشاركتها. هل تريد المتابعة؟', 'Warning: images and files are sent to the AI provider (Gemini or Groq) to be read. Do not upload documents you do not want to share. Continue?'))) return; sessionStorage.setItem('rh_upok', '1'); }
+    say('me', T('📎 رفعت ' + files.length + ' مستند', '📎 uploaded ' + files.length + ' document(s)'));
     const nd = [];
     for (const f of files) { try { say('bot', T('أقرأ: ', 'Reading: ') + esc(f.name) + '...'); const d = await readDoc(f); d._f = f.name; nd.push(d); say('bot', '<b>' + esc(f.name) + '</b>' + docCard(d)); } catch (e) { say('bot', '❌ ' + esc(f.name) + ': ' + esc(e.message)); } }
     POOL = POOL.filter(d => !d._done).concat(nd.filter(d => d.type === 'invoice' || d.type === 'transfer_receipt'));
