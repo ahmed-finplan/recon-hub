@@ -37,6 +37,7 @@
     if (y >= 1300 && y <= 1500 && m >= 1 && m <= 12 && d >= 1 && d <= 30) return hijri(y, m, d);
     if (y < 100) y += 2000;
     if (m < 1 || m > 12 || d < 1 || d > 31 || y < 1990 || y > 2100) return null;
+    { const dt = new Date(Date.UTC(y, m - 1, d)); if (dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null; } // 31/02 is not a date
     return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   }
   function toDate(v, monthFirst) {
@@ -154,7 +155,7 @@
     const cand = [run(pts, 1), run(pts, -1), run(pts.slice().reverse(), 1), run(pts.slice().reverse(), -1)].sort((x, y) => y.ok - x.ok)[0];
     return { checked: pts.length - 1, ok: cand.ok, breaks: cand.br.slice(0, 20), nBreaks: cand.br.length };
   }
-  const days = (a, b) => (a && b) ? Math.abs((Date.parse(a) - Date.parse(b)) / 86400000) : 0;
+  const days = (a, b) => (a && b) ? Math.abs((Date.parse(a) - Date.parse(b)) / 86400000) : ((!a && !b) ? 0 : 1e9); // a line with no date never matches a dated line
   const toks = s => new Set(normDigits(s).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1));
   function sim(a, b) {
     const A = toks(a), B = toks(b); if (!A.size || !B.size) return 0;
@@ -177,6 +178,11 @@
       matches.push({ id, bank: bis, led: ljs, type });
       bis.forEach(b => bm[b] = id); ljs.forEach(l => lm[l] = id);
     };
+    // date-sorted index per sign so each bank line only looks at ledger lines inside its date window (fast on 10k+ lines)
+    const dN = d => d ? Date.parse(d) / 864e5 : NaN;
+    const mkIdx = (arr) => { const o2 = { 1: [], '-1': [], 0: [] }; arr.forEach((x, j) => { const dd = dN(x.date); if (!isNaN(dd)) o2[Math.sign(x.amt) || 0].push([dd, j]); }); Object.keys(o2).forEach(k => o2[k].sort((a, b) => a[0] - b[0])); return o2; };
+    const lIdx = mkIdx(led), bIdx = mkIdx(bank);
+    const near = (idx, sign, date, tol, taken, lim) => { const A = idx[sign || 0] || [], d0 = dN(date); if (isNaN(d0)) return []; let lo = 0, hi = A.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (A[mid][0] < d0 - tol) lo = mid + 1; else hi = mid; } const out = []; for (let i = lo; i < A.length && A[i][0] <= d0 + tol; i++) if (taken[A[i][1]] < 0) out.push([Math.abs(A[i][0] - d0), A[i][1]]); out.sort((a, b) => a[0] - b[0] || a[1] - b[1]); return out.slice(0, lim).map(x => x[1]); };
     // pass 1: same amount + same reference
     bank.forEach((b, bi) => {
       if (bm[bi] >= 0 || !b.ref) return;
@@ -197,11 +203,10 @@
       bank.forEach((b, bi) => {
         if (bm[bi] >= 0) return;
         let best = -1, bd = 1e9;
-        led.forEach((l, j) => {
-          if (lm[j] >= 0 || days(b.date, l.date) > o.tolDays) return;
-          const d = Math.abs(Math.round(l.amt * 100) - Math.round(b.amt * 100)) / 100;
+        [Math.sign(b.amt), 0].filter((v, i, a) => a.indexOf(v) === i).forEach(sg => near(lIdx, sg, b.date, o.tolDays, lm, 1e9).forEach(j => {
+          const l = led[j]; const d = Math.abs(Math.round(l.amt * 100) - Math.round(b.amt * 100)) / 100;
           if (d <= o.tolAmt + 1e-9 && d < bd) { bd = d; best = j; }
-        });
+        }));
         if (best >= 0) add([bi], [best], 'فرق مبلغ بسيط');
       });
     }
@@ -209,7 +214,7 @@
     if (o.combos) {
       bank.forEach((b, bi) => {
         if (bm[bi] >= 0) return;
-        const c = led.map((l, j) => j).filter(j => lm[j] < 0 && Math.sign(led[j].amt) === Math.sign(b.amt) && days(b.date, led[j].date) <= o.tolDays + 4).slice(0, 40);
+        const c = near(lIdx, Math.sign(b.amt), b.date, o.tolDays + 4, lm, 40); // the 40 NEAREST dates, not the first 40 in file order
         for (let x = 0; x < c.length; x++) for (let y = x + 1; y < c.length; y++) {
           if (lm[c[x]] >= 0 || lm[c[y]] >= 0) continue;
           if (Math.abs(led[c[x]].amt + led[c[y]].amt - b.amt) < 0.005) { add([bi], [c[x], c[y]], 'سطر بنك = سطرين دفاتر'); return; }
@@ -217,7 +222,7 @@
       });
       led.forEach((l, lj) => {
         if (lm[lj] >= 0) return;
-        const c = bank.map((b, j) => j).filter(j => bm[j] < 0 && Math.sign(bank[j].amt) === Math.sign(l.amt) && days(l.date, bank[j].date) <= o.tolDays + 4).slice(0, 40);
+        const c = near(bIdx, Math.sign(l.amt), l.date, o.tolDays + 4, bm, 40);
         for (let x = 0; x < c.length; x++) for (let y = x + 1; y < c.length; y++) {
           if (bm[c[x]] >= 0 || bm[c[y]] >= 0) continue;
           if (Math.abs(bank[c[x]].amt + bank[c[y]].amt - l.amt) < 0.005) { add([c[x], c[y]], [lj], 'سطرين بنك = سطر دفاتر'); return; }
