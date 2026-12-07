@@ -53,7 +53,7 @@
   }
   function setTable(d, headers, rows) { d.raw = [headers].concat(rows); d.hdr = 0; rebuild(d); }
   async function readPdf(file) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob(['importScripts("https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js");'], { type: 'text/javascript' }));
+    await Core.pdfWorker();
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
     const pages = [];
     for (let i = 1; i <= doc.numPages; i++) {
