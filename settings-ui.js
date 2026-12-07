@@ -17,6 +17,7 @@
   const keyOf = c => c ? (sess[c.id] || c.key || '') : '';
   const uid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
+  { const st = document.createElement('style'); st.textContent = 'body.menu-open #co-bar{padding-inline-start:266px!important}@media(max-width:899px){body.menu-open #co-bar{padding-inline-start:12px!important}}'; document.head.appendChild(st); }
   function applyToConnect() { const c = act(); if (window.__CONNSET) window.__CONNSET(c ? c.sub : '', c ? c.host : '', keyOf(c)); }
   window.__RHCO = { allow: () => { const c = act(); return !c || !!c.activated; }, active: () => act(), list: () => ST.items.map(c => ({ id: c.id, name: c.name })) };
   applyToConnect();
@@ -33,7 +34,7 @@
     if (!bar) { const h = document.querySelector('header'); if (!h) return; bar = document.createElement('div'); bar.id = 'co-bar'; bar.style.cssText = 'display:flex;gap:6px;align-items:center;padding:6px 12px;background:#eef2ff;border-bottom:1px solid #c7d2fe;flex-wrap:wrap'; h.insertAdjacentElement('afterend', bar); }
     const c = act();
     bar.innerHTML = '<b>' + T('🏢 الشركة:', '🏢 Company:') + '</b><select id="co-sel" style="min-width:160px"><option value="">' + T('— بدون شركة (إدخال يدوي) —', '— No company (manual) —') + '</option>' + ST.items.map(x => '<option value="' + x.id + '"' + (x.id === ST.active ? ' selected' : '') + '>' + esc(x.name || 'بدون اسم') + '</option>').join('') + '</select>' +
-      '<span style="font-size:13px">' + (c ? (c.activated ? T('🟢 مفعّلة', '🟢 Activated') : T('⚪ غير مفعّلة (لن تتصل بـ Daftra)', '⚪ Not activated (will not connect to Daftra)')) : '') + '</span><button class="b" id="co-set">' + T('⚙ الإعدادات', '⚙ Settings') + '</button><span style="margin-inline-start:auto;font-size:11px;color:#555">' + T('إصدار: 7 ديسمبر 11:25 (fix-4)', 'Version: Dec 7, 11:25 (fix-4)') + '</span>';
+      '<span style="font-size:13px">' + (c ? (c.activated ? T('🟢 مفعّلة', '🟢 Activated') : T('⚪ غير مفعّلة (لن تتصل بـ Daftra)', '⚪ Not activated (will not connect to Daftra)')) : '') + '</span><button class="b" id="co-set">' + T('⚙ الإعدادات', '⚙ Settings') + '</button><span style="margin-inline-start:auto;font-size:11px;color:#555">' + T('إصدار: 7 ديسمبر 11:40 (fix-6)', 'Version: Dec 7, 11:40 (fix-6)') + '</span>';
     document.getElementById('co-sel').onchange = e => switchTo(e.target.value);
     document.getElementById('co-set').onclick = () => { H().S.tab = 'settings'; window.__render(); window.scrollTo(0, 0); };
   }
