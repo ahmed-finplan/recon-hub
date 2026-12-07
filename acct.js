@@ -437,6 +437,7 @@
   const KW = [
     ['تكلفة المبيعات', /cost of (goods|sales|revenue)|cogs|تكلفة المبيعات|تكلفة البضاعة|تكلفة البضاعه|تكلفة المبيع/i],
     ['مصروفات الإهلاك', /^(?!.*(accumulated|مجمع)).*(depreciation|إهلاك|اهلاك|استهلاك)/i],
+    ['مصروفات إدارية وعمومية', /bank (charges|fees|commission)|finance (cost|charge)|interest (expense|paid)|فوائد(?!\s*(دائنة|مقبوضة))|عمولات? بنكي|مصاريف بنكي|مصروفات بنكي|رسوم بنكي|تكاليف التمويل|مصاريف تمويل/i],
     ['مصروفات إدارية وعمومية', /^(?!.*(prepaid|مقدم|مدفوعة|مستحق|accrued|payable)).*(expense|salary|salaries|rent\b|utilities|office|مصروف|مصاريف|رواتب|إيجار|ايجار)/i],
     ['الأصول الثابتة', /fixed asset|property|equipment|furniture|vehicle|accumulated dep|أصول ثابتة|أثاث|معدات|سيارات|مباني|أراضي|إهلاك|اهلاك/i],
     ['الأصول المتداولة', /cash|bank|receivable|inventory|stock|prepaid|advance|vat receivable|input vat|asset|صندوق|بنك|عملاء|مدينون|مخزون|مقدم|أصول|عهدة|عهد/i],
@@ -508,7 +509,7 @@
     const entries = Object.values(ent);
     entries.forEach(e => { const L = e.lines; e.hasVat = L.some(isVat); const rexp = L.some(l => isRev(l) || /^5/.test(l.code) || (/^1/.test(l.code) && !isCashL(l))); const only5 = e.hasVat && !L.some(l => isRev(l) || (/^1/.test(l.code) && !isCashL(l))) && L.some(l => /^5/.test(l.code)); const fine = only5 && L.filter(l => /^5/.test(l.code)).reduce((x, l) => x + l.dr - l.cr, 0) > 0.005 && !L.some(l => isIn(l) && l.dr - l.cr > 0.005) && L.filter(isOut).reduce((x, l) => x + l.dr - l.cr, 0) > 0.005; e.settle = e.hasVat && (!rexp || fine); e.date = L.map(l => l.date).sort()[0]; e.out = L.filter(isOut).reduce((a, l) => a + l.cr - l.dr, 0); e.inn = L.filter(isIn).reduce((a, l) => a + l.dr - l.cr, 0); e.pay = e.settle ? (-e.out) - e.inn : 0; });
     // pay = output cleared (debit) minus input applied (credit) = cash to the authority
-    entries.forEach(e => { if (e.settle) { const od = L2(e.lines.filter(isOut), l => l.dr - l.cr), ic = L2(e.lines.filter(isIn), l => l.cr - l.dr); e.pay = od - ic; } });
+    entries.forEach(e => { if (e.settle) { const od = L2(e.lines.filter(isOut), l => l.dr - l.cr), ic = L2(e.lines.filter(isIn), l => l.cr - l.dr); e.pay = od - ic; e.fine = L2(e.lines.filter(l => /^5/.test(l.code)), l => l.dr - l.cr); } });
     function L2(arr, f) { return arr.reduce((a, l) => a + f(l), 0); }
     const within = (x, a, b) => (!a || x >= a) && (!b || x <= b);
     const calc = (a, b) => {
