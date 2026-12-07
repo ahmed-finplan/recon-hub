@@ -6,6 +6,7 @@
   const REP = [
     ['full', '📘', 'التقرير الشامل (قوائم + مشاريع + مصروفات + عهد + شركاء)', 'Comprehensive report (statements + projects + expenses + custodies + partners)'],
     ['expr', '🧾', 'تقرير المصروفات (ملوّن + لوحة)', 'Expenses report (colored + dashboard)'],
+    ['notes', '🔎', 'تقرير الملاحظات (تكرارات مشتبه بها)', 'Review report (suspected repeats)'],
     ['acct:cls', '📊', 'المركز المالي وقائمة الدخل', 'Balance sheet & income statement'],
     ['acct:tb', '⚖️', 'ميزان المراجعة', 'Trial balance'],
     ['pinc', '⭐', 'كشف حساب العميل', 'Customer statement'],
@@ -55,6 +56,7 @@
     ['#', 'التقارير', 'Reports'],
     ['full', '📘 التقرير الشامل', '📘 Comprehensive report'],
     ['expr', '🧾 تقرير المصروفات', '🧾 Expenses report'],
+    ['notes', '🔎 تقرير الملاحظات', '🔎 Review report'],
     ['reports', '📑 كل التقارير', '📑 All reports'],
     ['#', 'الإعدادات', 'Settings'],
     ['settings', '⚙ الإعدادات والربط', '⚙ Settings & connections']];
