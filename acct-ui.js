@@ -460,7 +460,7 @@
     if (F) h += '<h3 class="pb">قائمة المركز المالي</h3>' + bsHTML(F) + '<h3 class="pb">قائمة الدخل</h3>' + isHTML(F) + '<h3 class="pb">الإيضاحات المتممة للقوائم المالية</h3>' + noteHTML(notesData()) + '<h3 class="pb">النسب المالية</h3>' + tbl(['النسبة', 'القيمة'], Object.keys(F.ratios).map(k => [k, F.ratios[k] === null ? '' : R2(F.ratios[k])]), { num: [1] });
     if (B.sales || B.merged) { const C = vatCompute(); h += '<h3 class="pb">إقرار ضريبة القيمة المضافة (مسودة) من ' + esc(ST.vat.from) + ' إلى ' + esc(ST.vat.to) + '</h3>' + tbl(['الخانة', 'البند', 'المبلغ', 'التعديلات', 'الضريبة'], Array.from({ length: 12 }, (_, i) => { const b = C.ret.boxes[i + 1]; return [i + 1, BOXN[i + 1], R2(b.amount), R2(b.adj), R2(b.vat)]; }).concat([[13, 'إجمالي الضريبة المستحقة للفترة', '', '', R2(C.ret.b13)], [14, 'التصحيحات', '', '', R2(C.ret.b14)], [15, 'رصيد مرحل', '', '', R2(C.ret.b15)], [16, 'صافي الضريبة المستحقة (المستردة)', '', '', R2(C.ret.b16)]]), { num: [2, 3, 4], limit: 40 }); }
     if (F) { const Z = zk(); h += '<h3 class="pb">ورقة عمل الزكاة (مسودة)</h3>' + tbl(['البند', 'المبلغ'], [['الربح المعدل', R2(Z.adjProfit)], ['إجمالي الإضافات', R2(Z.additions)], ['الحسميات', R2(Z.deductions)], ['الوعاء الزكوي', R2(Z.base)], ['معدل الزكاة %', (Z.rate * 100).toFixed(4)], ['الزكاة', R2(Z.zakat)], ['ضريبة الدخل', R2(Z.cit)]], { num: [1] }); }
-    return h + '</div>';
+    return h + (window.__RPFOOT ? window.__RPFOOT() : '') + '</div>';
   }
   function exp() {
     const B = ST.built; if (!B || (!B.fin && !B.cust && !B.proj)) return drop() + noData();
