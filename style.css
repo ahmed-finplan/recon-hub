@@ -59,3 +59,5 @@ body.menu-open #databar{padding-inline-start:266px;max-width:none}@media(max-wid
 .btn.big{padding:14px 12px;font-size:16px;flex:1}
 tr.stG td{background:#e6f6ea}tr.stR td{background:#fde6e6}tr.stO td{background:#fff0d9}tr.stGr td{background:#eceff1;color:#607d8b}.lg.stGr{color:#607d8b}
 .legend{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0;font-size:14px}.lg.stG{color:#15803d}.lg.stR{color:#b91c1c}.lg.stO{color:#b45309}
+
+#tabs .mgrp{display:block;font-size:11px;font-weight:700;opacity:.65;padding:10px 12px 2px;letter-spacing:.3px}
