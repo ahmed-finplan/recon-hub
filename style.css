@@ -78,3 +78,4 @@ body.menu-open #ai-keybar{padding-inline-start:266px!important}@media(max-width:
 .vatbox td:empty{display:none}.vatbox td:nth-child(3):empty::before{display:none}
 .vatbox input{width:100%;min-width:0;box-sizing:border-box;padding:3px;font-size:12px}}
 @media(max-width:700px){#ai-fabm{max-width:calc(100vw - 16px);box-sizing:border-box}#ai-fabm button{white-space:normal;max-width:100%}}
+@media(max-width:700px){.vatbox{max-height:none!important}.vatbox td{white-space:normal!important;text-overflow:clip!important;overflow:visible!important}}
