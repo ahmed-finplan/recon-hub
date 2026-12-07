@@ -159,13 +159,14 @@
   }
   function viewFull() {
     const D = data(); if (!D) return '<div class="card"><h3>' + T('📘 التقرير الشامل', '📘 Comprehensive report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
-    return '<div class="card">' + periodBar() + '<div class="row"><button class="btn" id="fx-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="fx-xl">⬇ Excel</button> ' + photoBtn() + '</div></div><div class="card" id="ex-body">' + fullReport(D) + '</div>';
+    return '<div class="card">' + periodBar() + '<div class="row"><button class="btn" id="fx-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="fx-xl">⬇ Excel</button> <button class="btn" id="fx-pp">📊 PowerPoint</button> ' + photoBtn() + '</div></div><div class="card" id="ex-body">' + fullReport(D) + '</div>';
   }
   function bindFull() {
     bindPhoto();
     bindPeriod();
     const p = document.getElementById('fx-pdf'); if (p) p.onclick = () => { const D = data(); if (!D) return; printNow(fullReport(D)); };
     const x = document.getElementById('fx-xl'); if (x) x.onclick = () => { const D = data(); if (D) xl(D); };
+    const pp = document.getElementById('fx-pp'); if (pp) pp.onclick = () => { const D = data(); if (D) ppt(D); };
   }
   function expSheets(D) {
     const cc = sorted(D.byCC), ac = sorted(D.byAcct), mo = Object.keys(D.byMonth).sort();
@@ -180,6 +181,51 @@
   }
 
   // ---- real Excel workbook: Data sheet + live formulas (SUMIFS) + filters + dashboard sheet. Cached values are included so any viewer shows numbers.
+  // PowerPoint export (free library, runs in the browser). Branding: only the two prepared-by names.
+  function ppt(D) {
+    if (!window.PptxGenJS) { alert(T('مكتبة العرض لم تُحمَّل. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.', 'Presentation library not loaded.')); return; }
+    const F2 = fin(D), PR = projects(D), by = 'إعداد: أحمد المغازي ومحمد اللواتي', NAVY = '14285A', ORG = 'FF7F0E', FONT = 'Tahoma';
+    const p = new PptxGenJS(); p.layout = 'LAYOUT_WIDE'; p.rtlMode = true; p.author = 'أحمد المغازي ومحمد اللواتي'; p.company = ' '; p.title = 'التقرير المالي'; p.subject = ' ';
+    const W = 13.33, num2 = v => (+v || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+    const base = (title) => { const s = p.addSlide(); s.background = { color: 'FFFFFF' }; s.addShape(p.ShapeType.rect, { x: 0, y: 0, w: W, h: 0.9, fill: { color: NAVY }, line: { color: NAVY } }); s.addShape(p.ShapeType.rect, { x: 0, y: 0.9, w: W, h: 0.06, fill: { color: ORG }, line: { color: ORG } }); s.addText(title, { x: 0.5, y: 0.1, w: W - 1, h: 0.7, fontFace: FONT, fontSize: 26, bold: true, color: 'FFFFFF', align: 'right', rtlMode: true }); s.addText(by, { x: 0.5, y: 7.05, w: W - 1, h: 0.35, fontFace: FONT, fontSize: 11, color: '555555', align: 'center', rtlMode: true }); return s; };
+    const per = D.from + ' → ' + D.to;
+    // 1 title
+    let s = p.addSlide(); s.background = { color: NAVY }; s.addShape(p.ShapeType.rect, { x: 0, y: 4.1, w: W, h: 0.08, fill: { color: ORG }, line: { color: ORG } });
+    s.addText('التقرير المالي الشامل', { x: 0.7, y: 2.0, w: W - 1.4, h: 1.3, fontFace: FONT, fontSize: 48, bold: true, color: 'FFFFFF', align: 'center', rtlMode: true });
+    s.addText('الفترة: ' + per, { x: 0.7, y: 3.3, w: W - 1.4, h: 0.6, fontFace: FONT, fontSize: 22, color: 'DDE3F0', align: 'center', rtlMode: true });
+    s.addText(by, { x: 0.7, y: 4.5, w: W - 1.4, h: 0.6, fontFace: FONT, fontSize: 20, color: 'FFFFFF', align: 'center', rtlMode: true });
+    // 2 key figures
+    s = base('الأرقام الرئيسية'); const cards = [['الإيرادات', F2.rev.t, '2CA02C'], ['المصروفات', D.total, 'D62728'], ['صافي الربح', F2.ni, F2.ni >= 0 ? '0B6E4F' : 'C2185B'], ['هامش الربح', F2.rev.t ? (100 * F2.ni / F2.rev.t).toFixed(1) + '%' : '-', '1F77B4'], ['إجمالي الأصول', F2.as.t, '9467BD']];
+    cards.forEach((c, i) => { const x = W - 0.5 - (i + 1) * 2.4 - i * 0.12 + 0.0; s.addShape(p.ShapeType.roundRect, { x, y: 1.6, w: 2.4, h: 1.7, fill: { color: c[2] }, line: { color: c[2] }, rectRadius: 0.1 }); s.addText(c[0], { x, y: 1.7, w: 2.4, h: 0.5, fontFace: FONT, fontSize: 16, color: 'FFFFFF', align: 'center', rtlMode: true }); s.addText(typeof c[1] === 'string' ? c[1] : num2(c[1]), { x, y: 2.3, w: 2.4, h: 0.8, fontFace: FONT, fontSize: 26, bold: true, color: 'FFFFFF', align: 'center' }); });
+    s.addText('الأرقام بالريال وتحسب من القيود المحمّلة للفترة فقط. المركز المالي بدون أرصدة افتتاحية إن لم تُحمَّل.', { x: 0.6, y: 3.8, w: W - 1.2, h: 0.8, fontFace: FONT, fontSize: 16, color: '444444', align: 'right', rtlMode: true });
+    s.addChart(p.charts.BAR, [{ name: 'المبلغ', labels: ['الإيرادات', 'المصروفات', 'صافي الربح'], values: [F2.rev.t, D.total, F2.ni] }], { x: 2.5, y: 4.4, w: 8.3, h: 2.6, barDir: 'col', chartColors: ['2CA02C', 'D62728', '1F77B4'], showValue: true, valAxisLabelFormatCode: '#,##0', dataLabelFormatCode: '#,##0', showLegend: false, catAxisLabelFontFace: FONT, catAxisLabelFontSize: 12, valAxisLabelFontSize: 10 });
+    // 3 monthly
+    const mo = Object.keys(D.byMonth).sort(); if (mo.length) { s = base('المصروفات الشهرية'); s.addChart(p.charts.BAR, [{ name: 'المصروف', labels: mo, values: mo.map(m => D.byMonth[m]) }], { x: 0.6, y: 1.3, w: W - 1.2, h: 5.1, barDir: 'col', chartColors: ['1F4E79'], showValue: true, dataLabelFormatCode: '#,##0', valAxisLabelFormatCode: '#,##0', showLegend: false, catAxisLabelFontFace: FONT }); const mx = mo.reduce((a, m) => D.byMonth[m] > D.byMonth[a] ? m : a, mo[0]); s.addText('أعلى شهر في المصروفات: ' + mx + ' بمبلغ ' + num2(D.byMonth[mx]) + '.', { x: 0.6, y: 6.45, w: W - 1.2, h: 0.5, fontFace: FONT, fontSize: 16, color: '333333', align: 'right', rtlMode: true }); }
+    // 4 accounts
+    const ac = sorted(D.byAcct); if (ac.length) { s = base('توزيع المصروفات حسب الحساب'); const top = ac.slice(0, 8), rest = ac.slice(8).reduce((t, x) => t + x[1], 0), it = top.concat(rest > 0 ? [['أخرى', rest]] : []); s.addChart(p.charts.PIE, [{ name: 'المصروف', labels: it.map(x => x[0]), values: it.map(x => Math.max(0, x[1])) }], { x: 0.5, y: 1.2, w: 7.2, h: 5.6, showPercent: true, showLegend: true, legendPos: 'r', legendFontFace: FONT, legendFontSize: 11, dataLabelColor: 'FFFFFF', dataLabelFontSize: 11, chartColors: ['1F4E79', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '264478', '9E480E', '636363'] });
+      s.addTable([[{ text: 'الحساب', options: { bold: true, color: 'FFFFFF', fill: { color: NAVY } } }, { text: 'المبلغ', options: { bold: true, color: 'FFFFFF', fill: { color: NAVY } } }]].concat(top.slice(0, 7).map(x => [{ text: x[0] }, { text: num2(x[1]) }])), { x: 7.9, y: 1.4, w: 4.9, colW: [3.3, 1.6], fontFace: FONT, fontSize: 12, rtlMode: true, align: 'right', border: { type: 'solid', color: 'DDDDDD', pt: 0.5 } }); }
+    // 5 cost centers
+    if (PR.length) { s = base('مراكز التكلفة والمشاريع'); const H0 = ['المركز', 'الإيراد', 'التكلفة', 'مشتريات أصول', 'الربح'].map(t => ({ text: t, options: { bold: true, color: 'FFFFFF', fill: { color: NAVY }, align: 'center' } })); s.addTable([H0].concat(PR.slice(0, 11).map(x => [{ text: x[0], options: { align: 'right' } }, num2(x[1].rev), num2(x[1].cost), x[1].cap ? num2(x[1].cap) : '-', num2(x[1].rev - x[1].cost)].map(c => typeof c === 'string' ? { text: c, options: { align: 'center' } } : c))), { x: 0.6, y: 1.3, w: W - 1.2, colW: [4.2, 2, 2, 2, 1.93], fontFace: FONT, fontSize: 14, rtlMode: true, border: { type: 'solid', color: 'DDDDDD', pt: 0.5 } }); s.addText('مشتريات الأصول (مثل السيارات) ليست مصروفًا، لذلك لا تدخل في التكلفة أو الربح وتظهر في عمود مستقل.', { x: 0.6, y: 6.4, w: W - 1.2, h: 0.55, fontFace: FONT, fontSize: 14, color: '555555', align: 'right', rtlMode: true }); }
+    // 6 custody and partners
+    const cp = Object.keys(D.custodies).map(k => ['عهدة: ' + D.custodies[k].name, D.custodies[k].close]).concat(Object.keys(D.partners).map(k => ['شريك: ' + D.partners[k].name, D.partners[k].close])); if (cp.length) { s = base('العهد والشركاء'); s.addTable([[{ text: 'الحساب', options: { bold: true, color: 'FFFFFF', fill: { color: NAVY } } }, { text: 'الرصيد الختامي', options: { bold: true, color: 'FFFFFF', fill: { color: NAVY } } }]].concat(cp.slice(0, 12).map(x => [{ text: x[0] }, { text: num2(x[1]) }])), { x: 1.5, y: 1.3, w: W - 3, colW: [7.5, 3.3], fontFace: FONT, fontSize: 14, rtlMode: true, align: 'right', border: { type: 'solid', color: 'DDDDDD', pt: 0.5 } }); s.addText('العهدة: الموجب "عليه" والسالب "له". الشريك العكس: الموجب "له".', { x: 0.6, y: 6.4, w: W - 1.2, h: 0.5, fontFace: FONT, fontSize: 14, color: '555555', align: 'right', rtlMode: true }); }
+    // 7 analysis in plain Arabic
+    const sumRev = PR.reduce((a, x) => a + x[1].rev, 0), sumCost = PR.reduce((a, x) => a + x[1].cost, 0), sumProf = sumRev - sumCost, posProf = PR.reduce((a, x) => a + Math.max(0, x[1].rev - x[1].cost), 0);
+    const L = (analysis(F2, D, PR, sumRev, sumCost, sumProf, posProf).match(/<li>[\s\S]*?<\/li>/g) || []).map(x => x.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim()).filter(Boolean);
+    s = base('التحليل بلغة بسيطة'); s.addText(L.slice(0, 7).map(t => ({ text: t, options: { bullet: true, breakLine: true, paraSpaceAfter: 10 } })), { x: 0.7, y: 1.3, w: W - 1.4, h: 5.2, fontFace: FONT, fontSize: 18, color: '222222', align: 'right', valign: 'top', rtlMode: true });
+    s.addText('تحليل آلي مبني على القيود المحمّلة، راجعه قبل الاعتماد.', { x: 0.7, y: 6.5, w: W - 1.4, h: 0.4, fontFace: FONT, fontSize: 12, color: '777777', align: 'right', rtlMode: true });
+    // 8 close
+    s = p.addSlide(); s.background = { color: NAVY }; s.addText('شكرًا', { x: 0.7, y: 2.6, w: W - 1.4, h: 1.2, fontFace: FONT, fontSize: 54, bold: true, color: 'FFFFFF', align: 'center', rtlMode: true }); s.addText(by, { x: 0.7, y: 4.2, w: W - 1.4, h: 0.6, fontFace: FONT, fontSize: 20, color: 'FFFFFF', align: 'center', rtlMode: true });
+    const AU = 'أحمد المغازي ومحمد اللواتي', fixCore = t => t.replace(/<dc:creator>[^<]*<\/dc:creator>/, '<dc:creator>' + AU + '</dc:creator>').replace(/<cp:lastModifiedBy>[^<]*<\/cp:lastModifiedBy>/, '<cp:lastModifiedBy>' + AU + '</cp:lastModifiedBy>');
+    const save = bytes => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })); a.download = 'presentation.pptx'; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 3000); };
+    p.write({ outputType: 'uint8array' }).then(raw => {
+      let out = raw; try { // the chart data workbooks inside the file carry the library name as author: neutralise them too
+        const z = XLSX.CFB.read(new Uint8Array(raw), { type: 'array' }); let ch = 0;
+        z.FullPaths.forEach((pa, i) => { if (/embeddings\/[^/]+\.xlsx$/.test(pa)) { const f = z.FileIndex[i], zz = XLSX.CFB.read(new Uint8Array(f.content), { type: 'array' }), j = zz.FullPaths.findIndex(q => /docProps\/core\.xml$/.test(q)); if (j >= 0) { const c = new TextEncoder().encode(fixCore(new TextDecoder().decode(new Uint8Array(zz.FileIndex[j].content)))); zz.FileIndex[j].content = c; zz.FileIndex[j].size = c.length; f.content = XLSX.CFB.write(zz, { fileType: 'zip', type: 'array' }); f.size = f.content.length; ch++; } } });
+        if (ch) out = XLSX.CFB.write(z, { fileType: 'zip', type: 'array' });
+      } catch (x) { out = raw; }
+      save(out);
+    });
+  }
   function xl(D) {
     const n = D.L.length, last = n + 1, R = c => 'Data!$' + c + '$2:$' + c + '$' + last, FM = (f, v) => ({ t: 'n', f, v: +v || 0 });
     const cls = c => /^[56]/.test(c) ? 'مصروف' : /^4/.test(c) ? 'إيراد' : /^1/.test(c) ? 'أصل' : /^2/.test(c) ? 'التزام' : 'ملكية';
@@ -188,8 +234,9 @@
     const F2 = fin(D), PR = projects(D), cc = sorted(D.byCC), mo = Object.keys(D.byMonth).sort(), ac = sorted(D.byAcct);
     const dash = [['لوحة التحكم - تقرير شامل'], ['من', D.from, 'إلى', D.to], [], ['الإيرادات', FM('SUM(' + R('L') + ')', F2.rev.t)], ['المصروفات', FM('SUM(' + R('J') + ')', D.total)], ['صافي الربح', FM('B4-B5', F2.ni)], ['هامش الربح', FM('IF(B4=0,0,B6/B4)', F2.rev.t ? F2.ni / F2.rev.t : 0)], [], ['مراكز التكلفة', 'المصروف', 'الإيراد', 'الربح', 'نسبة من المصروفات']];
     cc.forEach(x => { const r = dash.length + 1, rv = (PR.find(p => p[0] === x[0]) || [0, { rev: 0 }])[1].rev; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('F') + ',A' + r + ')', x[1]), FM('SUMIFS(' + R('L') + ',' + R('F') + ',A' + r + ')', rv), FM('C' + r + '-B' + r, rv - x[1]), FM('IF($B$5=0,0,B' + r + '/$B$5)', D.total ? x[1] / D.total : 0)]); });
-    dash.push([], ['الشهر', 'المصروف']); mo.forEach(m => { const r = dash.length + 1; dash.push([m, FM('SUMIFS(' + R('J') + ',' + R('K') + ',A' + r + ')', D.byMonth[m])]); });
-    dash.push([], ['الحساب', 'المصروف', 'النسبة']); ac.slice(0, 20).forEach(x => { const r = dash.length + 1, code = x[0].split(' - ')[0]; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('C') + ',"' + code + '")', x[1]), FM('IF($B$5=0,0,B' + r + '/$B$5)', D.total ? x[1] / D.total : 0)]); });
+    const ccR = [10, 9 + cc.length]; dash.push([], ['الشهر', 'المصروف']); const moR0 = dash.length + 1; mo.forEach(m => { const r = dash.length + 1; dash.push([m, FM('SUMIFS(' + R('J') + ',' + R('K') + ',A' + r + ')', D.byMonth[m])]); });
+    const moR = [moR0, dash.length]; dash.push([], ['الحساب', 'المصروف', 'النسبة']); const acR0 = dash.length + 1; ac.slice(0, 20).forEach(x => { const r = dash.length + 1, code = x[0].split(' - ')[0]; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('C') + ',"' + code + '")', x[1]), FM('IF($B$5=0,0,B' + r + '/$B$5)', D.total ? x[1] / D.total : 0)]); });
+    const acR = [acR0, dash.length];
     dash.push([], ['إعداد: أحمد المغازي ومحمد اللواتي']);
     const inc = [['قائمة الدخل'], ['كود', 'الحساب', 'المبلغ'], ['', 'الإيرادات']]; sorted(F2.rev.o).forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), FM('SUMIFS(' + R('L') + ',' + R('C') + ',A' + r + ')', x[1])]); });
     const r1 = inc.length + 1; inc.push(['', 'إجمالي الإيرادات', FM('SUM(C4:C' + (r1 - 1) + ')', F2.rev.t)], ['', 'المصروفات']); const s0 = inc.length + 1; ac.forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), FM('SUMIFS(' + R('J') + ',' + R('C') + ',A' + r + ')', x[1])]); });
@@ -202,7 +249,15 @@
     add('Dashboard', dash, [34, 18, 18, 18, 18]); add('IncomeStatement', inc, [14, 40, 18]); add('BalanceSheet', bs, [36, 18]); add('Projects', pj, [34, 16, 16, 16, 18, 22], 'A1:F' + pj.length);
     add('Partners', pc(D.partners, 'الشريك', -1), [30, 10, 14, 14, 14, 14, 14, 16, 16, 16]); add('Custodies', pc(D.custodies, 'حساب العهدة', 1), [30, 10, 14, 14, 14, 14, 14, 16, 16, 16]);
     add('Data', data, [12, 10, 12, 34, 40, 26, 14, 14, 10, 14, 10, 14], 'A1:L' + last);
-    wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' }; (window.__xlsave ? window.__xlsave(wb, 'comprehensive-report.xlsx') : XLSX.writeFile(wb, 'comprehensive-report.xlsx'));
+    // navigation links between the sheets (internal links, no external address)
+    [['A3', 'قائمة الدخل', 'IncomeStatement'], ['B3', 'المركز المالي', 'BalanceSheet'], ['C3', 'المشاريع', 'Projects'], ['D3', 'الشركاء', 'Partners'], ['E3', 'العهد', 'Custodies'], ['F3', 'البيانات', 'Data']].forEach(x => { wb.Sheets.Dashboard[x[0]] = { t: 's', v: '◀ ' + x[1], l: { Target: '#' + x[2] + '!A1', Tooltip: x[1] } }; });
+    { const W = wb.Sheets.Dashboard; Object.keys(W).forEach(k => { const m = /^([A-Z]+)(\d+)$/.exec(k); if (!m || typeof W[k] !== 'object' || W[k].t !== 'n') return; const c = m[1], r = +m[2]; W[k].z = (r === 7 || (c === 'E' && r >= ccR[0] && r <= ccR[1]) || (c === 'C' && r >= acR[0] && r <= acR[1])) ? '0.0%' : '#,##0.00'; }); }
+    const rg = (c, r) => 'Dashboard!$' + c + '$' + r[0] + ':$' + c + '$' + r[1], col = (c, r) => { const o = []; for (let i = r[0]; i <= r[1]; i++) { const v = dash[i - 1] && dash[i - 1][c]; o.push(v && typeof v === 'object' ? v.v : (v == null ? '' : v)); } return o; };
+    const charts = [];
+    if (mo.length) charts.push({ type: 'col', title: 'المصروفات الشهرية', name: 'المصروف', cat: rg('A', moR), val: rg('B', moR), cats: col(0, moR), vals: col(1, moR), anchor: [6, 2, 14, 19] });
+    if (cc.length) charts.push({ type: 'bar', title: 'المصروف حسب مركز التكلفة', name: 'المصروف', cat: rg('A', ccR), val: rg('B', ccR), cats: col(0, ccR), vals: col(1, ccR), anchor: [6, 20, 14, 38] });
+    if (ac.length) charts.push({ type: 'pie', title: 'توزيع المصروفات حسب الحساب', name: 'المصروف', cat: rg('A', acR), val: rg('B', acR), cats: col(0, acR), vals: col(1, acR), anchor: [15, 2, 23, 19] });
+    wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' }; (window.__xlsave ? window.__xlsave(wb, 'comprehensive-report.xlsx', charts) : XLSX.writeFile(wb, 'comprehensive-report.xlsx'));
   }
   function view() {
     const D = data(); const bar = '<div class="card">' + periodBar() + '<div class="row"><button class="btn" id="ex-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="ex-xl">⬇ Excel</button> ' + photoBtn() + '</div></div>';
