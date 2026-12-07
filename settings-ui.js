@@ -18,24 +18,25 @@
   const actMsg = c => !c.sub ? T('فُعّلت، لكن النطاق الفرعي ناقص. اكتبه في الإعدادات (مثال: mycompany قبل .daftra.com).', 'Activated, but the subdomain is missing. Enter it in Settings (e.g. mycompany from mycompany.daftra.com).') : !keyOf(c) ? T('فُعّلت، لكن مفتاح API غير مكتوب. اكتبه في الإعدادات ثم اضغط اختبار.', 'Activated, but the API key is not entered. Enter it in Settings, then press Test.') : T('✅ تم التفعيل للشركة «' + (c.name || c.sub) + '». لن يُسحب شيء حتى تضغط سحب بنفسك. اضغط اختبار في الإعدادات للتأكد.', '✅ Activated for "' + (c.name || c.sub) + '". Nothing is pulled until you press pull. Press Test in Settings to check.');
   const uid = () => 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 
-  { const st = document.createElement('style'); st.textContent = 'body.menu-open #co-bar{padding-inline-start:266px!important}@media(max-width:899px){body.menu-open #co-bar{padding-inline-start:12px!important}}'; document.head.appendChild(st); }
+  { const st = document.createElement('style'); st.textContent = 'body.menu-open #co-bar{padding-inline-start:266px!important}@media(max-width:1099px){body.menu-open #co-bar{padding-inline-start:12px!important}}'; document.head.appendChild(st); }
   function applyToConnect() { const c = act(); if (window.__CONNSET) window.__CONNSET(c ? c.sub : '', c ? c.host : '', keyOf(c)); }
-  window.__RHCO = { allow: () => { const c = act(); return !c || !!c.activated; }, active: () => act(), conn: () => { const c = act(); return c ? { id: c.id, sub: c.sub, host: c.host, key: keyOf(c), activated: !!c.activated } : null; }, list: () => ST.items.map(c => ({ id: c.id, name: c.name })) };
+  window.__RHCO = { allow: () => { const c = act(); return !c || !!c.activated; }, active: () => act(), conn: () => { const c = act(); return c ? { id: c.id, sub: c.sub, host: c.host, key: keyOf(c), activated: !!c.activated } : null; }, list: () => ST.items.map(c => ({ id: c.id, name: c.name })), name: () => { const c = act(); return c ? (c.name || '') : ''; } };
   applyToConnect();
 
   function switchTo(id) {
     if (id === ST.active) return;
-    const loaded = (H().S.ds || []).length || (window.__ACCT && window.__ACCT.built);
-    if (loaded && !confirm(T('تبديل الشركة سيمسح البيانات المحمّلة حتى لا تختلط بيانات شركتين. متابعة؟', 'Switching company will clear the loaded data so two companies never mix. Continue?'))) { drawBar(); return; }
-    if (loaded) { const b = document.getElementById('gclr'); if (b) b.click(); }
-    ST.active = id; persist(); applyToConnect(); drawBar(); window.__render();
+    ST.active = id; persist(); applyToConnect();
+    // each company keeps its own saved files; only the in-memory view is cleared, then THIS company's files come back
+    if (window.__INTAKE) { window.__INTAKE.unload(); window.__INTAKE.restore(); }
+    drawBar(); window.__render();
+    const c = act(); H().toast(T('الشركة الآن: ' + (c ? c.name : 'بدون شركة') + '. ملفاتها المحفوظة فقط.', 'Company now: ' + (c ? c.name : 'none') + '. Only its saved files.'));
   }
   function drawBar() {
     let bar = document.getElementById('co-bar');
     if (!bar) { const h = document.querySelector('header'); if (!h) return; bar = document.createElement('div'); bar.id = 'co-bar'; bar.style.cssText = 'display:flex;gap:6px;align-items:center;padding:6px 12px;background:#eef2ff;border-bottom:1px solid #c7d2fe;flex-wrap:wrap'; h.insertAdjacentElement('afterend', bar); }
     const c = act();
     bar.innerHTML = '<b>' + T('🏢 الشركة:', '🏢 Company:') + '</b><select id="co-sel" style="min-width:160px"><option value="">' + T('— بدون شركة (إدخال يدوي) —', '— No company (manual) —') + '</option>' + ST.items.map(x => '<option value="' + x.id + '"' + (x.id === ST.active ? ' selected' : '') + '>' + esc(x.name || 'بدون اسم') + '</option>').join('') + '</select>' +
-      (c ? '<button class="b" id="co-act" style="font-size:13px">' + (c.activated ? T('🟢 مفعّلة (اضغط للإيقاف)', '🟢 Activated (click to turn off)') : T('⚪ غير مفعّلة، اضغط للتفعيل', '⚪ Not activated, click to activate')) + '</button>' : '') + '<button class="b" id="co-set">' + T('⚙ الإعدادات', '⚙ Settings') + '</button><span style="margin-inline-start:auto;font-size:11px;color:#555">' + T('إصدار: 7 ديسمبر 20:25 (fix-59)', 'Version: Dec 7, 16:15 (fix-28)') + '</span>';
+      (c ? '<button class="b" id="co-act" style="font-size:13px">' + (c.activated ? T('🟢 مفعّلة (اضغط للإيقاف)', '🟢 Activated (click to turn off)') : T('⚪ غير مفعّلة، اضغط للتفعيل', '⚪ Not activated, click to activate')) + '</button>' : '') + '<button class="b" id="co-set">' + T('⚙ الإعدادات', '⚙ Settings') + '</button><span style="margin-inline-start:auto;font-size:11px;color:#555">' + T('إصدار: 7 ديسمبر 20:40 (fix-60)', 'Version: Dec 7, 16:15 (fix-28)') + '</span>';
     document.getElementById('co-sel').onchange = e => switchTo(e.target.value);
     const ca = document.getElementById('co-act'); if (ca) ca.onclick = () => { const c0 = act(); if (!c0) return; c0.activated = !c0.activated; persist(); applyToConnect(); drawBar(); if (c0.activated) { H().toast(actMsg(c0)); if (!c0.sub || !keyOf(c0)) { H().S.tab = 'settings'; } } else H().toast(T('أُوقف الاتصال. لن يتصل بـ Daftra.', 'Connection turned off. Nothing will reach Daftra.')); window.__render(); };
     document.getElementById('co-set').onclick = () => { H().S.tab = 'settings'; window.__render(); window.scrollTo(0, 0); };
