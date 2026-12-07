@@ -281,6 +281,13 @@
     return { action: 'add_journal_entry', date: (rc && rc.date) || inv.date || '', description: (pur ? T('فاتورة مشتريات ', 'Purchase invoice ') : T('فاتورة مبيعات ', 'Sales invoice ')) + (inv.number || '') + ' - ' + (inv.party || '') + (rc ? T(' + سداد بالتحويل', ' + paid by transfer') : ''), lines: L };
   }
   let POOL = [], QUEUE = [];
+  window.__AIFLOW = { feed(list) {
+    const docs = (list || []).filter(x => x && x.inv && x.inv.type === 'invoice' && x.inv.direction).map(x => { const v = x.inv, f = x.file; let src; try { if (f && /^image\/|pdf/i.test(f.type || '')) { f._u = f._u || URL.createObjectURL(f); src = { url: f._u, type: f.type, name: f.name }; } } catch (e) { }
+      return { type: 'invoice', direction: v.direction, party: v.direction === 'sales' ? v.buyer_name : v.seller_name, date: v.date, number: v.inv_no, vat_number: v.seller_vat, subtotal: v.subtotal, discount: v.discount, vat: v.vat, total: v.total, currency: v.cur, barcode: v.barcode, _f: v.file, _src: src }; });
+    if (!docs.length) return H().toast(T('لا فواتير سليمة الاتجاه لتجهيز قيود لها', 'No invoices with a known direction to prepare entries for'));
+    const S = window.__S; S.tab = 'ai'; window.__render(); say('bot', T('استلمت ' + docs.length + ' فاتورة من قارئ الفواتير. سأجهّز لكل فاتورة قيدًا للمراجعة. لن يُسجَّل شيء قبل موافقتك.', 'Received ' + docs.length + ' invoice(s) from the invoice reader. An entry is prepared for each for review. Nothing is posted before your approval.'));
+    POOL = POOL.filter(d => !d._done).concat(docs); processPool();
+  } };
   const toks = x => norm(x).split(/[\s\-,.]+/).filter(w => w.length > 2 && !/^(شركه|مؤسسه|مورد|للتجاره|التجاريه|co|ltd|llc|est|company)$/.test(w));
   function psim(a, b) { const A = toks(a), B = toks(b); if (!A.length || !B.length) return 0; let h = 0; A.forEach(w => { if (B.some(v => v === w || tsim(w, v) >= 0.8)) h++; }); return h / A.length; }
   function pairScore(inv, rc) {
