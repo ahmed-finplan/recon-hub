@@ -79,3 +79,4 @@ body.menu-open #ai-keybar{padding-inline-start:266px!important}@media(max-width:
 .vatbox input{width:100%;min-width:0;box-sizing:border-box;padding:3px;font-size:12px}}
 @media(max-width:700px){#ai-fabm{max-width:calc(100vw - 16px);box-sizing:border-box}#ai-fabm button{white-space:normal;max-width:100%}}
 @media(max-width:700px){.vatbox{max-height:none!important}.vatbox td{white-space:normal!important;text-overflow:clip!important;overflow:visible!important}}
+@media(max-width:700px){.vatbox input{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box!important}.vatbox td.n{overflow:hidden!important}}
