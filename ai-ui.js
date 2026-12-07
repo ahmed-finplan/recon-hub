@@ -143,7 +143,7 @@
     }
     document.querySelectorAll('#ai-ok,#ai-no').forEach(b => b.remove());
     say('bot', '<b>' + T('معاينة قبل الإرسال (لن يُرسل شيء قبل تأكيدك)', 'Preview before sending (nothing is sent until you confirm)') + '</b>' + human(pending) +
-      (pending.noSend ? '<div class="warn">' + T('إرسال الفواتير والقيود إلى دفترة غير مفعّل بعد. هذه معاينة للمراجعة فقط.', 'Sending invoices and entries to Daftra is not enabled yet. This preview is for review only.') + '</div><button class="btn" id="ai-ok">' + T('تأكيد', 'Confirm') + '</button> ' :
+      (pending.noSend ? '<div class="warn">' + T('إضافة العملاء والموردين تعمل. أما ترحيل القيود والفواتير إلى دفترة فلم يُربط بعد، وهذه معاينة للمراجعة فقط ولن يُرسل شيء.', 'Adding customers and suppliers works. Posting journal entries and invoices to Daftra is not wired yet, so this is a preview only and nothing will be sent.') + '</div><button class="btn" id="ai-ok">' + T('تأكيد', 'Confirm') + '</button> ' :
         '<div>' + (live() ? T('وضع حقيقي: سيُرسل إلى Daftra الشركة المفعّلة.', 'LIVE: will be sent to the activated company on Daftra.') : T('وضع تجريبي: لن يُرسل إلى Daftra (الشركة غير مفعّلة).', 'SAMPLE mode: will NOT be sent to Daftra (company not activated).')) + '</div><button class="btn" id="ai-ok">' + T('تأكيد وإرسال', 'Confirm and send') + '</button> ') + '<button id="ai-no">' + T('إلغاء', 'Cancel') + '</button>');
   }
   async function confirmSend() {
