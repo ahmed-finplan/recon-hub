@@ -396,6 +396,7 @@
   }
   window.__AIKEYBOX = { open() { KB.open = true; const b = document.getElementById('ai-keybar'); if (b) b._sig = ''; kbDraw(); const bar = document.getElementById('ai-keybar'); if (bar) { window.scrollTo(0, 0); const i = $('kb-in'); if (i) i.focus(); } } };
   if (document.addEventListener) document.addEventListener('click', e => { const t = e.target && e.target.closest && e.target.closest('[data-aikey]'); if (t) { e.preventDefault(); window.__AIKEYBOX.open(); } });
+  try { const hm = /[#&]aikey=([^&]+)/.exec(location.hash || ''); if (hm) { const kv = decodeURIComponent(hm[1]).replace(/\s+/g, ''); if (kv.length > 15) { setPKey('gemini', kv, true); } history.replaceState(null, '', location.pathname + location.search); setTimeout(() => { try { H().toast(T('تم حفظ مفتاح الذكاء الاصطناعي في هذا المتصفح.', 'AI key saved in this browser.')); } catch (e) { } }, 800); } } catch (e) { }
   const kbSafe = () => { try { kbDraw(); } catch (e) { } }; setInterval(kbSafe, 1000); setTimeout(kbSafe, 300);
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   E.tabs.push(['ai', T('🤖 المساعد الذكي', '🤖 AI assistant')]); E.views.ai = view; E.binds.ai = bind;
