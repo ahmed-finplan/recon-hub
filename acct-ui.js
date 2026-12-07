@@ -91,7 +91,7 @@
     const nm = B.merged && B.merged.named ? B.merged.named : [];
     if (nm.length) {
       h += '<div class="card" style="border:2px solid #d9822b"><h3>مراجعة تصنيف الحسابات (' + nm.length + ')</h3><div class="hint">هذه الحسابات صُنّفت بالاسم أو بخلاف كودها، وقد لا تطابق دليل حساباتك. راجع كل صف ثم اضغط «اعتمد». القوائم المالية تبقى بتنبيه حتى تعتمد.</div>' +
-        '<div class="tbl"><table><thead><tr><th>الكود</th><th>الحساب</th><th>سبب التصنيف</th><th>التصنيف</th></tr></thead><tbody>' + nm.map(r => '<tr><td>' + esc(r.code) + '</td><td>' + esc(r.name) + '</td><td>' + (r.src === 'conflict' ? 'الاسم يخالف الكود' : 'بالاسم فقط') + '</td><td><select data-n="' + esc(r.key) + '">' + A.L2_CATS.map(c => '<option' + (c === r.cat ? ' selected' : '') + '>' + c + '</option>').join('') + '</select></td></tr>').join('') + '</tbody></table></div>' +
+        '<div class="tbl"><table><thead><tr><th>الكود</th><th>الحساب</th><th>سبب التصنيف</th><th>التصنيف</th></tr></thead><tbody>' + nm.map(r => '<tr><td>' + esc(r.code) + '</td><td>' + esc(r.name) + '</td><td>' + (r.src === 'conflict' ? 'الاسم يخالف الكود' : 'بالاسم فقط') + '</td><td><select data-n="' + esc(r.key) + '">' + A.L2_CATS.map(c => '<option value="' + esc(c) + '"' + (c === r.cat ? ' selected' : '') + '>' + c + '</option>').join('') + '</select></td></tr>').join('') + '</tbody></table></div>' +
         '<button class="b" id="named-ok">اعتمد التصنيفات الحالية</button></div>';
     }
     return h;
@@ -155,7 +155,7 @@
     let h = '<div class="card"><h3>ملخص الميزان حسب التصنيف</h3>' + tbl(['المستوى الأول', 'المستوى الثاني', 'عدد الحسابات', 'مدين', 'دائن', 'الصافي'], Object.values(l2).sort((x, y) => x.a < y.a ? -1 : 1).map(o => [o.a, o.b, o.n, R2(o.d), R2(o.c), R2(o.d - o.c)]), { num: [2, 3, 4, 5] }) +
       '<div class="hint">إجمالي المدين ' + fmt(rows.reduce((a, r) => a + r['مدين (SAR)'], 0)) + ' ، إجمالي الدائن ' + fmt(rows.reduce((a, r) => a + r['دائن (SAR)'], 0)) + '. (حسابات فرعية بها حركة فقط)</div></div>';
     const un = B.merged.t.rows.filter(r => r.posting && r['Yes / No'] === 'Yes' && !r['المستوى الثاني']);
-    if (un.length) h += '<div class="card"><h3>حسابات غير مصنفة (' + un.length + ')</h3><div class="hint">اختر التصنيف لكل حساب ثم تُعاد القوائم تلقائيًا.</div>' + tbl(['الكود', 'الحساب', 'الصافي', 'التصنيف'], un.map(r => [r['كود الحساب'], r['اسم الحساب'], R2(r.net), '__U' + (r._key || r['كود الحساب'])]), { num: [2] }).replace(/__U([^<]+)/g, (m, k) => '<select data-u="' + esc(k) + '"><option value="">—</option>' + A.L2_CATS.map(c => '<option>' + c + '</option>').join('') + '</select>') + '</div>';
+    if (un.length) h += '<div class="card"><h3>حسابات غير مصنفة (' + un.length + ')</h3><div class="hint">اختر التصنيف لكل حساب ثم تُعاد القوائم تلقائيًا.</div>' + tbl(['الكود', 'الحساب', 'الصافي', 'التصنيف'], un.map(r => [r['كود الحساب'], r['اسم الحساب'], R2(r.net), '__U' + (r._key || r['كود الحساب'])]), { num: [2] }).replace(/__U([^<]+)/g, (m, k) => '<select data-u="' + esc(k) + '"><option value="">—</option>' + A.L2_CATS.map(c => '<option value="' + esc(c) + '">' + c + '</option>').join('') + '</select>') + '</div>';
     h += '<div class="card"><h3>كل الحسابات الفرعية التي بها رصيد</h3>' + tbl(['الكود', 'الحساب', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'مدين', 'دائن'], rows.map(r => [r['كود الحساب'], r['اسم الحساب'], r['المستوى الأول'], r['المستوى الثاني'], r['المستوى الثالث'], r['مدين (SAR)'], r['دائن (SAR)']]), { num: [5, 6], limit: 500 }) + '</div>';
     return h;
   }
@@ -245,8 +245,9 @@
 
   // ------------------------------------------------------------ depreciation
   const DEPDEF = { 'الأثاث': 10, 'الأجهزة والمعدات': 25, 'وسائل النقل': 20, 'مباني': 3, 'أراضي': 0 };
+  const IN_VAT_RE = /ضريب[ةه].{0,30}مدخلات|مدخلات.{0,20}ضريب|input vat|vat (receivable|recoverable|input)|ضريبة القيمة المضافة (على )?المشتريات/i, VAT_ANY_RE = /ضريب[ةه]\s*(ال)?(قيمة)?\s*(ال)?م?ضاف|\bvat\b|value added/i;
   function depData() {
-    const B = ST.built; const rows = B.merged.t.rows.filter(r => r.posting && /^11/.test(r['كود الحساب']) && Math.abs(r.net) > 0.001 || (r.posting && /^11/.test(r['كود الحساب']) && /إهلاك|اهلاك/.test(r['اسم الحساب'])));
+    const B = ST.built; const rows = B.merged.t.rows.filter(r => !IN_VAT_RE.test(String(r['اسم الحساب'] || '')) && (r.posting && /^11/.test(r['كود الحساب']) && Math.abs(r.net) > 0.001 || (r.posting && /^11/.test(r['كود الحساب']) && /إهلاك|اهلاك/.test(r['اسم الحساب']))));
     const out = []; rows.forEach(r => { const acc = /^116/.test(r['كود الحساب']) || /مجمع/.test(r['اسم الحساب']); out.push({ code: r['كود الحساب'], name: r['اسم الحساب'], group: r['المستوى الثالث'] || (acc ? 'مجمع الإهلاك' : 'أخرى'), cost: acc ? 0 : r.net, acc: acc ? -r.net : 0, isAcc: acc }); });
     return out;
   }
@@ -281,7 +282,7 @@
     const dd = depSummary(); N.push(['٧. الأصول الثابتة', 'table', ['البند', 'المبلغ'], [['التكلفة', R2(dd.cost)], ['مجمع الإهلاك', R2(dd.acc)], ['صافي القيمة الدفترية', R2(dd.nbv)], ['مصروف الإهلاك للفترة', R2(F.dep)]]]);
     N.push(['٨. الأطراف ذات العلاقة (جاري الشركاء)', 'table', ['الحساب', 'الرصيد (مدين + / دائن −)'], lst('', M.t.rows.filter(r => r.posting && (/^1212/.test(r['كود الحساب']) || /جاري الشريك/.test(r['اسم الحساب'])))), 'تنبيه: راجع طبيعة هذه الأرصدة (سداد رأس المال، سحوبات، قروض شركاء) وأثرها على الزكاة.']);
     N.push(['٩. الموردون والذمم الدائنة', 'table', ['البند', 'المبلغ'], [['الموردون', R2(F.ap)], ['إجمالي الخصوم المتداولة', R2(F.bs.liabCurrent.total)]]]);
-    const vatAcc = M.t.rows.filter(r => r.posting && /^215/.test(r['كود الحساب'])); N.push(['١٠. ضريبة القيمة المضافة', 'table', ['البند', 'المبلغ'], lst('', vatAcc).concat([['الصافي (دائن = مستحق للهيئة)', R2(-sumNet(vatAcc))]])]);
+    const vatAcc = M.t.rows.filter(r => r.posting && (/^215/.test(r['كود الحساب']) || IN_VAT_RE.test(String(r['اسم الحساب'] || '')) || (VAT_ANY_RE.test(String(r['اسم الحساب'] || '')) && /^[12]/.test(r['كود الحساب'] || '')))); N.push(['١٠. ضريبة القيمة المضافة', 'table', ['البند', 'المبلغ'], lst('', vatAcc).concat([['الصافي (دائن = مستحق للهيئة)', R2(-sumNet(vatAcc))]])]);
     N.push(['١١. رأس المال وحقوق الملكية', 'table', ['البند', 'المبلغ'], F.bs.equity.items.map(i => [i.name, R2(i.v)]).concat([['صافي ربح (خسارة) الفترة', R2(F.net)], ['إجمالي حقوق الملكية', R2(F.bs.equity.total + F.net)]])]);
     N.push(['١٢. الإيرادات', 'table', ['البند', 'المبلغ'], F.items.rev.items.map(i => [i.name, R2(i.v)]).concat([['الإجمالي', R2(F.items.rev.total)]])]);
     N.push(['١٣. تكلفة المبيعات', 'table', ['البند', 'المبلغ'], F.items.cogs.items.map(i => [i.name, R2(i.v)]).concat([['الإجمالي', R2(F.cogs)]])]);
@@ -408,13 +409,14 @@
       if (!c1.length && !c2.length) { const vr = rows.filter(r => /ضريب[ةه]\s*(ال)?(قيمة)?\s*(ال)?م?ضاف|\bvat\b|value added/i.test(String(r['اسم الحساب'] || '')) && /^[12]/.test(r['كود الحساب'] || '1')); vr.forEach(r => { const nm = String(r['اسم الحساب'] || ''); if (/مدخلات|مشتريات|input|recover|مستردة|قابلة للاسترداد/i.test(nm)) inn += r.net; else if (/مخرجات|مبيعات|مستحق|payable|output/i.test(nm) || r.net < 0) out += -r.net; else inn += r.net; }); byName = vr.length > 0; }
       return { out: out || 0, inn: inn || 0, byName }; })();
     const tbIn = tv.inn, tbOut = tv.out, tbByName = tv.byName;
-    const jr = vatJournals(V.from, V.to); const jc = jr && jr.cur; const useJ = jr && !rep.count && jc && (jc.salesBase || jc.outVat || jc.zeroBase || jc.exportBase || jc.exemptBase); const jIn = jr && V.from && V.to ? jc.inVat : null;
+    const jr = vatJournals(V.from, V.to); const jc = jr && jr.cur; const useJ = jr && !rep.count && jc && (jc.salesBase || jc.outVat || jc.zeroBase || jc.exportBase || jc.exemptBase); const jIn = jr && (useJ || (V.from && V.to)) ? jc.inVat : null;
     const inVat = V.b7v === null ? (jIn !== null ? jIn : tbIn) : V.b7v; const inBase = V.b7 === null ? (useJ && jc.inBase ? jc.inBase : inVat / 0.15) : V.b7;
     const tbOnly = !useJ && !rep.count && tbOut > 0.005; const b1 = useJ ? { amount: jc.salesBase, adj: 0, vat: jc.outVat } : tbOnly ? { amount: tbOut / 0.15, adj: 0, vat: tbOut } : rep.b1;
     const auto = k => useJ ? (k === 3 ? jc.zeroBase : k === 4 ? jc.exportBase : k === 5 ? jc.exemptBase : 0) : 0;
     const ret = A.vatReturn({ b1, b2: { amount: V.b2 }, b3: { amount: V.b3 || auto(3) }, b4: { amount: V.b4 || auto(4) }, b5: { amount: V.b5 || auto(5) }, b7: { amount: inBase, vat: inVat }, b8: { amount: V.b8, vat: V.b8v }, b9: { amount: V.b9, vat: V.b9v }, b10: { amount: V.b10 }, b11: { amount: V.b11 }, corrections: V.corr, credit: V.credit || (useJ && jc.carryIn ? jc.carryIn : 0) });
     const credit = V.credit || (useJ && jc.carryIn ? jc.carryIn : 0);
-    return { tbOnly, credit, auto: { 3: V.b3 || auto(3), 4: V.b4 || auto(4), 5: V.b5 || auto(5) }, rep, ret, tbIn, tbOut, tbByName, inVat, inBase, jr, useJ };
+    const periodOn = !!(V.from || V.to); const srcTxt = (useJ ? 'قيود اليومية (المبيعات والمشتريات معًا)' : tbOnly ? 'ميزان المراجعة فقط (تقدير)' : 'تقرير مبيعات البنود للمبيعات، و' + (jIn !== null ? 'قيود اليومية' : 'الميزان (215002)') + ' للمشتريات') + (periodOn ? '' : (useJ || jIn !== null ? ': كل قيود الملف لأنك لم تحدد فترة' : ': كل الفترة المحمّلة لأنك لم تحدد فترة'));
+    return { srcTxt, tbOnly, credit, auto: { 3: V.b3 || auto(3), 4: V.b4 || auto(4), 5: V.b5 || auto(5) }, rep, ret, tbIn, tbOut, tbByName, inVat, inBase, jr, useJ };
   }
   const BOXN = { 1: 'المبيعات الخاضعة للنسبة الأساسية', 2: 'مبيعات التعليم الأهلي / الرعاية الصحية الأهلية / المسكن الأول للمواطنين', 3: 'المبيعات المحلية الخاضعة لنسبة الصفر', 4: 'الصادرات', 5: 'المبيعات المعفاة', 6: 'إجمالي المبيعات', 7: 'المشتريات المحلية الخاضعة للنسبة الأساسية', 8: 'الواردات الخاضعة للضريبة المدفوعة في الجمارك', 9: 'الواردات الخاضعة لآلية الاحتساب العكسي', 10: 'المشتريات الخاضعة لنسبة الصفر', 11: 'المشتريات المعفاة', 12: 'إجمالي المشتريات' };
   function tax() {
@@ -434,6 +436,7 @@
         '<tr><td>14</td><td>التصحيحات من الفترات السابقة (بين ±5,000 و±15,000 حسب إرشاد الهيئة الحالي، راجع البوابة)</td><td></td><td></td><td class="n">' + inp('v_corr', V.corr) + '</td><td></td></tr>' +
         '<tr><td>15</td><td>رصيد دائن مرحل من فترة سابقة</td><td></td><td></td><td class="n">' + inp('v_credit', R2(C.credit)) + '</td><td></td></tr>' +
         '<tr class="tot big"><td>16</td><td>صافي الضريبة المستحقة (أو المستردة)</td><td></td><td></td><td class="n">' + fmt(rt.b16) + '</td><td class="hint">(13) + (14) − (15). السالب = رصيد مستحق الاسترداد أو الترحيل</td></tr></tbody></table></div>';
+      h += '<div class="hint" style="margin:4px 0">مصدر أرقام الإقرار: <b>' + esc(C.srcTxt) + '</b></div>';
       if (C.tbOnly) h += '<div class="card" style="border:2px solid #d9822b">⚠ <b>الإقرار هنا مبني على ميزان المراجعة فقط:</b> ضريبة المبيعات (خانة 1 و6) تقدير من رصيد ضريبة المخرجات في الميزان (' + fmt(C.tbOut) + ') والمبلغ = الضريبة ÷ 15%، وليس من فواتير أو قيود. الميزان يغطي فترة الميزان لا فترة الإقرار. راجع قبل الاعتماد.</div>';
       h += '<div class="hint">مطابقة مع الميزان: ضريبة المخرجات في الميزان (215001) = ' + fmt(C.tbOut) + ' مقابل ضريبة مبيعات الإقرار ' + fmt(bx(6).vat) + '. ضريبة المدخلات في الميزان (215002) = ' + fmt(C.tbIn) + '. تختلف الأرقام إن كانت فترة الميزان غير فترة الإقرار.</div></div>';
       if (C.jr) { const J = C.jr, L2 = J.cur; const w2 = [];
@@ -447,11 +450,11 @@
           tbl(['الربع', 'من', 'إلى', 'مبيعات 15%', 'ضريبة المخرجات', 'ضريبة المدخلات', 'الصافي', 'رصيد دائن مرحّل من قبل', 'المستحق بعد الرصيد', 'المسدد (صافي)', 'تواريخ السداد', 'المتبقي', 'الحالة'], J.qs.map(q => ['ربع ' + q.q, q.a, q.b, R2(q.c.salesBase), R2(q.c.outVat), R2(q.c.inVat), R2(q.net), R2(q.carryIn || 0), R2(q.due), R2(q.paid || 0), (q.pays || []).map(p => p.date + ': ' + fmt(R2(p.amount))).join(' ، '), R2(Math.max(q.rem || 0, 0)), q.st]), { num: [3, 4, 5, 6, 7, 8, 9, 11], rowCls: r => /تم تسويته|لا ضريبة|مدفوع بزيادة/.test(r[12]) ? 'stG' : /جزئية|دائن/.test(r[12]) ? 'stO' : 'stR' }) + '</div>';
         const ln = (arr, t) => '<h4>' + t + ' (' + arr.length + ')</h4>' + tbl(['التاريخ', 'رقم القيد', 'الحساب', 'البيان', 'مدين', 'دائن'], arr.slice(0, 400).map(l => [l.date, l.no, l.code + ' - ' + l.acct + (l.cls && l.cls !== 'std' ? ' [' + ({ zero: 'صفري', export: 'صادرات', exempt: 'معفى' })[l.cls] + ']' : ''), l.ds, R2(l.dr), R2(l.cr)]), { num: [4, 5], limit: 400 });
         const sl = J.settlements.filter(e => (!V.from || e.date >= V.from) && (!V.to || e.date <= V.to));
-        h += '<div class="card"><h3>تفاصيل الفترة المحددة (' + esc(V.from) + ' إلى ' + esc(V.to) + ')</h3><div class="hint">مبيعات 15%: ' + fmt(R2(L2.salesBase)) + ' | صفرية: ' + fmt(R2(L2.zeroBase)) + ' | صادرات: ' + fmt(R2(L2.exportBase)) + ' | معفاة: ' + fmt(R2(L2.exemptBase)) + ' | أساس المشتريات: ' + fmt(R2(L2.inBase)) + (L2.carryIn ? ' | رصيد دائن مرحّل من الربع السابق: ' + fmt(R2(L2.carryIn)) : '') + '</div>' + ln(L2.rev, 'قيود الإيرادات') + ln(L2.out, 'قيود ضريبة المخرجات 215001 (بدون التسويات)') + ln(L2.inn, 'قيود ضريبة المدخلات 215002 (بدون التسويات)') + '<h4>تسويات وسداد الضريبة في الفترة (' + sl.length + ')</h4>' + tbl(['التاريخ', 'رقم القيد', 'صافي المدفوع للهيئة (سالب = مسترد)'], sl.map(e => [e.date, e.no, R2(e.pay)]), { num: [2] }) + '</div>'; }
+        h += '<div class="card"><h3>تفاصيل ' + (V.from || V.to ? 'الفترة المحددة (' + esc(V.from || '...') + ' إلى ' + esc(V.to || '...') + ')' : 'كل القيود المحمّلة (لم تُحدد فترة)') + '</h3><div class="hint">مبيعات 15%: ' + fmt(R2(L2.salesBase)) + ' | صفرية: ' + fmt(R2(L2.zeroBase)) + ' | صادرات: ' + fmt(R2(L2.exportBase)) + ' | معفاة: ' + fmt(R2(L2.exemptBase)) + ' | أساس المشتريات: ' + fmt(R2(L2.inBase)) + (L2.carryIn ? ' | رصيد دائن مرحّل من الربع السابق: ' + fmt(R2(L2.carryIn)) : '') + '</div>' + ln(L2.rev, 'قيود الإيرادات') + ln(L2.out, 'قيود ضريبة المخرجات 215001 (بدون التسويات)') + ln(L2.inn, 'قيود ضريبة المدخلات 215002 (بدون التسويات)') + '<h4>تسويات وسداد الضريبة في الفترة (' + sl.length + ')</h4>' + tbl(['التاريخ', 'رقم القيد', 'صافي المدفوع للهيئة (سالب = مسترد)', 'غرامات / رسوم ضمن القيد (ليست ضريبة)', 'إجمالي المخصوم من البنك'], sl.map(e => [e.date, e.no, R2(e.pay), R2(e.fine || 0), R2(e.pay + (e.fine || 0))]), { num: [2, 3, 4] }) + '</div>'; }
       const rep = C.rep;
       { const w = [];
         if (C.tbByName) w.push('حسابات ضريبة القيمة المضافة في الميزان عُرفت بالاسم لا بالكود (مخرجات ' + fmt(R2(C.tbOut)) + '، مدخلات ' + fmt(R2(C.tbIn)) + '). راجع أنها الحسابات الصحيحة.');
-        if (!rep.count && !C.useJ) w.push('خانة 1 وكل خانات المبيعات فارغة لأن لا توجد فواتير مبيعات محمّلة ولا قيود يومية: الميزان وحده يعطي أرصدة إجمالية فقط ولا يحمل تفصيل الفواتير أو الفترة. ارفع «تقرير مبيعات البنود» أو «قيود اليومية» لتُبنى الخانات. المعروض في الميزان: ضريبة المخرجات ' + fmt(C.tbOut) + '، المدخلات ' + fmt(C.tbIn) + '.');
+        if (!rep.count && !C.useJ && !C.tbOnly) w.push('خانة 1 وكل خانات المبيعات فارغة لأن لا توجد فواتير مبيعات محمّلة ولا قيود يومية: الميزان وحده يعطي أرصدة إجمالية فقط ولا يحمل تفصيل الفواتير أو الفترة. ارفع «تقرير مبيعات البنود» أو «قيود اليومية» لتُبنى الخانات. المعروض في الميزان: ضريبة المخرجات ' + fmt(C.tbOut) + '، المدخلات ' + fmt(C.tbIn) + '.');
         if (rep.undated) w.push('<b>' + rep.undated + '</b> سطر مبيعات بلا تاريخ استُبعد من الإقرار والتقرير (لا يمكن نسبه لفترة). أصلح التواريخ وأعد الرفع.');
         if (rep.zeroRated && rep.zeroRated.n) w.push('<b>' + rep.zeroRated.n + '</b> فاتورة بلا ضريبة (مجموعها ' + fmt(R2(rep.zeroRated.base)) + ') لم تدخل خانة 1: هي صفرية أو معفاة أو صادرات (تقرير المبيعات لا يفرّق بينها). أدخلها يدويًا في الخانة 3 أو 4 أو 5 حسب نوعها.');
         if (w.length) h += '<div class="card" style="border:2px solid #d9822b"><h3>تنبيهات الإقرار</h3>' + w.map(x => '<div class="hint">⚠ ' + x + '</div>').join('') + '</div>'; }
@@ -544,8 +547,8 @@
     const dz = $('adrop'), fi = $('afi');
     if (dz) { dz.onclick = () => fi.click(); fi.onchange = () => addFiles([...fi.files]); dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); addFiles([...e.dataTransfer.files]); }; }
     document.querySelectorAll('select[data-k]').forEach(s => s.onchange = () => { ST.files[+s.dataset.k].kind = s.value; build(); window.__render(); });
-    document.querySelectorAll('select[data-n]').forEach(s => s.onchange = () => { ST.unclass[s.dataset.n] = s.value; build(); window.__render(); });
-    if ($('named-ok')) $('named-ok').onclick = () => { document.querySelectorAll('select[data-n]').forEach(x => { ST.unclass[x.dataset.n] = x.value; }); build(); window.__render(); };
+    document.querySelectorAll('select[data-n]').forEach(s => s.onchange = () => { if (A.L2_CATS.includes(s.value)) ST.unclass[s.dataset.n] = s.value; build(); window.__render(); });
+    if ($('named-ok')) $('named-ok').onclick = () => { document.querySelectorAll('select[data-n]').forEach(x => { if (A.L2_CATS.includes(x.value)) ST.unclass[x.dataset.n] = x.value; }); build(); window.__render(); };
     document.querySelectorAll('select[data-u]').forEach(s => s.onchange = () => { if (s.value) { ST.unclass[s.dataset.u] = s.value; build(); window.__render(); } });
     document.querySelectorAll('.stp').forEach(b => b.onclick = () => { ST.step[b.dataset.pk] = +b.dataset.si; const y = window.scrollY; window.__render(); window.scrollTo(0, y); });
     const hold = (id, fn) => { const e = $(id); if (e) e.onchange = () => { fn(e); window.__render(); }; };
