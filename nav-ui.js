@@ -59,6 +59,7 @@
     ['notes', '🔎 تقرير الملاحظات', '🔎 Review report'],
     ['reports', '📑 كل التقارير', '📑 All reports'],
     ['#', 'الإعدادات', 'Settings'],
+    ['act', '🧊 ميزانية مصغرة لنشاط', '🧊 Activity mini balance sheet'],
     ['guide', '📖 دليل المستخدم', '📖 User guide'],
     ['settings', '⚙ الإعدادات والربط', '⚙ Settings & connections']];
 })();
