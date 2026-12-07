@@ -33,7 +33,7 @@
     if (!bar) { const h = document.querySelector('header'); if (!h) return; bar = document.createElement('div'); bar.id = 'co-bar'; bar.style.cssText = 'display:flex;gap:6px;align-items:center;padding:6px 12px;background:#eef2ff;border-bottom:1px solid #c7d2fe;flex-wrap:wrap'; h.insertAdjacentElement('afterend', bar); }
     const c = act();
     bar.innerHTML = '<b>🏢 الشركة:</b><select id="co-sel" style="min-width:160px"><option value="">— بدون شركة (إدخال يدوي) —</option>' + ST.items.map(x => '<option value="' + x.id + '"' + (x.id === ST.active ? ' selected' : '') + '>' + esc(x.name || 'بدون اسم') + '</option>').join('') + '</select>' +
-      '<span style="font-size:13px">' + (c ? (c.activated ? '🟢 مفعّلة' : '⚪ غير مفعّلة (لن تتصل بـ Daftra)') : '') + '</span><button class="b" id="co-set">⚙ الإعدادات</button><span style="margin-inline-start:auto;font-size:11px;color:#555">إصدار: 7 ديسمبر 10:47 (settings-1)</span>';
+      '<span style="font-size:13px">' + (c ? (c.activated ? '🟢 مفعّلة' : '⚪ غير مفعّلة (لن تتصل بـ Daftra)') : '') + '</span><button class="b" id="co-set">⚙ الإعدادات</button><span style="margin-inline-start:auto;font-size:11px;color:#555">إصدار: 7 ديسمبر 10:58 (fix-2)</span>';
     document.getElementById('co-sel').onchange = e => switchTo(e.target.value);
     document.getElementById('co-set').onclick = () => { H().S.tab = 'settings'; window.__render(); window.scrollTo(0, 0); };
   }
