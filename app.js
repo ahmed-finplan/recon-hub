@@ -36,7 +36,8 @@
       XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
     });
     wb.Workbook = { Views: [{ RTL: true }] };
-    XLSX.writeFile(wb, filename);
+    wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' };
+    (window.__xlsave ? window.__xlsave(wb, filename) : XLSX.writeFile(wb, filename));
   }
 
   // ------------------------------------------------------------ data loading
@@ -494,7 +495,8 @@
     ];
     const wb = XLSX.utils.book_new();
     sheets.forEach(([n, a, w]) => { const ws = XLSX.utils.aoa_to_sheet(a); ws['!cols'] = w.map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, ws, n); });
-    XLSX.writeFile(wb, 'PowerBI-pack.xlsx');
+    wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' };
+    (window.__xlsave ? window.__xlsave(wb, 'PowerBI-pack.xlsx') : XLSX.writeFile(wb, 'PowerBI-pack.xlsx'));
   }
   function viewBI() {
     return '<div class="card"><h3>حزمة Power BI</h3><div class="hint">Power BI Desktop مجاني. الأداة تجهز لك ملف Excel بجداول نظيفة جاهزة (جدول حقائق للبنك، جدول حقائق للدفاتر، المطابقات، الموردين، مراكز التكلفة، جدول تواريخ، وشهري) بأسماء إنجليزية ثابتة. تفتحه في Power BI وتبني تقارير احترافية بدون تنظيف إضافي. (ملف pbix جاهز لا يمكن توليده من المتصفح، لذلك الأداة تعطيك الجداول وقياسات DAX والعلاقات.)</div>' +
