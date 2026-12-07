@@ -42,5 +42,27 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.menu = [['home', '🏠 التقارير', '🏠 Reports'], ['pinc', '⭐ كشف حساب العميل', '⭐ Customer statement'], ['pins', '⭐ كشف حساب المورد', '⭐ Supplier statement'], ['pincc', '⭐ مراكز التكلفة', '⭐ Cost centers'], ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'], ['merge', '🔗 ربط بين الملفات', '🔗 Link files'], ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'], ['acct', '📒 المحاسبة والتقارير', '📒 Accounting & reports'], ['pbi3', '🔌 Power BI', '🔌 Power BI']];
+  EXT.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
+    ['#', 'التقارير', 'Reports'],
+    ['acct:cls', '📊 المركز المالي وقائمة الدخل', '📊 Balance sheet & income'],
+    ['acct:tb', '⚖️ ميزان المراجعة', '⚖️ Trial balance'],
+    ['acs', '🏦 كشف الحساب (بنك، نقدية، عهد...)', '🏦 Account statement'],
+    ['pinc', '⭐ كشف حساب العميل', '⭐ Customer statement'],
+    ['pins', '⭐ كشف حساب المورد', '⭐ Supplier statement'],
+    ['pincc', '⭐ مراكز التكلفة', '⭐ Cost centers'],
+    ['projd', '📈 ربحية المشروع / العميل', '📈 Project / customer profitability'],
+    ['pindb', '📊 لوحة التحكم', '📊 Dashboard'],
+    ['pinct', '📑 العقود', '📑 Contracts'],
+    ['sales', '📈 تحليل المبيعات (أي ملف ترفعه)', '📈 Sales analysis (any uploaded file)'],
+    ['acct', '📒 كل تقارير المحاسبة', '📒 All accounting reports'],
+    ['#', 'الربط والمطابقة', 'Linking & reconciliation'],
+    ['merge', '🔗 ربط بين الملفات', '🔗 Link files'],
+    ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'],
+    ['tbc', '⚖️ مقارنة ميزان دفترة بالقيود', '⚖️ Daftra TB vs journals'],
+    ['#', 'دفترة والذكاء الاصطناعي', 'Daftra & AI'],
+    ['conn', '☁ سحب من دفترة (API)', '☁ Pull from Daftra'],
+    ['ai', '🤖 المساعد الذكي', '🤖 AI assistant'],
+    ['#', 'أدوات أخرى', 'Other'],
+    ['pbi3', '🔌 Power BI', '🔌 Power BI'],
+    ['settings', '⚙ الإعدادات', '⚙ Settings']];
 })();
