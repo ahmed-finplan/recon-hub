@@ -29,12 +29,17 @@
     return r;
   }
   const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  function hijri(y, m, d) { // tabular Islamic calendar, can differ by 1 day from Umm al-Qura
+    const jd = Math.floor((11 * y + 3) / 30) + 354 * y + 30 * m - Math.floor((m - 1) / 2) + d + 1948440 - 385;
+    return new Date(Math.round((jd - 2440587.5) * 86400000)).toISOString().slice(0, 10);
+  }
   function iso(y, m, d) {
+    if (y >= 1300 && y <= 1500 && m >= 1 && m <= 12 && d >= 1 && d <= 30) return hijri(y, m, d);
     if (y < 100) y += 2000;
     if (m < 1 || m > 12 || d < 1 || d > 31 || y < 1990 || y > 2100) return null;
     return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   }
-  function toDate(v) {
+  function toDate(v, monthFirst) {
     if (v === null || v === undefined || v === '') return null;
     if (v instanceof Date) return isNaN(v) ? null : v.toISOString().slice(0, 10);
     if (typeof v === 'number') {
@@ -44,7 +49,7 @@
     const s = normDigits(v).trim();
     let m;
     if ((m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) return iso(+m[1], +m[2], +m[3]);
-    if ((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/))) return iso(+m[3], +m[2], +m[1]);
+    if ((m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/))) { if (monthFirst || (+m[1] <= 12 && +m[2] > 12)) return iso(+m[3], +m[1], +m[2]); return iso(+m[3], +m[2], +m[1]); }
     if ((m = s.match(/^(\d{1,2})[-\s]([A-Za-z]{3})[A-Za-z]*[-\s,]*(\d{2,4})/))) {
       const mm = MON[m[2].toLowerCase()]; return mm ? iso(+m[3], mm, +m[1]) : null;
     }
@@ -115,10 +120,15 @@
   const r2 = x => Math.round(x * 100) / 100;
   function normalize(ds, map, opt) {
     opt = opt || {};
-    const out = []; const skipped = []; Object.defineProperty(out, 'skipped', { value: skipped, enumerable: false });
+    let monthFirst = false;
+    if (map.date !== undefined && map.date !== '' && map.date !== null) {
+      let a = 0, b = 0; ds.rows.forEach(r => { const m = String(normDigits(r[map.date] === undefined ? '' : r[map.date])).trim().match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.]\d{2,4}/); if (m) { if (+m[1] > 12) a++; if (+m[2] > 12) b++; } });
+      monthFirst = b > 0 && a === 0;
+    }
+    const out = []; const skipped = []; Object.defineProperty(out, 'skipped', { value: skipped, enumerable: false }); Object.defineProperty(out, 'monthFirst', { value: monthFirst, enumerable: false });
     ds.rows.forEach((r, i) => {
       const g = k => (map[k] === undefined || map[k] === '' || map[k] === null) ? '' : r[map[k]];
-      const date = toDate(g('date'));
+      const date = toDate(g('date'), monthFirst);
       let amt = null;
       const hasDC = (map.debit !== undefined && map.debit !== '') || (map.credit !== undefined && map.credit !== '');
       if (hasDC) {
@@ -133,6 +143,16 @@
         supplier: cellStr(g('supplier')), cc: cellStr(g('cc')) });
     });
     return out;
+  }
+  function balanceCheck(ds, map, opt) {
+    const bj = map.balance;
+    if (bj === undefined || bj === '' || bj === null) return null;
+    const rows = normalize(ds, map, opt);
+    const pts = []; rows.forEach(r => { const b = toNum(ds.rows[r.i][bj]); if (b !== null) pts.push({ row: r.row, amt: Math.round(r.amt * 100), bal: Math.round(b * 100) }); });
+    if (pts.length < 3) return null;
+    const run = (list, sign) => { let ok = 0, br = []; for (let k = 1; k < list.length; k++) { const exp = list[k - 1].bal + sign * list[k].amt; if (exp === list[k].bal) ok++; else br.push({ row: list[k].row, expected: exp / 100, actual: list[k].bal / 100 }); } return { ok, br }; };
+    const cand = [run(pts, 1), run(pts, -1), run(pts.slice().reverse(), 1), run(pts.slice().reverse(), -1)].sort((x, y) => y.ok - x.ok)[0];
+    return { checked: pts.length - 1, ok: cand.ok, breaks: cand.br.slice(0, 20), nBreaks: cand.br.length };
   }
   const days = (a, b) => (a && b) ? Math.abs((Date.parse(a) - Date.parse(b)) / 86400000) : 0;
   const toks = s => new Set(normDigits(s).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1));
@@ -346,6 +366,6 @@
     });
     return out;
   }
-  root.Core = { pdfToRows, normDigits, toNum, toDate, cellStr, cleanRows, autoMap, detectHeader, uniqueHeaders, normalize, reconcile, dupes, groupBy, monthly, join, compareReports, flatten, jsonToTable, r2, KEYS, nk };
+  root.Core = { pdfToRows, normDigits, toNum, toDate, cellStr, cleanRows, autoMap, detectHeader, uniqueHeaders, normalize, balanceCheck, reconcile, dupes, groupBy, monthly, join, compareReports, flatten, jsonToTable, r2, KEYS, nk };
   if (typeof module !== 'undefined') module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);
