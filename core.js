@@ -5,6 +5,7 @@
     return String(s).replace(/[٠-٩]/g, d => AR.indexOf(d)).replace(/[۰-۹]/g, d => FA.indexOf(d))
       .replace(/٫/g, '.').replace(/٬/g, ',');
   }
+  const AMB = { n: 0, ex: [] };
   function toNum(v) {
     if (v === null || v === undefined || v === '') return null;
     if (typeof v === 'number') return isFinite(v) ? v : null;
@@ -12,7 +13,7 @@
     let neg = false, dr = false, cr = false;
     if (/(DR|CR)$/i.test(s)) { if (/DR$/i.test(s)) dr = true; else cr = true; s = s.slice(0, -2); }
     else if (/^(DR|CR)/i.test(s)) { if (/^DR/i.test(s)) dr = true; else cr = true; s = s.slice(2); }
-    s = s.replace(/SAR|SR|ريال|ر\.س/gi, '').replace(/[A-Za-z]{2,}$/g, '');
+    s = s.replace(/SAR|SR|ريال|ر\.س/gi, '');
     if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
     if (/-$/.test(s)) { neg = !neg; s = s.slice(0, -1); }
     if (/^-/.test(s)) { neg = !neg; s = s.slice(1); }
@@ -20,7 +21,8 @@
     const hc = s.indexOf(',') >= 0, hd = s.indexOf('.') >= 0;
     if (hc && hd) { if (s.lastIndexOf(',') > s.lastIndexOf('.')) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); }
     else if (hc) { if (/^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, ''); else if (/^\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.'); else s = s.replace(/,/g, ''); }
-    else if (hd && (s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+    else if (hd && (s.match(/\./g) || []).length > 1) { if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); else return null; }
+    else if (hd && /^\d{1,3}\.\d{3}$/.test(s)) { const A = toNum.AMB; A.n++; if (A.ex.length < 5) A.ex.push(String(v)); }
     if (!/^\d*\.?\d+$/.test(s) && !/^\d+\.?$/.test(s)) return null;
     const n = parseFloat(s);
     if (isNaN(n)) return null;
@@ -371,6 +373,7 @@
     });
     return out;
   }
+  toNum.AMB = AMB;
   let _pw = null;
   const pdfWorker = () => _pw || (_pw = (async () => { const u = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; const r = await fetch(u, { integrity: 'sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2', mode: 'cors' }); if (!r.ok) throw new Error('pdf worker'); const b = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'text/javascript' })); root.pdfjsLib.GlobalWorkerOptions.workerSrc = b; return b; })().catch(e => { _pw = null; throw e; }));
   root.Core = { pdfWorker, pdfToRows, normDigits, toNum, toDate, cellStr, cleanRows, autoMap, detectHeader, uniqueHeaders, normalize, balanceCheck, reconcile, dupes, groupBy, monthly, join, compareReports, flatten, jsonToTable, r2, KEYS, nk };
