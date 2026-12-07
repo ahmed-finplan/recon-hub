@@ -61,7 +61,9 @@
     D.L = L; D.big.sort((a, b) => Math.abs(b.v) - Math.abs(a.v)); return D;
   }
   window.__EXPDATA = data; window.__RPFOOT = () => foot();
-  const warnBox = D => (D && D.warn && D.warn.length) ? '<div style="margin:8px 0;padding:6px 8px;background:#fff3e0;border:1px solid #ff9800;border-radius:6px;font-size:12px;line-height:1.7">' + D.warn.map(w => '⚠ ' + esc(w)).join('<br>') + '</div>' : '';
+  const tieBox = D => { if (!D || !D.L) return ''; let dr = 0, cr = 0; D.L.forEach(l => { dr += l.dr || 0; cr += l.cr || 0; }); const ok = Math.abs(dr - cr) < 0.01, rej = (META && META.badDates) || 0; return '<div style="margin:6px 0;font-size:12px;color:' + (ok ? '#0b6e4f' : '#c2185b') + '">' + T('مطابقة البيانات: عدد الأسطر ' + D.L.length + '، المدين ' + fmt(dr) + '، الدائن ' + fmt(cr) + (ok ? ' (متوازن)' : ' (فرق ' + fmt(dr - cr) + ': راجع الملف أو الفترة)') + '، أسطر مستبعدة بسبب التاريخ: ' + rej, 'Tie-out: ' + D.L.length + ' lines, debit ' + fmt(dr) + ', credit ' + fmt(cr) + (ok ? ' (balanced)' : ' (difference ' + fmt(dr - cr) + ')') + ', rows rejected for date: ' + rej) + '</div>'; };
+  const warnBox0 = D => (D && D.warn && D.warn.length) ? '<div style="margin:8px 0;padding:6px 8px;background:#fff3e0;border:1px solid #ff9800;border-radius:6px;font-size:12px;line-height:1.7">' + D.warn.map(w => '⚠ ' + esc(w)).join('<br>') + '</div>' : '';
+  const warnBox = D => tieBox(D) + warnBox0(D);
   const sorted = o => Object.keys(o).map(k => [k, +o[k] || 0]).sort((a, b) => b[1] - a[1]);
   const pct = (v, t) => t ? (100 * v / t).toFixed(1) + '%' : '0%';
   const card = (t, v, c) => '<div style="flex:1;min-width:150px;background:' + c + ';color:#fff;border-radius:10px;padding:12px 14px"><div style="font-size:12px;opacity:.9">' + t + '</div><div style="font-size:22px;font-weight:700">' + v + '</div></div>';
