@@ -51,6 +51,7 @@
     ['pins', '⭐ كشف حساب المورد', '⭐ Supplier statement'],
     ['pincc', '⭐ مراكز التكلفة', '⭐ Cost centers'],
     ['projd', '📈 ربحية المشروع / العميل', '📈 Project / customer profitability'],
+    ['coll', '💰 التحصيل والمستخلصات (مدفوع / جزئي / غير مدفوع)', '💰 Billing & collections (paid / partly / unpaid)'],
     ['pindb', '📊 لوحة التحكم', '📊 Dashboard'],
     ['pinct', '📑 العقود', '📑 Contracts'],
     ['sales', '📈 تحليل المبيعات (أي ملف ترفعه)', '📈 Sales analysis (any uploaded file)'],
