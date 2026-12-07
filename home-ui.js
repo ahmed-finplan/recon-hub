@@ -42,7 +42,7 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.fsxUrl = '1-fs-export.js?v=1796678000';
+  EXT.fsxUrl = '1-fs-export.js?v=1796679000';
   EXT.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
     ['#', 'التقارير', 'Reports'],
     ['acct:cls', '📊 المركز المالي وقائمة الدخل', '📊 Balance sheet & income'],
@@ -118,8 +118,9 @@
     reg(); ensureMenu();
     const h = document.getElementById('fs-host'); if (!h) return;
     let b = document.getElementById('fs-keybtn');
-    if (hasKey()) { if (b) b.remove(); return; }
-    if (!b) { b = document.createElement('div'); b.id = 'fs-keybtn'; b.style.cssText = 'margin:6px 0;padding:8px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px'; b.innerHTML = T('المساعد يحتاج مفتاح الذكاء الاصطناعي. ', 'The assistant needs the AI key. ') + '<button class="btn" data-aikey="1">🔑 ' + T('كل المفاتيح', 'All keys') + '</button><br><span class="rh-qk"></span>'; h.parentNode.insertBefore(b, h); }
+    { const sr = hostRoot(); if (sr && !sr.getElementById && !sr.__rhs) { } if (sr && !sr.querySelector('#rh-sty')) { const s = document.createElement('style'); s.id = 'rh-sty'; s.textContent = '.asb{display:none!important}.asp{inset-inline-start:auto!important;inset-inline-end:16px!important}'; sr.appendChild(s); } }
+    if (b && b.dataset.k !== (hasKey() ? '1' : '0')) { b.remove(); b = null; }
+    if (!b) { b = document.createElement('div'); b.id = 'fs-keybtn'; b.dataset.k = hasKey() ? '1' : '0'; b.style.cssText = 'margin:6px 0;padding:8px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px'; b.innerHTML = (hasKey() ? '✅ ' + T('مفتاح الذكاء الاصطناعي مُدخل. ', 'AI key is set. ') : T('المساعد يحتاج مفتاح الذكاء الاصطناعي. ', 'The assistant needs the AI key. ')) + '<button class="btn" data-aikey="1">🔑 ' + T('كل المفاتيح', 'All keys') + '</button><br><span class="rh-qk"></span>'; h.parentNode.insertBefore(b, h); }
   }, 1000);
 })();
 
