@@ -57,7 +57,7 @@ async function detectorScan(cv, page, out) {
 async function pdfLocal(f) {
   const info = { pages: 0, text: [], qr: [], err: '' };
   try {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+    await Core.pdfWorker();
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
     info.pages = doc.numPages;
     for (let p = 1; p <= doc.numPages; p++) {
