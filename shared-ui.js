@@ -14,7 +14,8 @@
     if (loaded.length) h += '<div class="chips">' + loaded.map((f, i) => '<span class="chip">' + (f.state === 'err' ? '⚠ ' : '✓ ') + H().esc(f.name) + (kindName(f.name) ? ' · ' + H().esc(kindName(f.name)) : '') + '</span>').join('') + ' <button class="btn sm" id="gclr">' + T('مسح كل البيانات المحفوظة', 'Clear all saved data') + '</button></div>';
     else h += '<div class="hint">' + T('لا توجد ملفات بعد. كل التبويبات تقرأ من هنا.', 'No files yet. Every tab reads from here.') + '</div>';
     h += '<div class="hint">' + T('ملفاتك تُحفظ في هذا المتصفح فقط وتبقى بعد التحديث، ولا تُرفع إلى أي مكان.', 'Your files are saved in this browser only and survive refresh. Nothing is uploaded anywhere.') + '</div></details>';
-    bar.innerHTML = '<div class="row"><button class="btn big" id="glink">🔗 ' + T('ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)') + '</button></div>' + h; const d = bar.querySelector('details'); d.ontoggle = () => { open = d.open; };
+    bar.innerHTML = '<div class="row"><button class="btn big" id="grefresh" style="background:#0b6e4f;color:#fff">🔄 ' + T('تحديث البيانات من دفترة', 'Refresh data from Daftra') + '</button> <button class="btn big" id="glink">🔗 ' + T('ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)') + '</button><span class="hint">' + T('التحديث يستبدل القيود المحمّلة بالجديدة (بدون نسخ قديمة). أو ارفع الملف المعدّل بنفس الاسم وسيحلّ محل القديم.', 'Refresh replaces the loaded entries with the new ones (no old copies). Or upload the corrected file with the same name and it replaces the old one.') + '</span></div>' + h;
+    const gr = document.getElementById('grefresh'); if (gr) gr.onclick = () => { H().S.tab = 'conn'; window.__render(); window.scrollTo(0, 0); }; const d = bar.querySelector('details'); d.ontoggle = () => { open = d.open; };
     const dz = document.getElementById('gdrop'), fi = document.getElementById('gfi');
     const gl = document.getElementById('glink'); if (gl) gl.onclick = () => { H().S.tab = 'merge'; window.__render(); window.scrollTo(0, 0); };
     dz.onclick = () => fi.click(); fi.onchange = () => { intake([...fi.files]); fi.value = ''; };
@@ -23,12 +24,20 @@
   }
   // ---- keep loaded files in THIS browser only (IndexedDB); nothing is uploaded anywhere
   const DBN = 'rh-files', idb = () => new Promise((ok, no) => { try { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore('f', { keyPath: 'k' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } });
-  const keep = async f => { try { const db = await idb(), buf = await f.arrayBuffer(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'); t.objectStore('f').put({ k: f.name + '|' + f.size, name: f.name, type: f.type, buf }); t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
+  const keep = async f => { try { const db = await idb(), buf = await f.arrayBuffer(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.name === f.name) os.delete(r.k); }); os.put({ k: f.name + '|' + f.size, name: f.name, type: f.type, buf, ts: Date.now() }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
   const wipe = async () => { try { const db = await idb(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'); t.objectStore('f').clear(); t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
-  async function restore() { try { const db = await idb(); const all = await new Promise(ok => { const q = db.transaction('f').objectStore('f').getAll(); q.onsuccess = () => ok(q.result || []); q.onerror = () => ok([]); }); db.close(); if (all.length) { await intake(all.map(r => new File([r.buf], r.name, { type: r.type })), true); H().toast(T('استرجعت ' + all.length + ' ملف محفوظ في هذا المتصفح.', 'Restored ' + all.length + ' file(s) saved in this browser.')); } } catch (e) { } }
+  async function restore() { try { const db = await idb(); const all = await new Promise(ok => { const q = db.transaction('f').objectStore('f').getAll(); q.onsuccess = () => ok(q.result || []); q.onerror = () => ok([]); }); db.close(); const bn = {}; all.forEach(r => { if (!bn[r.name] || (r.ts || 0) >= (bn[r.name].ts || 0)) bn[r.name] = r; }); all.length = 0; Object.keys(bn).forEach(k => all.push(bn[k])); if (all.length) { await intake(all.map(r => new File([r.buf], r.name, { type: r.type })), true); H().toast(T('استرجعت ' + all.length + ' ملف محفوظ في هذا المتصفح.', 'Restored ' + all.length + ' file(s) saved in this browser.')); } } catch (e) { } }
+  function dropByName(n) {
+    const S = H().S, M = window.__MERGE, ST = window.__ACCT;
+    for (let i = loaded.length - 1; i >= 0; i--) if (loaded[i].name === n) loaded.splice(i, 1);
+    if (S && S.ds) { S.ds = S.ds.filter(d => d.name !== n && d.name.indexOf(n + ' ▸ ') !== 0); S.cur = Math.min(S.cur || 0, Math.max(0, S.ds.length - 1)); S.recon = null; }
+    if (M && M.ds) { M.ds = M.ds.filter(d => d.name !== n && d.name.indexOf(n + ' / ') !== 0); M.res = null; }
+    if (ST) { ST.files = (ST.files || []).filter(x => x.name !== n); ST.built = null; ST.mq = null; }
+  }
   async function intake(files, restoring) {
     for (const f of files) {
-      if (loaded.some(x => x.name === f.name && x.size === f.size)) continue;
+      if (restoring && loaded.some(x => x.name === f.name)) continue;
+      if (!restoring) dropByName(f.name); // a re-loaded or re-pulled file REPLACES the old copy (no stale or double data)
       const rec = { name: f.name, size: f.size, state: 'ok' }; loaded.push(rec);
       try {
         const isPdf = /\.pdf$/i.test(f.name);
