@@ -20,13 +20,15 @@
     const gl = document.getElementById('glink'); if (gl) gl.onclick = () => { H().S.tab = 'merge'; window.__render(); window.scrollTo(0, 0); };
     dz.onclick = () => fi.click(); fi.onchange = () => { intake([...fi.files]); fi.value = ''; };
     dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); intake([...e.dataTransfer.files]); };
-    const c = document.getElementById('gclr'); if (c) c.onclick = () => { wipe(); loaded.length = 0; const ST2 = window.__ACCT; ST2.files = []; ST2.built = null; ST2.mq = null; window.__MERGE.ds = []; H().S.ds = []; H().S.recon = null; H().S.cur = 0; paint(); window.__render(); };
+    const c = document.getElementById('gclr'); if (c) c.onclick = () => { wipe(); unload(); };
   }
   // ---- keep loaded files in THIS browser only (IndexedDB); nothing is uploaded anywhere
+  const cid = () => { try { const a = window.__RHCO && window.__RHCO.active(); return a ? a.id : ''; } catch (e) { return ''; } };
+  function unload() { loaded.length = 0; const ST2 = window.__ACCT; ST2.files = []; ST2.built = null; ST2.mq = null; window.__MERGE.ds = []; H().S.ds = []; H().S.recon = null; H().S.cur = 0; paint(); window.__render(); }
   const DBN = 'rh-files', idb = () => new Promise((ok, no) => { try { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore('f', { keyPath: 'k' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } });
-  const keep = async f => { try { const db = await idb(), buf = await f.arrayBuffer(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.name === f.name) os.delete(r.k); }); os.put({ k: f.name + '|' + f.size, name: f.name, type: f.type, buf, ts: Date.now() }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
-  const wipe = async () => { try { const db = await idb(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'); t.objectStore('f').clear(); t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
-  async function restore() { try { const db = await idb(); const all = await new Promise(ok => { const q = db.transaction('f').objectStore('f').getAll(); q.onsuccess = () => ok(q.result || []); q.onerror = () => ok([]); }); db.close(); const bn = {}; all.forEach(r => { if (!bn[r.name] || (r.ts || 0) >= (bn[r.name].ts || 0)) bn[r.name] = r; }); all.length = 0; Object.keys(bn).forEach(k => all.push(bn[k])); if (all.length) { await intake(all.map(r => new File([r.buf], r.name, { type: r.type })), true); H().toast(T('استرجعت ' + all.length + ' ملف محفوظ في هذا المتصفح.', 'Restored ' + all.length + ' file(s) saved in this browser.')); } } catch (e) { } }
+  const keep = async f => { try { const db = await idb(), buf = await f.arrayBuffer(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.name === f.name && (r.co === undefined || r.co === cid())) os.delete(r.k); }); os.put({ k: cid() + '|' + f.name + '|' + f.size, co: cid(), name: f.name, type: f.type, buf, ts: Date.now() }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
+  const wipe = async () => { try { const db = await idb(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.co === undefined || r.co === cid()) os.delete(r.k); }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
+  async function restore() { try { const db = await idb(); const all0 = await new Promise(ok => { const q = db.transaction('f').objectStore('f').getAll(); q.onsuccess = () => ok(q.result || []); q.onerror = () => ok([]); }); const me = cid(), leg = all0.filter(r => r.co === undefined); if (leg.length) await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'); leg.forEach(r => { os.delete(r.k); r.co = me; r.k = me + '|' + r.name + '|' + r.size; os.put(r); }); t.oncomplete = t.onerror = ok; }); const all = all0.filter(r => r.co === me); db.close(); const bn = {}; all.forEach(r => { if (!bn[r.name] || (r.ts || 0) >= (bn[r.name].ts || 0)) bn[r.name] = r; }); all.length = 0; Object.keys(bn).forEach(k => all.push(bn[k])); if (all.length) { await intake(all.map(r => new File([r.buf], r.name, { type: r.type })), true); H().toast(T('استرجعت ' + all.length + ' ملف محفوظ في هذا المتصفح.', 'Restored ' + all.length + ' file(s) saved in this browser.')); } } catch (e) { } }
   function dropByName(n) {
     const S = H().S, M = window.__MERGE, ST = window.__ACCT;
     for (let i = loaded.length - 1; i >= 0; i--) if (loaded[i].name === n) loaded.splice(i, 1);
@@ -48,7 +50,7 @@
     }
     paint(); window.__render();
   }
-  window.__INTAKE = { intake, loaded };
+  window.__INTAKE = { intake, loaded, unload, restore: () => restore() };
   // every existing drop zone / file input in the app routes through the same store
   const route = (e, files) => { e.preventDefault(); e.stopImmediatePropagation(); intake([...files]); };
   document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('.drop,.dz'); if (z && z.id !== 'gdrop' && e.dataTransfer && e.dataTransfer.files.length) route(e, e.dataTransfer.files); }, true);
