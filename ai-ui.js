@@ -29,7 +29,7 @@
     if (!r.ok && (last === 404 || last === 503)) { const L = (await listModels()).filter(x => !tried.includes(x)).slice(0, 3); for (const m of L) { r = await call(m); last = r.status; if (r.ok) { model = m; break; } } }
     if (!r.ok) { let msg = ''; try { msg = (await r.json()).error.message; } catch (e) { } const er = new Error(why(last, msg)); er.plain = true; throw er; }
     try { sessionStorage.setItem('rh_gem_model', model); } catch (e) { }
-    const j = await r.json(); const t = j.candidates && j.candidates[0] && j.candidates[0].content.parts.map(p => p.text).join(''); return JSON.parse(t);
+    const j = await r.json(); const t = j.candidates && j.candidates[0] && j.candidates[0].content.parts.map(p => p.text).join(''); const mm = String(t).match(/\{[\s\S]*\}/); return JSON.parse(mm ? mm[0] : t);
   }
   const PG = { customer_statement: 'pinc', supplier_statement: 'pins', account_statement: 'acs', reconciliation: 'recon', sales: 'sales', dashboard: 'pindb', financial_reports: 'acct', feasibility: 'feas', contracts: 'pinct', settings: 'settings' };
   const PN = { customer_statement: ['كشف حساب العملاء', 'Customer statements'], supplier_statement: ['كشف حساب الموردين', 'Supplier statements'], account_statement: ['كشوف الحسابات', 'Account statements'], reconciliation: ['مطابقة الحسابات', 'Account reconciliation'], sales: ['تحليل المبيعات', 'Sales analysis'], dashboard: ['لوحة التحكم', 'Dashboard'], financial_reports: ['المحاسبة والتقارير', 'Accounting and reports'], feasibility: ['دراسة الجدوى', 'Feasibility study'], contracts: ['العقود', 'Contracts'], settings: ['الإعدادات', 'Settings'] };
@@ -47,15 +47,15 @@
   const why2 = (pv, st) => pv + ': ' + why(st, '');
   async function askAI(text) {
     const errs = [];
-    for (const [pv] of PV) { if (!pkey(pv)) continue; try { return pv === 'gemini' ? await gemini(text) : await openai(pv, text); } catch (e) { errs.push((pv === 'gemini' ? 'Gemini: ' : '') + e.message); } }
+    for (const [pv] of PV) { if (!pkey(pv)) continue; try { return pv === 'gemini' ? await gemini(text) : await openai(pv, text); } catch (e) { errs.push(pv + ': ' + (e instanceof SyntaxError ? T('رد غير مفهوم من الخدمة', 'Unreadable reply from the service') : e.message)); } }
     const er = new Error(errs.join(' | ')); throw er;
   }
   function rules(text) {
     const t = text.trim(); let m;
     if (/^(?:افتح|اعرض|open|show|make|اعمل|اعمل لي|اريد|أريد)(?:\s|$)/i.test(t) || /كشف حسابي|account statement/i.test(t)) { const k = /مبيعات|sales/i.test(t) ? 'sales' : /جدوى|feasib/i.test(t) ? 'feasibility' : /مطابق|reconcil/i.test(t) ? 'reconciliation' : /لوحة|dashboard/i.test(t) ? 'dashboard' : /عقود|contract/i.test(t) ? 'contracts' : /ميزانية|قوائم|تقارير|financial|balance sheet|income/i.test(t) ? 'financial_reports' : /مورد|supplier/i.test(t) ? 'supplier_statement' : /عميل|customer/i.test(t) && !/كشف حسابي/.test(t) ? 'customer_statement' : /كشف|statement/i.test(t) ? 'account_statement' : ''; if (k && !/(?:كشف(?: حساب)?|statement of)\s+(?:العميل|المورد|عميل|مورد|customer|supplier)\s+\S+/i.test(t)) return { action: 'open_page', page: k }; }
     if ((m = t.match(/^(customer|client|supplier|vendor)\s+code(?:\s+(?:of|for|name))?\s*(.*)$/i))) return { action: 'get_code', kind: /supplier|vendor/i.test(m[1]) ? 'supplier' : 'customer', name: m[2].trim() };
-    if ((m = t.match(/(?:كود|رقم حساب|code(?: of| for)?)\s+(?:(?:ال)?(عميل|مورد)|(customer|client|supplier|vendor))(?:\s+(?:باسم|بإسم|اسمه|اسم|name|of|for))?\s*(.*)$/i))) return { action: 'get_code', kind: /مورد|supplier|vendor/i.test(m[1] || m[2]) ? 'supplier' : 'customer', name: (m[3] || '').trim() };
-    if ((m = t.match(/^(?:add|create|new|أضف|اضف|إضافة|سجل|ادخل|أدخل)\s+(?:a\s+)?(?:عميل(?:ا)?|customer|client)\s+(.+?)(?:\s+(?:بكود|برقم|كود|code)\s*(\S+))?$/i)) && !/^(?:كود|code)/i.test(m[1])) return { action: 'add_customer', business_name: m[1].trim(), code: (m[2] || '').trim(), phone: '' };
+    if ((m = t.match(/(?:كود|رقم حساب|code(?: of| for)?)\s+(?:(?:ال)?(عميل|مورد)|(customer|client|supplier|vendor))(?:\s+(?:باسم|بإسم|اسمه|اسم|name|of|for))?\s*(.*)$/i))) return { action: 'get_code', kind: /مورد|supplier|vendor/i.test(m[1] || m[2]) ? 'supplier' : 'customer', name: (m[3] || '').replace(/^(?:او|أو|و|or)\s+(?:ال)?(?:مورد|عميل|supplier|customer)\s*$/i, '').trim() };
+    if ((m = t.match(/^(?:add|create|new|أضف|اضف|إضافة|سجل|ادخل|أدخل)\s+(?:(?:new|a)\s+)*(?:عميل(?:ا)?|cu\w{0,3}[st]\w{0,3}mer|client)\s+(.+?)(?:\s+(?:بكود|برقم|كود|code)\s*(\S+))?$/i)) && !/^(?:كود|code)/i.test(m[1])) return { action: 'add_customer', business_name: m[1].trim(), code: (m[2] || '').trim(), phone: '' };
     if ((m = t.match(/(?:كشف(?: حساب)?|statement(?: of| for)?)\s+(?:(?:العميل|عميل|customer|client)\s+)?(?:(?:المورد|مورد|supplier|vendor)\s+)?(.+)/i))) { const sup = /مورد|المورد|supplier|vendor/i.test(t); return { action: 'get_statement', kind: sup ? 'supplier' : 'customer', name: m[1].trim() }; }
     if ((m = t.match(/(?:add|create|new)\s+(?:a\s+)?supplier\s+(.+)|(?:أضف|اضف|إضافة|سجل)\s+مورد(?:ا)?\s+(.+)/i))) return { action: 'add_supplier', business_name: (m[1] || m[2]).trim(), email: '', phone: '' };
     if (/invoice|فاتورة/i.test(t)) return { action: 'unknown', reason: 'invoice needs the Gemini key to read the details' };
@@ -110,6 +110,7 @@
     if (busy) return; busy = true; pending = null; say('me', esc(text));
     let cmd; try { cmd = PV.some(x => pkey(x[0])) ? await askAI(text) : rules(text); } catch (e) { say('bot', T('تعذر استخدام الذكاء الاصطناعي: ', 'AI failed: ') + esc(e.message) + T('. استخدمت الأوامر المحلية البسيطة بدلًا منه.', '. Using the simple local commands instead.')); cmd = rules(text); }
     busy = false;
+    if (cmd && cmd.action === 'unknown') { const c2 = rules(text); if (c2.action !== 'unknown') cmd = c2; }
     if (cmd.action === 'open_page' && PG[cmd.page]) { H().S.tab = PG[cmd.page]; window.__render(); window.scrollTo(0, 0); H().toast(T('فتحت: ' + PN[cmd.page][0], 'Opened: ' + PN[cmd.page][1])); } else if (cmd.action === 'get_statement') statement(cmd); else if (cmd.action === 'get_code') getCode(cmd); else if (cmd.action === 'add_supplier' || cmd.action === 'add_customer' || cmd.action === 'add_invoice') preview(cmd);
     else say('bot', T('لم أفهم الطلب. جرّب: "كشف حساب العميل ..." أو "كود عميل باسم ..." أو "أضف عميل ... بكود ..." أو "أضف مورد ...".', 'I did not get that. Try: "statement of customer ...", "customer code of ...", "add customer ... code ..." or "add supplier ...".'));
   }
