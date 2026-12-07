@@ -34,6 +34,7 @@
   }
   const KB = ['مدين (SAR)', 'دائن (SAR)'];
   function build() {
+    A.BAD.n = 0; A.BAD.ex = [];
     const by = k => ST.files.filter(f => f.kind === k); const B = { pipes: [], err: [] };
     const run = (label, fn) => { try { return fn(); } catch (e) { B.err.push(label + ': ' + e.message); return null; } };
     const tbF = by('tb')[0] || by('tbg')[0], coaF = by('coa')[0];
@@ -43,7 +44,7 @@
         B.tbP = tbP; B.pipes.push({ key: 'tb', title: 'ميزان المراجعة', p: tbP, raw: tbF.aoa, file: tbF.name });
         if (tbF.kind === 'tb' && coaF) { const cP = run('دليل الحسابات', () => A.pqCoA(coaF.aoa)); if (cP) { B.pipes.push({ key: 'coa', title: 'دليل الحسابات', p: cP, raw: coaF.aoa, file: coaF.name }); B.merged = run('الدمج', () => A.pqMerge(cP, tbP)); } }
         else B.merged = run('الدمج', () => A.synthMerged(tbP, ST.unclass));
-        if (B.merged) { B.pipes.push({ key: 'merge', title: 'دمج دليل الحسابات مع ميزان المراجعة', p: B.merged, raw: null }); B.fin = run('القوائم المالية', () => A.financials(B.merged)); }
+        if (B.merged) { B.pipes.push({ key: 'merge', title: 'دمج دليل الحسابات مع ميزان المراجعة', p: B.merged, raw: null }); B.fin = run('القوائم المالية', () => A.financials(B.merged, { days: ST.pdays, vatPct: ST.vatPct })); }
       }
     }
     const st = by('stmt')[0]; if (st) { const p = run('كشف الحساب', () => A.pqStatement(st.aoa)); if (p) { B.stmt = p; B.pipes.push({ key: 'stmt', title: 'كشف حساب العميل', p, raw: st.aoa, file: st.name }); B.cust = A.customerSummary(p.t); } }
@@ -55,6 +56,7 @@
       sl.forEach((f, i) => { const p = run('المبيعات ' + f.name, () => A.pqSales(f.aoa)); if (p) { if (!i) B.pipes.push({ key: 'sales', title: 'مبيعات البنود', p, raw: f.aoa, file: f.name }); p.t.rows.forEach(r => { const k = [r['Invoice Number'], r['Code Item'], r['الإجمالي'], r['Date']].join('|'); if (seen[k]) { dup++; return; } seen[k] = 1; rows.push(r); }); } });
       B.sales = { rows, dup, files: sl.length };
     }
+    B.bad = { n: A.BAD.n, ex: A.BAD.ex.slice() };
     ST.built = B;
     if (B.sales && B.sales.rows.length && !ST.vat.from) { const ds = B.sales.rows.map(r => r.Date).filter(Boolean).sort(); ST.vat.from = ds[0]; ST.vat.to = ds[ds.length - 1]; }
   }
@@ -73,7 +75,19 @@
   function view() {
     let h = '<div class="card"><div class="sub2">' + SUBS.map(s => '<button data-sub="' + s[0] + '" class="' + (ST.sub === s[0] ? 'on' : '') + '">' + s[1] + '</button>').join('') + '</div></div>';
     const f = { overview, steps, tb: tbview, cls, bs, is: isv, ratios, dep, notes, cust, sup, cc: ccrep, proj, sales, pay, tax, exp }[ST.sub];
+    h += reviewCards();
     return h + f();
+  }
+  function reviewCards() {
+    const B = ST.built; if (!B || !ST.files.length) return ''; let h = '';
+    if (B.bad && B.bad.n) h += '<div class="card" style="border:2px solid #c0392b"><b>⚠ ' + B.bad.n + ' خلية غير مقروءة كرقم</b> <span class="hint">(عُدّت صفرًا ولم تُدخل في الأرصدة). أمثلة: ' + B.bad.ex.map(esc).join(' ، ') + '. صحّح الملف أو تأكد أنها فعلًا خلايا نصية لا أرقام.</span></div>';
+    const nm = B.merged && B.merged.named ? B.merged.named : [];
+    if (nm.length) {
+      h += '<div class="card" style="border:2px solid #d9822b"><h3>مراجعة تصنيف الحسابات (' + nm.length + ')</h3><div class="hint">هذه الحسابات صُنّفت بالاسم أو بخلاف كودها، وقد لا تطابق دليل حساباتك. راجع كل صف ثم اضغط «اعتمد». القوائم المالية تبقى بتنبيه حتى تعتمد.</div>' +
+        '<div class="tbl"><table><thead><tr><th>الكود</th><th>الحساب</th><th>سبب التصنيف</th><th>التصنيف</th></tr></thead><tbody>' + nm.map(r => '<tr><td>' + esc(r.code) + '</td><td>' + esc(r.name) + '</td><td>' + (r.src === 'conflict' ? 'الاسم يخالف الكود' : 'بالاسم فقط') + '</td><td><select data-n="' + esc(r.key) + '">' + A.L2_CATS.map(c => '<option' + (c === r.cat ? ' selected' : '') + '>' + c + '</option>').join('') + '</select></td></tr>').join('') + '</tbody></table></div>' +
+        '<button class="b" id="named-ok">اعتمد التصنيفات الحالية</button></div>';
+    }
+    return h;
   }
   function drop() {
     if (ST.files.length && !(window.__dropForce)) return '<div class="card"><b>✓ ' + ST.files.length + ' ملف محمّل (من الرفع أو من دفترة).</b> <span class="hint">أي تقرير ينقصه جزء من البيانات يوضح ذلك أدناه. للمزيد: ارفع ملفات من شريط البيانات بالأعلى أو اسحب من دفترة.</span></div>';
@@ -215,7 +229,7 @@
       'نسبة التداول (Current ratio)': 'الأصول المتداولة ÷ الخصوم المتداولة', 'نسبة التداول بعد استبعاد جاري الشركاء': '(الأصول المتداولة − جاري الشركاء) ÷ الخصوم المتداولة. مهمة لو جاري الشركاء مدين كبير.', 'النسبة السريعة (Quick ratio)': '(الأصول المتداولة − المخزون) ÷ الخصوم المتداولة', 'نسبة النقدية (Cash ratio)': 'النقدية والبنك ÷ الخصوم المتداولة', 'رأس المال العامل (Working capital)': 'الأصول المتداولة − الخصوم المتداولة',
       'هامش مجمل الربح %': 'مجمل الربح ÷ الإيرادات', 'هامش صافي الربح %': 'صافي الربح ÷ الإيرادات', 'العائد على الأصول ROA %': 'صافي الربح ÷ إجمالي الأصول', 'العائد على حقوق الملكية ROE %': 'صافي الربح ÷ (حقوق الملكية + ربح الفترة)'
     };
-    let h = sanityHTML(F) + '<div class="card"><h3>النسب المالية</h3>' + tbl(['النسبة', 'القيمة', 'طريقة الحساب'], Object.keys(F.ratios).map(k => [k, F.ratios[k] === null ? '' : R2(F.ratios[k]), notes[k] || '']), { num: [1] }) + '</div>';
+    let h = sanityHTML(F) + '<div class="card"><div class="row"><label>عدد أيام الفترة التي يغطيها الميزان (لـ DSO وDPO وDIO)' + inp('r_days', ST.pdays === undefined ? 365 : ST.pdays, 90) + '</label><label>نسبة الضريبة الفعلية على المبيعات % (لـ DSO)' + inp('r_vat', ST.vatPct === undefined ? 15 : ST.vatPct, 90) + '</label></div></div><div class="card"><h3>النسب المالية</h3>' + tbl(['النسبة', 'القيمة', 'طريقة الحساب'], Object.keys(F.ratios).map(k => [k, F.ratios[k] === null ? '' : R2(F.ratios[k]), notes[k] || '']), { num: [1] }) + '</div>';
     h += '<div class="card"><h3>تحليل رأسي لقائمة الدخل (٪ من الإيرادات)</h3>' + tbl(['البند', 'المبلغ', '% من الإيرادات'], [['الإيرادات', F.revenue], ['تكلفة المبيعات', F.cogs], ['مجمل الربح', F.gross], ['مصروفات إدارية وعمومية', F.adminExp], ['مصروفات بيعية وتسويقية', F.sellExp], ['مصروفات الإهلاك', F.dep], ['مصروفات أخرى', F.otherExp], ['صافي الربح', F.net]].map(r => [r[0], R2(r[1]), F.revenue ? R2(r[1] / F.revenue * 100) : '']), { num: [1, 2] }) + '</div>';
     h += '<div class="card"><h3>تحليل رأسي للميزانية (٪ من إجمالي الأصول)</h3>' + tbl(['البند', 'المبلغ', '% من الأصول'], [['الأصول الثابتة', F.bs.assetsFixed.total], ['الأصول المتداولة', F.bs.assetsCurrent.total], ['الخصوم المتداولة', F.bs.liabCurrent.total], ['الخصوم طويلة الأجل', F.bs.liabLong.total], ['حقوق الملكية', F.bs.equity.total + F.net]].map(r => [r[0], R2(r[1]), F.tot.assets ? R2(r[1] / F.tot.assets * 100) : '']), { num: [1, 2] }) + '</div>';
     const B = ST.built; if (B.cust) { const top = B.cust.filter(c => c.balance > 0); const tot = top.reduce((a, c) => a + c.balance, 0); h += '<div class="card"><h3>تركّز العملاء</h3>' + bars(top.slice(0, 8).map(c => [c.name, c.balance])) + '<div class="hint">أكبر 5 عملاء = ' + pct(tot ? top.slice(0, 5).reduce((a, c) => a + c.balance, 0) / tot * 100 : 0) + ' من أرصدة العملاء المدينة.</div></div>'; }
@@ -226,7 +240,7 @@
   const DEPDEF = { 'الأثاث': 10, 'الأجهزة والمعدات': 25, 'وسائل النقل': 20, 'مباني': 3, 'أراضي': 0 };
   function depData() {
     const B = ST.built; const rows = B.merged.t.rows.filter(r => r.posting && /^11/.test(r['كود الحساب']) && Math.abs(r.net) > 0.001 || (r.posting && /^11/.test(r['كود الحساب']) && /إهلاك|اهلاك/.test(r['اسم الحساب'])));
-    const out = []; rows.forEach(r => { const acc = /^116/.test(r['كود الحساب']) || /مجمع/.test(r['اسم الحساب']); out.push({ code: r['كود الحساب'], name: r['اسم الحساب'], group: r['المستوى الثالث'] || (acc ? 'مجمع الإهلاك' : 'أخرى'), cost: acc ? 0 : r.net, acc: acc ? -r.net : 0 }); });
+    const out = []; rows.forEach(r => { const acc = /^116/.test(r['كود الحساب']) || /مجمع/.test(r['اسم الحساب']); out.push({ code: r['كود الحساب'], name: r['اسم الحساب'], group: r['المستوى الثالث'] || (acc ? 'مجمع الإهلاك' : 'أخرى'), cost: acc ? 0 : r.net, acc: acc ? -r.net : 0, isAcc: acc }); });
     return out;
   }
   function dep() {
@@ -240,7 +254,7 @@
     h += '<div class="kpis">' + kpi('إجمالي التكلفة', fmt(costTotal)) + kpi('مجمع الإهلاك (من الميزان)', fmt(accTotal)) + kpi('صافي القيمة الدفترية', fmt(costTotal - accTotal), 'ok') + kpi('إهلاك سنوي متوقع', fmt(annualTotal)) + '</div>';
     const sched = []; let nbv = costTotal - accTotal, acc = accTotal; for (let y = 1; y <= 5; y++) { const d = Math.min(annualTotal, Math.max(nbv, 0)); acc += d; nbv -= d; sched.push(['السنة ' + y, R2(d), R2(acc), R2(nbv)]); }
     h += '<h3 style="margin-top:12px">جدول الإهلاك للسنوات القادمة</h3>' + tbl(['السنة', 'إهلاك السنة', 'المجمع', 'صافي القيمة الدفترية'], sched, { num: [1, 2, 3] }) + '</div>';
-    h += '<div class="card"><h3>تفصيل الأصول</h3>' + tbl(['الكود', 'الأصل', 'المجموعة', 'التكلفة', 'مجمع الإهلاك'], D.map(d => [d.code, d.name, d.group, R2(d.cost), R2(d.acc)]), { num: [3, 4] }) + '</div>';
+    h += '<div class="card"><h3>تفصيل الأصول</h3>' + tbl(['الكود', 'الحساب', 'النوع', 'التكلفة', 'مجمع الإهلاك'], D.filter(d => !d.isAcc).concat(D.filter(d => d.isAcc)).map(d => [d.code, d.name, d.isAcc ? 'مجمع إهلاك (يُخصم من الأصول، ليس أصلًا)' : 'أصل ثابت: ' + d.group, d.isAcc ? '' : R2(d.cost), d.isAcc ? R2(d.acc) : '']).concat([['', 'الإجمالي', '', R2(costTotal), R2(accTotal)], ['', 'صافي القيمة الدفترية (التكلفة − المجمع)', '', R2(costTotal - accTotal), '']]), { num: [3, 4] }) + '</div>';
     return h;
   }
   function depSummary() { const D = depData(); const cost = D.reduce((a, d) => a + d.cost, 0), acc = D.reduce((a, d) => a + d.acc, 0); return { cost, acc, nbv: cost - acc }; }
@@ -418,6 +432,11 @@
         const ln = (arr, t) => '<h4>' + t + ' (' + arr.length + ')</h4>' + tbl(['التاريخ', 'رقم القيد', 'الحساب', 'البيان', 'مدين', 'دائن'], arr.slice(0, 400).map(l => [l.date, l.no, l.code + ' - ' + l.acct, l.ds, R2(l.dr), R2(l.cr)]), { num: [4, 5], limit: 400 });
         h += '<div class="card"><h3>تفاصيل قيود الفترة المحددة (' + esc(V.from) + ' إلى ' + esc(V.to) + ')</h3>' + ln(L2.rev, 'قيود الإيرادات') + ln(L2.out, 'قيود ضريبة المخرجات 215001') + ln(L2.inn, 'قيود ضريبة المدخلات 215002') + '</div>'; }
       const rep = C.rep;
+      { const w = [];
+        if (!rep.count && !C.useJ) w.push('خانة 1 وكل خانات المبيعات فارغة لأن لا توجد فواتير مبيعات محمّلة ولا قيود يومية: الميزان وحده يعطي أرصدة إجمالية فقط ولا يحمل تفصيل الفواتير أو الفترة. ارفع «تقرير مبيعات البنود» أو «قيود اليومية» لتُبنى الخانات. المعروض في الميزان: ضريبة المخرجات ' + fmt(C.tbOut) + '، المدخلات ' + fmt(C.tbIn) + '.');
+        if (rep.undated) w.push('<b>' + rep.undated + '</b> سطر مبيعات بلا تاريخ استُبعد من الإقرار والتقرير (لا يمكن نسبه لفترة). أصلح التواريخ وأعد الرفع.');
+        if (rep.zeroRated && rep.zeroRated.n) w.push('<b>' + rep.zeroRated.n + '</b> فاتورة بلا ضريبة (مجموعها ' + fmt(R2(rep.zeroRated.base)) + ') لم تدخل خانة 1: هي صفرية أو معفاة أو صادرات. أدخلها يدويًا في الخانة 3 أو 4 أو 5 حسب نوعها.');
+        if (w.length) h += '<div class="card" style="border:2px solid #d9822b"><h3>تنبيهات الإقرار</h3>' + w.map(x => '<div class="hint">⚠ ' + x + '</div>').join('') + '</div>'; }
       if (rep.count) {
         h += '<div class="card"><h3>التقرير الضريبي التفصيلي (مبيعات)</h3>' + tbl(['الشهر', 'عدد الفواتير', 'مبيعات قبل الضريبة', 'ضريبة المبيعات', 'مرتجعات قبل الضريبة', 'ضريبة المرتجعات', 'صافي الضريبة'], rep.months.map(m => [m.month, m.n, R2(m.base), R2(m.vat), R2(m.retBase), R2(m.retVat), R2(m.vat + m.retVat)]), { num: [1, 2, 3, 4, 5, 6] }) + '</div>';
         h += '<div class="card"><h3>ملاحظات التدقيق الضريبي</h3><div class="hint">فواتير بنسبة ضريبة غير 15%: <b>' + rep.odd.length + '</b>. فواتير بقيمة 1,000 ريال فأكثر لعملاء بلا رقم ضريبي في قائمة العملاء (تحقق من نوع الفاتورة، ضريبية أو مبسطة): <b>' + rep.noVat.length + '</b>.</div>' + tbl(['الفاتورة', 'التاريخ', 'العميل', 'الرقم الضريبي', 'قبل الضريبة', 'الضريبة', 'النسبة %', 'ملاحظة'], rep.invs.filter(o => o.odd || (o.type !== 'مرتجع' && !o.vatNo && o.base >= 1000)).map(o => [o.no, o.date, o.customer, o.vatNo, R2(o.base), R2(o.vat), R2(o.rate), o.odd ? 'نسبة غير 15%' : 'بلا رقم ضريبي']), { num: [4, 5, 6], limit: 150 }) + '</div>';
@@ -426,7 +445,7 @@
     if (B.fin) {
       const Z = zk(); h += '<div class="card"><h3>ورقة عمل الزكاة وضريبة الدخل (مسودة)</h3><div class="hint">الطريقة غير المباشرة (مصادر التمويل) بشكل مبسط حسب لائحة جباية الزكاة: الوعاء = إضافات − حسميات، ولا يقل عن صافي الربح المعدل. المعدل 2.5% للسنة الهجرية (354 يوم) ويُعدَّل بالأيام الفعلية: 2.5% ÷ 354 × أيام السنة المالية. الحصة غير السعودية/الخليجية تخضع لضريبة دخل 20% على الربح المعدل. هذه ورقة مساعدة وبنود الإضافات والحسميات الدقيقة تُراجع مع المحاسب.</div>' +
         '<div class="row"><label>أيام السنة المالية' + inp('z_days', ST.zk.days, 90) + '</label><label>نسبة الملكية السعودية/الخليجية %' + inp('z_saudi', ST.zk.saudi, 90) + '</label><label>تعديلات تضاف للربح (مصروفات غير مقبولة)' + inp('z_add', ST.zk.addBack, 130) + '</label><label>مخصصات مضافة' + inp('z_prov', ST.zk.prov, 110) + '</label><label>إضافات أخرى' + inp('z_oadd', ST.zk.otherAdd, 110) + '</label><label>حسميات أخرى (استثمارات...)' + inp('z_oded', ST.zk.otherDed, 130) + '</label><label>خسائر مدورة' + inp('z_loss', ST.zk.priorLoss, 100) + '</label></div>' +
-        tbl(['البند', 'المبلغ', 'المعادلة / المصدر'], [['حقوق الملكية (رأس المال + احتياطيات + جاري الشركاء الدائن...)', R2(Z.equity), 'الميزان: المستوى الأول = حقوق الملكية'], ['خصوم طويلة الأجل', R2(Z.lt), 'الميزان: المستوى الثاني = الخصوم طويلة الأجل'], ['مخصصات', R2(ST.zk.prov), 'إدخال يدوي'], ['صافي الربح المحاسبي', R2(Z.fin), 'من قائمة الدخل'], ['الربح المعدل = الربح المحاسبي + التعديلات', R2(Z.adjProfit), 'يُضاف للوعاء إذا كان موجبًا'], ['إجمالي الإضافات', R2(Z.additions), 'حقوق الملكية + خصوم طويلة + مخصصات + إضافات أخرى + الربح المعدل (الموجب)'], ['صافي الأصول الثابتة (حسم)', R2(Z.fixed), 'الميزان: الأصول الثابتة بعد مجمع الإهلاك'], ['حسميات أخرى + خسائر مدورة', R2(Z.deductions - Z.fixed), 'إدخال يدوي'], ['الوعاء بعد الحسم', R2(Z.raw), 'الإضافات − الحسميات'], ['الحد الأدنى للوعاء (الربح المعدل)', R2(Z.minBase), 'لا يقل الوعاء عن الربح المعدل'], ['الوعاء الزكوي', R2(Z.base), 'الأكبر من الاثنين'], ['معدل الزكاة', (Z.rate * 100).toFixed(4) + '%', '2.5% ÷ 354 × ' + Z.days], ['الزكاة المستحقة (حصة سعودية/خليجية ' + (Z.saudi * 100).toFixed(1) + '%)', R2(Z.zakat), 'الوعاء × المعدل × الحصة'], ['ضريبة الدخل (حصة غير سعودية 20% من الربح المعدل)', R2(Z.cit), 'الربح المعدل × 20% × (1 − الحصة)'], ['الإجمالي', R2(Z.total), '']], { num: [1], limit: 40 }) + (B.fin.partners > 1 ? '<div class="hint">تنبيه: يوجد رصيد مدين في «جاري الشركاء» قدره ' + fmt(B.fin.partners) + ' ضمن الأصول المتداولة. لو كان رأس مال غير مسدد فالمعالجة الزكوية تختلف (يُراجع).</div>' : '') + '</div>';
+        tbl(['البند', 'المبلغ', 'المعادلة / المصدر'], [['حقوق الملكية (رأس المال + احتياطيات + جاري الشركاء الدائن...)', R2(Z.equity), 'الميزان: المستوى الأول = حقوق الملكية'], ['خصوم طويلة الأجل', R2(Z.lt), 'الميزان: المستوى الثاني = الخصوم طويلة الأجل'], ['مخصصات', R2(ST.zk.prov), 'إدخال يدوي'], ['صافي الربح المحاسبي', R2(Z.fin), 'من قائمة الدخل'], ['الربح المعدل = الربح المحاسبي + التعديلات', R2(Z.adjProfit), 'يُضاف للوعاء إذا كان موجبًا'], ['إجمالي الإضافات', R2(Z.additions), 'حقوق الملكية + خصوم طويلة + مخصصات + إضافات أخرى + الربح المعدل (الموجب)'], ['صافي الأصول الثابتة (حسم)', R2(Z.fixed), 'الميزان: الأصول الثابتة بعد مجمع الإهلاك'], ['حسميات أخرى + خسائر مدورة', R2(Z.deductions - Z.fixed), 'إدخال يدوي'], ['الوعاء بعد الحسم', R2(Z.raw), 'الإضافات − الحسميات'], ['الحد الأدنى للوعاء (الربح المعدل)', R2(Z.minBase), 'لا يقل الوعاء عن الربح المعدل'], ['الوعاء الزكوي', R2(Z.base), 'الأكبر من الاثنين'], ['معدل الزكاة', (Z.rate * 100).toFixed(4) + '%', '2.5% ÷ 354 × ' + Z.days], ['الزكاة المستحقة (حصة سعودية/خليجية ' + (Z.saudi * 100).toFixed(1) + '%)', R2(Z.zakat), 'الوعاء × المعدل × الحصة'], ['ضريبة الدخل (حصة غير سعودية 20% من الربح المعدل)', R2(Z.cit), 'الربح المعدل × 20% × (1 − الحصة)'], ['الإجمالي', R2(Z.total), '']], { num: [1], limit: 40 }) + (B.fin.partners > 1 ? '<div class="hint">تنبيه: يوجد رصيد مدين في «جاري الشركاء» قدره ' + fmt(B.fin.partners) + ' ضمن الأصول المتداولة. لو كان رأس مال غير مسدد فالمعالجة الزكوية تختلف (يُراجع).</div>' : '') + '</div>' + (Z.warn.length ? '<div class="hint" style="border:2px solid #d9822b;padding:6px">⚠ ' + Z.warn.map(esc).join('<br>⚠ ') + '</div>' : '');
     }
     return h;
   }
@@ -443,7 +462,7 @@
       const isr = [['البند', 'المبلغ']]; ['rev', 'cogs'].forEach(k => { isr.push([F.items[k].title, '']); F.items[k].items.forEach(i => isr.push(['   ' + i.name, rn(i.v)])); isr.push([k === 'rev' ? 'إيرادات المبيعات' : 'تكلفة المبيعات', rn(k === 'rev' ? F.revenue : F.cogs)]); });
       { const U = F.unclassified || { exp: 0, rev: 0, rows: [] }; isr.push(['مجمل الربح (المبيعات - التكلفة)', rn(F.gross)], ['مصروفات إدارية وعمومية', rn(F.adminExp)], ['مصروفات الإهلاك', rn(F.dep)], ['مصروفات أخرى وتشغيلية', rn(F.otherExp)], ['مصروفات بيعية وتسويقية', rn(F.sellExp)], ['مصروفات غير مصنفة', rn(U.exp)], ['إجمالي المصروفات التشغيلية', rn(F.opex)], ['إيرادات أخرى (تشمل غير مصنفة)', rn(F.otherRev + U.rev)], ['صافي الربح (الخسارة)', rn(F.net)]); if (Math.abs(U.exp) > 0.5 || Math.abs(U.rev) > 0.5) isr.push(['تنبيه: حسابات غير مصنفة أُدرجت في الأسطر أعلاه. راجع تصنيفها: ' + U.rows.slice(0, 6).map(r => r.code + ' ' + r.name).join('، '), '']); } S.push(['قائمة الدخل', isr, [52, 18]]);
       S.push(['النسب المالية', [['النسبة', 'القيمة']].concat(Object.keys(F.ratios).map(k => [k, F.ratios[k] === null ? '' : rn(F.ratios[k])])), [60, 16]]);
-      const D = depData(); S.push(['الإهلاك', [['الكود', 'الأصل', 'المجموعة', 'التكلفة', 'مجمع الإهلاك']].concat(D.map(d => [d.code, d.name, d.group, rn(d.cost), rn(d.acc)])), [12, 40, 20, 16, 16]]);
+      const D = depData(); S.push(['الإهلاك', [['الكود', 'الحساب', 'النوع', 'التكلفة', 'مجمع الإهلاك']].concat(D.filter(d => !d.isAcc).concat(D.filter(d => d.isAcc)).map(d => [d.code, d.name, d.isAcc ? 'مجمع إهلاك (يُخصم من الأصول)' : 'أصل ثابت: ' + d.group, d.isAcc ? '' : rn(d.cost), d.isAcc ? rn(d.acc) : '']), [['', 'الإجمالي', '', rn(D.reduce((x, d) => x + d.cost, 0)), rn(D.reduce((x, d) => x + d.acc, 0))]]), [12, 40, 20, 16, 16]]);
       const N = notesData(); const nr = [['الإيضاح', 'البند', 'المبلغ']]; N.forEach(n => { if (n[1] === 'text') nr.push([n[0], n[2], '']); else { nr.push([n[0], '', '']); n[3].forEach(r => nr.push(['', r[0], r[1]])); } }); S.push(['الإيضاحات', nr, [34, 70, 16]]);
     }
     if (B.cust) S.push(['العملاء', [['كود', 'العميل', 'رصيد', 'فواتير', 'تحصيل', 'مرتجع', '0-30', '31-60', '61-90', '+90', 'آخر دفعة']].concat(B.cust.map(c => [c.code, c.name, rn(c.balance), rn(c.invoiced), rn(c.collected), rn(c.returns), rn(c.b0), rn(c.b1), rn(c.b2), rn(c.b3), c.lastPay])), [14, 40, 14, 14, 14, 14, 12, 12, 12, 12, 14]]);
@@ -453,7 +472,7 @@
     clean('كشف العملاء (نظيف)', B.stmt); clean('مراكز التكلفة (نظيف)', B.cc);
     if (B.sales) S.push(['المبيعات (نظيف)', [['Item', 'Code Item', 'Date', 'Invoice Number', 'Customer Name', 'Customer Code', 'Employee', 'Owner', 'سعر الوحدة', 'الكمية', 'الخصم', 'الضرائب', 'الإجمالي', 'قبل الضريبة', 'نوع']].concat(B.sales.rows.map(r => ['Item', 'Code Item', 'Date', 'Invoice Number', 'Customer Name', 'Customer Code', 'Employee', 'Owner', 'سعر الوحدة', 'الكمية', 'الخصم', 'الضرائب', 'الإجمالي', 'قبل الضريبة', 'نوع'].map(k => rn(r[k])))), new Array(15).fill(18)]);
     if (B.sales || B.merged) { const C = vatCompute(); const vr = [['الخانة', 'البند', 'المبلغ', 'التعديلات', 'الضريبة']]; for (let k = 1; k <= 12; k++) { const b = C.ret.boxes[k]; vr.push([k, BOXN[k], rn(b.amount), rn(b.adj), rn(b.vat)]); } vr.push([13, 'إجمالي الضريبة المستحقة للفترة', '', '', rn(C.ret.b13)], [14, 'التصحيحات', '', '', rn(C.ret.b14)], [15, 'رصيد مرحل', '', '', rn(C.ret.b15)], [16, 'صافي الضريبة', '', '', rn(C.ret.b16)], ['', 'مسودة مساعدة وليست إقرارًا مقدمًا', '', '', '']); S.push(['إقرار الضريبة (مسودة)', vr, [8, 60, 18, 16, 16]]); if (C.rep.count) S.push(['تقرير ضريبة المبيعات', [['الفاتورة', 'النوع', 'التاريخ', 'العميل', 'الرقم الضريبي', 'قبل الضريبة', 'الضريبة', 'النسبة %']].concat(C.rep.invs.map(o => [o.no, o.type, o.date, o.customer, o.vatNo, rn(o.base), rn(o.vat), rn(o.rate)])), [12, 10, 12, 36, 18, 14, 14, 10]]); }
-    if (B.fin) { const Z = zk(); S.push(['ورقة الزكاة (مسودة)', [['البند', 'المبلغ'], ['حقوق الملكية', rn(Z.equity)], ['خصوم طويلة الأجل', rn(Z.lt)], ['الربح المعدل', rn(Z.adjProfit)], ['إجمالي الإضافات', rn(Z.additions)], ['حسميات', rn(Z.deductions)], ['الوعاء بعد الحسم', rn(Z.raw)], ['الحد الأدنى', rn(Z.minBase)], ['الوعاء الزكوي', rn(Z.base)], ['معدل الزكاة %', rn(Z.rate * 100)], ['الزكاة', rn(Z.zakat)], ['ضريبة الدخل', rn(Z.cit)], ['الإجمالي', rn(Z.total)]], [46, 18]]); }
+    if (B.fin) { const Z = zk(); S.push(['ورقة الزكاة (مسودة)', [['البند', 'المبلغ'], ['حقوق الملكية', rn(Z.equity)], ['خصوم طويلة الأجل', rn(Z.lt)], ['الربح المعدل', rn(Z.adjProfit)], ['إجمالي الإضافات', rn(Z.additions)], ['حسميات', rn(Z.deductions)], ['الوعاء بعد الحسم', rn(Z.raw)], ['الحد الأدنى', rn(Z.minBase)], ['الوعاء الزكوي', rn(Z.base)], ['معدل الزكاة %', rn(Z.rate * 100)], ['الزكاة', rn(Z.zakat)], ['ضريبة الدخل', rn(Z.cit)], ['الإجمالي', rn(Z.total)]].concat(Z.warn.map(w => ['تنبيه: ' + w, ''])), [46, 18]]); }
     const stp = [['الاستعلام', 'رقم الخطوة', 'الخطوة', 'صيغة M', 'عدد الصفوف']]; B.pipes.forEach(pp => pp.p.steps.forEach((s, i) => stp.push([pp.title, i + 1, s.label, s.m, s.rows]))); S.push(['خطوات Power Query', stp, [30, 10, 40, 100, 12]]);
     const cal = [['Date', 'Year', 'Month', 'Day']]; for (let d = new Date(Date.UTC(2025, 0, 1)); d <= new Date(Date.UTC(2027, 11, 31)); d = new Date(d.getTime() + 864e5)) cal.push([d.toISOString().slice(0, 10), d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()]); S.push(['Calendar', cal, [12, 8, 8, 8]]);
     return S;
@@ -507,9 +526,12 @@
     const dz = $('adrop'), fi = $('afi');
     if (dz) { dz.onclick = () => fi.click(); fi.onchange = () => addFiles([...fi.files]); dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); addFiles([...e.dataTransfer.files]); }; }
     document.querySelectorAll('select[data-k]').forEach(s => s.onchange = () => { ST.files[+s.dataset.k].kind = s.value; build(); window.__render(); });
+    document.querySelectorAll('select[data-n]').forEach(s => s.onchange = () => { ST.unclass[s.dataset.n] = s.value; build(); window.__render(); });
+    if ($('named-ok')) $('named-ok').onclick = () => { document.querySelectorAll('select[data-n]').forEach(x => { ST.unclass[x.dataset.n] = x.value; }); build(); window.__render(); };
     document.querySelectorAll('select[data-u]').forEach(s => s.onchange = () => { if (s.value) { ST.unclass[s.dataset.u] = s.value; build(); window.__render(); } });
     document.querySelectorAll('.stp').forEach(b => b.onclick = () => { ST.step[b.dataset.pk] = +b.dataset.si; const y = window.scrollY; window.__render(); window.scrollTo(0, y); });
     const hold = (id, fn) => { const e = $(id); if (e) e.onchange = () => { fn(e); window.__render(); }; };
+    hold('r_days', e => { ST.pdays = +e.value || 365; build(); }); hold('r_vat', e => { ST.vatPct = e.value === '' ? 15 : +e.value; build(); });
     hold('coName', e => ST.co.name = e.value); hold('coPeriod', e => ST.co.period = e.value); hold('coVat', e => ST.co.vat = e.value);
     document.querySelectorAll('input[data-dep]').forEach(i => i.onchange = () => { ST.dep[i.dataset.dep] = +i.value; window.__render(); });
     document.querySelectorAll('input[data-ex]').forEach(i => i.onchange = () => { const P = projData(); ST.extra[P[+i.dataset.ex].project] = +i.value || 0; const y = window.scrollY; window.__render(); window.scrollTo(0, y); });
