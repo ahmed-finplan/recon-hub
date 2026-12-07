@@ -53,7 +53,7 @@
   function setTable(d, headers, rows) { d.raw = [headers].concat(rows); d.hdr = 0; rebuild(d); }
   async function readPdf(file) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob(['importScripts("https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js");'], { type: 'text/javascript' }));
-    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
     const pages = [];
     for (let i = 1; i <= doc.numPages; i++) {
       const t = await (await doc.getPage(i)).getTextContent();
@@ -66,7 +66,7 @@
     const n = file.name;
     try {
       if (/\.pdf$/i.test(n)) { addDs(n, await readPdf(file)); toast('تم قراءة PDF: ' + n); return; }
-      let wb; if (/\.csv$/i.test(n)) { let tx = new TextDecoder('utf-8').decode(new Uint8Array(await file.arrayBuffer())).replace(/^\ufeff+/, ''); tx = tx.replace(/\\"(?![,\r\n])/g, '""'); wb = XLSX.read(tx, { type: 'string', raw: true }); wb.SheetNames.forEach(sn => { const ws = wb.Sheets[sn]; Object.keys(ws).forEach(k => { if (k[0] === '!') return; const c = ws[k]; if (c && c.t === 's' && /^-?\d+(\.\d+)?$/.test(String(c.v).trim())) { c.t = 'n'; c.v = parseFloat(c.v); } }); }); } else wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', codepage: 65001 });
+      let wb; if (/\.csv$/i.test(n)) { const cbuf = new Uint8Array(await file.arrayBuffer()); let tx; try { tx = new TextDecoder('utf-8', { fatal: true }).decode(cbuf); } catch (e) { tx = new TextDecoder('windows-1256').decode(cbuf); } tx = tx.replace(/^\ufeff+/, ''); tx = tx.replace(/\\"(?![,\r\n])/g, '""'); wb = XLSX.read(tx, { type: 'string', raw: true }); wb.SheetNames.forEach(sn => { const ws = wb.Sheets[sn]; Object.keys(ws).forEach(k => { if (k[0] === '!') return; const c = ws[k]; if (c && c.t === 's' && /^-?\d+(\.\d+)?$/.test(String(c.v).trim()) && !/^-?0\d/.test(String(c.v).trim())) { c.t = 'n'; c.v = parseFloat(c.v); } }); }); } else wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', codepage: 65001 });
       wb.SheetNames.forEach(sn => {
         const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' });
         if (rows.some(r => r.some(c => c !== ''))) addDs(wb.SheetNames.length > 1 ? n + ' ▸ ' + sn : n, rows);
@@ -310,6 +310,8 @@
       const bank = C.normalize(bd, bm, { debitIsIn: false }), led = C.normalize(ld, lm, { debitIsIn: $('dir').value === 'in' });
       { const jeI = ld.headers.indexOf('رقم القيد'); led.forEach(l => { const v = jeI >= 0 && ld.rows[l.i] ? ld.rows[l.i][jeI] : ''; l.je = String(v !== '' && v !== undefined && v !== null ? v : l.ref || ''); }); bank.forEach(b => { b.je = (b.ref ? b.ref + ' ' : '') + '(سطر ' + b.row + ')'; }); }
       S.skip = { b: bank.skipped.length, l: led.skipped.length }; if (S.skip.b || S.skip.l) toast('تنبيه: تم تجاهل ' + S.skip.b + ' سطر من البنك و' + S.skip.l + ' سطر من الدفتر (مبلغ أو تاريخ غير مقروء أو صفر).');
+      try { const bc = C.balanceCheck(bd, Object.assign({}, bm, { balance: C.autoMap(bd.headers).balance }), { debitIsIn: false }); if (bc && bc.nBreaks > 0 && bc.ok / bc.checked > 0.5) { S.skip.bc = bc; toast('تنبيه: عمود الرصيد في كشف البنك لا يطابق (الرصيد السابق + الحركة) في ' + bc.nBreaks + ' سطر. أول سطر: ' + bc.breaks[0].row + '. قد يكون في الكشف سطور ناقصة.'); } } catch (e) { }
+      if (bank.monthFirst || led.monthFirst) toast('تم قراءة التواريخ بصيغة شهر/يوم لأن الملف فيه تواريخ مثل 03/25/2026.');
       if (!bank.length || !led.length) return toast('ما لقيت حركات صالحة. راجع الأعمدة وصف العناوين.');
       const dm = (arr, sg) => { const m = {}; arr.forEach(x => { m[x.date] = (m[x.date] || 0) + sg * x.amt; }); return m; };
       const score = (bm, lmp) => { const ks = Object.keys(bm); let ok = 0; ks.forEach(k => { if (Math.abs(bm[k] - (lmp[k] || 0)) < 0.01) ok++; }); return ks.length ? ok / ks.length : 0; };
