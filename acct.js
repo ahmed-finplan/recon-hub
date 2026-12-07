@@ -5,16 +5,21 @@
   'use strict';
   const isNum = v => typeof v === 'number' && isFinite(v);
   const S = v => v === null || v === undefined ? '' : String(v).replace(/\u00a0/g, ' ').trim();
+  const BAD = { n: 0, ex: [] };
   function num(v) {
-    if (isNum(v)) return v; const s = S(v).replace(/[,\s]|ر\.س|SAR/g, ''); if (s === '' || !/^-?\(?[\d.]+\)?$/.test(s)) return null;
+    if (isNum(v)) return v;
+    const C = root.Core || (typeof require === 'function' ? (function () { try { return require('./core.js'); } catch (e) { return null; } })() : null);
+    if (C && C.toNum) { const r = C.toNum(v); if (r === null && S(v) !== '' && !/^[-–—_.]+$/.test(S(v))) { BAD.n++; if (BAD.ex.length < 5) BAD.ex.push(S(v)); } return r; }
+    const s = S(v).replace(/[,\s]|ر\.س|SAR/g, ''); if (s === '' || !/^-?\(?[\d.]+\)?$/.test(s)) return null;
     const n = parseFloat(s.replace(/[()]/g, '')); return isFinite(n) ? (/^\(/.test(s) ? -n : n) : null;
   }
   const n0 = v => { const n = num(v); return n === null ? 0 : n; };
   function isoDate(v) {
     if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
     if (isNum(v) && v > 30000 && v < 80000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
-    const s = S(v); let m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/); if (m) return m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0');
-    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[1] + '-' + m[2] + '-' + m[3] : null;
+    const s = S(v), ok = (y, mo, d) => { y = +y; mo = +mo; d = +d; if (mo < 1 || mo > 12 || d < 1 || y < 1900 || y > 2200) return false; const dt = new Date(Date.UTC(y, mo - 1, d)); return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d; };
+    let m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/); if (m) return ok(m[3], m[2], m[1]) ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : null;
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m && ok(m[1], m[2], m[3]) ? m[1] + '-' + m[2] + '-' + m[3] : null;
   }
   function parseCSV(text) {
     text = text.replace(/^\uFEFF+/, ''); const rows = []; let row = [], f = '', q = false, i = 0; const n = text.length;
@@ -122,7 +127,10 @@
     const tot = { assets: l1('الأصول'), liab: -l1('الخصوم'), equityBook: -l1('حقوق الملكية'), rev: -l1('الإيرادات'), exp: l1('المصروفات') };
     const revenue = -l2('إيرادات المبيعات'), otherRev = -l2('إيرادات أخرى'), cogs = l2('تكلفة المبيعات');
     const adminExp = l2('مصروفات إدارية وعمومية'), dep = l2('مصروفات الإهلاك'), otherExp = l2('مصروفات أخرى') + l2('مصروفات تشغيلية'), sellExp = l2('مصروفات بيعية وتسويقية');
-    const gross = revenue - cogs; const opex = adminExp + dep + otherExp + sellExp; const net = gross - opex + otherRev;
+    // totals come from level 1, so an account whose level 2 is missing or unknown can never fall out of net profit
+    const unclExp = tot.exp - cogs - (adminExp + dep + otherExp + sellExp), unclRev = tot.rev - revenue - otherRev;
+    const unclRows = rows.filter(r => (r['المستوى الأول'] === 'المصروفات' && ['تكلفة المبيعات', 'مصروفات إدارية وعمومية', 'مصروفات الإهلاك', 'مصروفات أخرى', 'مصروفات تشغيلية', 'مصروفات بيعية وتسويقية'].indexOf(r['المستوى الثاني']) < 0) || (r['المستوى الأول'] === 'الإيرادات' && ['إيرادات المبيعات', 'إيرادات أخرى'].indexOf(r['المستوى الثاني']) < 0)).filter(r => Math.abs(r.net) > 0.005).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], v: r.net }));
+    const gross = revenue - cogs; const opex = adminExp + dep + otherExp + sellExp + unclExp; const net = gross - opex + otherRev + unclRev;
     const srt = (a, b) => a['كود الحساب'] < b['كود الحساب'] ? -1 : 1;
     const sect = (title, filter, sign) => ({ title, items: rows.filter(filter).filter(r => Math.abs(r.net) > 0.005).sort(srt).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], v: sign * r.net })), total: sign * rows.filter(filter).reduce((a, r) => a + r.net, 0) });
     const l3sum = nm => rows.filter(r => r['المستوى الثالث'] === nm).reduce((a, r) => a + r.net, 0);
@@ -137,7 +145,7 @@
       tbDebit: merged.t.rows.filter(r => r.posting).reduce((a, r) => a + r['مدين (SAR)'], 0), tbCredit: merged.t.rows.filter(r => r.posting).reduce((a, r) => a + r['دائن (SAR)'], 0),
       parents: ['1', '2', '3', '4', '5'].map(k => ({ code: k, name: L1[k], parent: byCode[k] ? byCode[k].net : 0, posting: st(k) }))
     };
-    let cash = l3sum('البنك') + rows.filter(r => /^1201/.test(r['كود الحساب'])).reduce((a, r) => a + r.net, 0);
+    let cash = rows.filter(r => r['المستوى الأول'] === 'الأصول' && (r['المستوى الثالث'] === 'البنك' || /^120[12]/.test(r['كود الحساب']) || /بنك|مصرف|صندوق|نقد|خزين|bank|cash/i.test(String(r['اسم الحساب'] || '')))).reduce((a, r) => a + r.net, 0); // one rule, each row counted once: bank 1201 plus petty cash 1202 are not added twice
     let arNet = l3sum('العملاء'), ar = rows.filter(r => r['المستوى الثالث'] === 'العملاء' && r.net > 0).reduce((a, r) => a + r.net, 0), advances = -(arNet - ar), partners = l3sum('جاري الشركاء'), inv = l3sum('المخزون'), ap = -l3sum('الموردون');
     const nm = r => String(r['اسم الحساب'] || ''), cd = r => String(r['كود الحساب'] || '');
     const curA = rows.filter(r => r['المستوى الثاني'] === 'الأصول المتداولة'), liabR = rows.filter(r => r['المستوى الأول'] === 'الخصوم');
@@ -145,8 +153,7 @@
     if (!inv) inv = rx(curA, /مخزون|بضاع|inventory|stock/i).reduce((a, r) => a + r.net, 0);
     if (!partners) partners = rx(curA, /جاري\s*(ال)?(شرك|شريك|مالك|مدير)|partner|current account.*(owner|partner)/i).reduce((a, r) => a + r.net, 0);
     if (!ar) ar = rx(curA, /عميل|عملاء|مدينو|customer|receivable/i, /^12041/).filter(r => r.net > 0 && !/جاري/.test(nm(r))).reduce((a, r) => a + r.net, 0);
-    if (!ap) ap = -rx(liabR, /مورد|دائنو|supplier|payable/i, /^2211/).reduce((a, r) => a + r.net, 0);
-    if (!cash) cash = rx(curA, /بنك|مصرف|صندوق|نقد|خزين|bank|cash/i, /^1201|^1202/).reduce((a, r) => a + r.net, 0);
+    if (!ap) ap = -rx(liabR.filter(r => !/vat|ضريب|wage|salar|رواتب|أجور|اجور|accrued|مستحق/i.test(nm(r))), /مورد|دائنو|supplier|payable/i, /^2211/).reduce((a, r) => a + r.net, 0);
     const ca = bs.assetsCurrent.total, cl = bs.liabCurrent.total;
     const ratios = {
       'نسبة التداول (Current ratio)': cl ? ca / cl : null,
@@ -174,8 +181,12 @@
     pf(ca && partners > 0.5 * ca, 'جاري الشركاء (' + Math.round(partners) + ') أكثر من نصف الأصول المتداولة: غالبًا رأس مال غير مسدد أو مسحوبات. هذا يضخم نسب التداول، فاستخدم النسبة بعد استبعاده.');
     pf(bs.liabLong.total < 0 || cl < 0, 'رصيد خصوم بالسالب (مدين) في ' + (cl < 0 ? 'الخصوم المتداولة' : 'الخصوم طويلة الأجل') + ': راجع الحسابات، قد تكون دفعات مقدمة لموردين أو أخطاء تصنيف.');
     pf(ap < 0, 'رصيد الموردين مدين (' + Math.round(ap) + '): رصيد مدين في حسابات الموردين.');
+    if (Math.abs(unclExp) > 0.5 || Math.abs(unclRev) > 0.5 || unclRows.length) sanity.push('حسابات غير مصنفة ضمن بنود قائمة الدخل (إجمالي: مصروفات ' + Math.round(unclExp) + '، إيرادات ' + Math.round(unclRev) + '): أُضيفت إلى صافي الربح تحت «مصروفات/إيرادات غير مصنفة». راجع تصنيفها: ' + unclRows.slice(0, 6).map(r => r.code + ' ' + r.name).join('، '));
+    if (merged.named && merged.named.length) sanity.push('صُنّف ' + merged.named.length + ' حساب بالاسم فقط أو بخلاف الكود (قد لا يطابق دليل حساباتك): راجعها قبل الاعتماد. ' + merged.named.slice(0, 6).map(r => (r.code ? r.code + ' ' : '') + r.name + ' → ' + r.cat).join('، '));
+    { const seen = {}, dups = []; merged.t.rows.forEach(r => { const k = [r['كود الحساب'], r['اسم الحساب'], r['مدين (SAR)'], r['دائن (SAR)']].join('|'); if (seen[k] && (r['مدين (SAR)'] || r['دائن (SAR)'])) dups.push(r['كود الحساب'] + ' ' + r['اسم الحساب']); seen[k] = 1; }); if (dups.length) sanity.push('صفوف مكررة بنفس الكود والاسم والمبالغ في الميزان (' + dups.length + '): قد تكون مضافة مرتين. ' + dups.slice(0, 5).join('، ')); }
+    { const rd = rows.reduce((a, r) => a + r['مدين (SAR)'], 0), rc = rows.reduce((a, r) => a + r['دائن (SAR)'], 0); if (Math.abs(rd - rc) > 1) sanity.push('الميزان لا يتوازن بعد استبعاد صفوف «No» والصفوف الأب: مدين ' + Math.round(rd) + ' ودائن ' + Math.round(rc) + ' (الفرق ' + Math.round(rd - rc) + '). راجع الصفوف المستبعدة أو المكررة.'); }
     const mgmt = { 'نسبة التداول بعد استبعاد جاري الشركاء': cl ? (ca - partners) / cl : null, 'النسبة السريعة بعد استبعاد جاري الشركاء': cl ? (ca - inv - partners) / cl : null };
-    return { mgmt, sanity, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, sellExp, opex, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['كود الحساب'].startsWith('4'), -1), cogs: sect('تكلفة المبيعات', r => r['كود الحساب'].startsWith('51'), 1), exp: sect('المصروفات', r => /^5[2-9]/.test(r['كود الحساب']), 1) } };
+    return { mgmt, sanity, unclassified: { exp: unclExp, rev: unclRev, rows: unclRows }, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, sellExp, opex, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['كود الحساب'].startsWith('4'), -1), cogs: sect('تكلفة المبيعات', r => r['كود الحساب'].startsWith('51'), 1), exp: sect('المصروفات', r => /^5[2-9]/.test(r['كود الحساب']), 1) } };
   }
 
   // ---- 4. Clients / suppliers
@@ -380,7 +391,7 @@
     const npv = cf.reduce((s, c, i) => s + c / Math.pow(1 + a.disc / 100, i), 0);
     const pv = npv + capex; const rr = irr(cf);
     const mirr = (() => { const rate = a.disc / 100; let fv = 0, pvn = 0; cf.forEach((c, i) => { if (c > 0) fv += c * Math.pow(1 + rate, yrs - i); else pvn += -c / Math.pow(1 + rate, i); }); return pvn > 0 && fv > 0 ? Math.pow(fv / pvn, 1 / yrs) - 1 : null; })();
-    const y1 = rowsOut[Math.min(2, yrs)] || rowsOut[1]; const cm = 1 - a.varPct / 100; const be = cm > 0 ? a.fixed / cm : null;
+    const y1 = rowsOut[Math.min(2, yrs)] || rowsOut[1]; const cm = 1 - a.varPct / 100; const be = cm > 0 ? (a.fixed + depAnnual + (+a.interest || 0)) / cm : null; // break-even includes depreciation and interest, like the full feasibility study
     const totalProfit = rowsOut.reduce((s, r) => s + r.ebit - r.tax, 0);
     return { rows: rowsOut, npv, irr: rr, mirr, pi: capex ? pv / capex : null, payback, dpayback, breakEvenRev: be, marginOfSafety: be && a.rev1 ? (a.rev1 - be) / a.rev1 * 100 : null, roi: capex ? totalProfit / capex / yrs * 100 : null, cf, capex, verdict: npv > 0 && (rr === null || rr * 100 > a.disc) };
   }
@@ -417,28 +428,40 @@
     return p;
   }
   const KW = [
+    ['تكلفة المبيعات', /cost of (goods|sales|revenue)|cogs|تكلفة المبيعات|تكلفة البضاعة|تكلفة البضاعه|تكلفة المبيع/i],
+    ['مصروفات الإهلاك', /^(?!.*(accumulated|مجمع)).*(depreciation|إهلاك|اهلاك|استهلاك)/i],
+    ['مصروفات إدارية وعمومية', /^(?!.*(prepaid|مقدم|مدفوعة|مستحق|accrued|payable)).*(expense|salary|salaries|rent\b|utilities|office|مصروف|مصاريف|رواتب|إيجار|ايجار)/i],
     ['الأصول الثابتة', /fixed asset|property|equipment|furniture|vehicle|accumulated dep|أصول ثابتة|أثاث|معدات|سيارات|مباني|أراضي|إهلاك|اهلاك/i],
     ['الأصول المتداولة', /cash|bank|receivable|inventory|stock|prepaid|advance|vat receivable|input vat|asset|صندوق|بنك|عملاء|مدينون|مخزون|مقدم|أصول|عهدة|عهد/i],
     ['الخصوم طويلة الأجل', /long.?term|loan|mortgage|end of service|قرض|طويلة|مكافأة نهاية/i],
     ['الخصوم المتداولة', /payable|accrued|vat payable|output vat|liabilit|supplier|vendor|tax payable|موردون|مورد|دائنون|مستحق|ضريبة القيمة|خصوم|التزامات/i],
     ['حقوق الملكية', /equity|capital|retained|owner|drawings|reserve|partner|رأس المال|أرباح مرحلة|احتياطي|جاري الشريك|حقوق/i],
     ['إيرادات المبيعات', /revenue|sales|income|service fee|إيراد|مبيعات|دخل/i],
-    ['تكلفة المبيعات', /cost of (goods|sales|revenue)|cogs|تكلفة المبيعات|تكلفة البضاعة/i],
-    ['مصروفات إدارية وعمومية', /expense|salary|salaries|rent|utilities|depreciation|office|مصروف|مصاريف|رواتب|إيجار|ايجار/i]
+    ['مصروفات إدارية وعمومية', /$^/]
   ];
-  const L1_OF = { 'الأصول الثابتة': 'الأصول', 'الأصول المتداولة': 'الأصول', 'الخصوم طويلة الأجل': 'الخصوم', 'الخصوم المتداولة': 'الخصوم', 'حقوق الملكية': 'حقوق الملكية', 'إيرادات المبيعات': 'الإيرادات', 'إيرادات أخرى': 'الإيرادات', 'تكلفة المبيعات': 'المصروفات', 'مصروفات إدارية وعمومية': 'المصروفات' };
+  const L1_OF = { 'الأصول الثابتة': 'الأصول', 'الأصول المتداولة': 'الأصول', 'الخصوم طويلة الأجل': 'الخصوم', 'الخصوم المتداولة': 'الخصوم', 'حقوق الملكية': 'حقوق الملكية', 'إيرادات المبيعات': 'الإيرادات', 'إيرادات أخرى': 'الإيرادات', 'تكلفة المبيعات': 'المصروفات', 'مصروفات إدارية وعمومية': 'المصروفات', 'مصروفات الإهلاك': 'المصروفات' };
   const L2_CATS = Object.keys(L1_OF);
   // build a chart-of-accounts-shaped merged table when the program gave only a trial balance
-  function classifyRow(name, code, type) {
-    const c = String(code || ''); const d = c[0], d2 = c.slice(0, 2);
-    if (/^[1-5]/.test(c) && c.length >= 2) { const m = { 11: 'الأصول الثابتة', 12: 'الأصول المتداولة', 21: 'الخصوم المتداولة', 22: 'الخصوم طويلة الأجل', 31: 'حقوق الملكية', 41: 'إيرادات المبيعات', 42: 'إيرادات أخرى', 51: 'تكلفة المبيعات', 52: 'مصروفات إدارية وعمومية', 53: 'مصروفات إدارية وعمومية', 54: 'مصروفات إدارية وعمومية', 55: 'مصروفات إدارية وعمومية', 56: 'مصروفات إدارية وعمومية' }[d2]; if (m) return m; }
-    const txt = (type || '') + ' ' + name; for (const [cat, re] of KW) if (re.test(txt)) return cat; return null;
+  const nameCat = (name, type) => { const txt = (type || '') + ' ' + name; for (const [cat, re] of KW) if (re.test(txt)) return cat; return null; };
+  function classifyInfo(name, code, type) {
+    const c = String(code || ''); const d2 = c.slice(0, 2); let codeCat = null;
+    if (/^[1-5]/.test(c) && c.length >= 2) codeCat = { 11: 'الأصول الثابتة', 12: 'الأصول المتداولة', 21: 'الخصوم المتداولة', 22: 'الخصوم طويلة الأجل', 31: 'حقوق الملكية', 41: 'إيرادات المبيعات', 42: 'إيرادات أخرى', 51: 'تكلفة المبيعات', 52: 'مصروفات إدارية وعمومية', 53: 'مصروفات إدارية وعمومية', 54: 'مصروفات إدارية وعمومية', 55: 'مصروفات إدارية وعمومية', 56: 'مصروفات إدارية وعمومية', 57: 'مصروفات إدارية وعمومية', 58: 'مصروفات إدارية وعمومية', 59: 'مصروفات إدارية وعمومية' }[d2] || null;
+    const nm = nameCat(name, type);
+    if (codeCat) {
+      // the name overrides the code only when it clearly says cost of sales or depreciation expense and the code puts it on the balance sheet or in revenue
+      const strong = nm === 'تكلفة المبيعات' || nm === 'مصروفات الإهلاك';
+      if (strong && L1_OF[codeCat] !== 'المصروفات') return { cat: nm, src: 'conflict', codeCat };
+      if (nm === 'مصروفات الإهلاك' && codeCat === 'مصروفات إدارية وعمومية' && /^5/.test(c)) return { cat: nm, src: 'code+name', codeCat };
+      return { cat: codeCat, src: 'code' };
+    }
+    return { cat: nm, src: nm ? 'name' : 'none' };
   }
+  function classifyRow(name, code, type) { return classifyInfo(name, code, type).cat; }
   function synthMerged(tbP, override) {
-    const p = new Pipe('Merge (synthesized chart from trial balance)', 'دمج (دليل حسابات مُولّد من الميزان)', tbP.t); override = override || {};
+    const p = new Pipe('Merge (synthesized chart from trial balance)', 'دمج (دليل حسابات مُولّد من الميزان)', tbP.t); override = override || {}; const NAMED = [], UNCL = []; p.named = NAMED; p.uncl = UNCL;
     p.step('Classify accounts (code digits, else keywords in name/type)', 'Level 2 from first two digits (1x/2x/3x/4x/5x) or EN/AR keywords; unclassified accounts can be assigned manually', t => T(['كود الحساب', 'اسم الحساب', 'مدين (SAR)', 'دائن (SAR)', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'Yes / No'], t.rows.map((r, i) => {
-      const key = r.Code || r.Name; const l2 = override[key] || classifyRow(r.Name, r.Code, r.Type); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
-      return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : null, 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
+      const key = r.Code || r.Name; const inf = classifyInfo(r.Name, r.Code, r.Type), l2 = override[key] || inf.cat; if (!override[key] && (inf.src === 'name' || inf.src === 'conflict')) NAMED.push({ code: r.Code || '', name: r.Name, cat: l2, src: inf.src }); if (!l2) UNCL.push({ code: r.Code || '', name: r.Name }); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
+      return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(r.Code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
     })));
     
     // parent/leaf detection from the code hierarchy: a code is a parent when another code in the same file starts with it and is longer
@@ -466,14 +489,17 @@
   // ---- VAT (ZATCA return layout: 16 boxes) and tax report
   const r2 = x => Math.round(x * 100) / 100;
   function vatReport(sales, clients, from, to) {
-    const rows = sales.filter(r => r.Date && (!from || r.Date >= from) && (!to || r.Date <= to));
+    const undated = sales.filter(r => !r.Date).length; const rows = sales.filter(r => r.Date && (!from || r.Date >= from) && (!to || r.Date <= to));
     const cl = {}; (clients || []).forEach(c => { cl[c['اسم العميل']] = c; });
-    const inv = {}; rows.forEach(r => { const k = r['Invoice Number'] + '|' + r['نوع']; const o = inv[k] || (inv[k] = { no: r['Invoice Number'], type: r['نوع'], date: r.Date, customer: r['Customer Name'], base: 0, vat: 0, total: 0 }); o.base += r['قبل الضريبة']; o.vat += r['الضرائب']; o.total += r['الإجمالي']; });
+    const inv = {}; let rowN = 0; rows.forEach(r => { const noNo = !S(r['Invoice Number']); const k = (noNo ? '#row' + (rowN++) : r['Invoice Number']) + '|' + r['نوع'] + '|' + r['Customer Name'] + '|' + r.Date; const o = inv[k] || (inv[k] = { no: r['Invoice Number'], type: r['نوع'], date: r.Date, customer: r['Customer Name'], base: 0, vat: 0, total: 0 }); o.base += r['قبل الضريبة']; o.vat += r['الضرائب']; o.total += r['الإجمالي']; });
     const invs = Object.values(inv).map(o => Object.assign(o, { vatNo: ((cl[o.customer] || {})['الرقم الضريبي']) || '', rate: o.base ? o.vat / o.base * 100 : 0, odd: o.base && Math.abs(o.vat - o.base * 0.15) > Math.max(0.05, Math.abs(o.base) * 0.0005) })).sort((a, b) => a.date < b.date ? -1 : 1);
-    const mon = {}; invs.forEach(o => { const k = o.date.slice(0, 7); const m = mon[k] || (mon[k] = { month: k, base: 0, vat: 0, retBase: 0, retVat: 0, n: 0 }); if (o.type === 'مرتجع') { m.retBase += o.base; m.retVat += o.vat; } else { m.base += o.base; m.vat += o.vat; m.n++; } });
-    const sale = invs.filter(o => o.type !== 'مرتجع'), ret = invs.filter(o => o.type === 'مرتجع');
-    const b1 = { amount: sale.reduce((a, o) => a + o.base, 0), adj: ret.reduce((a, o) => a + o.base, 0), vat: sale.reduce((a, o) => a + o.vat, 0) + ret.reduce((a, o) => a + o.vat, 0) };
-    return { invs, months: Object.values(mon).sort((a, b) => a.month < b.month ? -1 : 1), b1, count: invs.length, noVat: invs.filter(o => o.type !== 'مرتجع' && !o.vatNo && o.base >= 1000), odd: invs.filter(o => o.odd) };
+    const mon = {}; invs.forEach(o => { const k = o.date.slice(0, 7); const m = mon[k] || (mon[k] = { month: k, base: 0, vat: 0, retBase: 0, retVat: 0, n: 0 }); if (o.type === 'مرتجع') { m.retBase += -Math.abs(o.base); m.retVat += -Math.abs(o.vat); } else { m.base += o.base; m.vat += o.vat; m.n++; } });
+    const allSale = invs.filter(o => o.type !== 'مرتجع'), ret = invs.filter(o => o.type === 'مرتجع');
+    // returns always reduce the return: take the absolute value whatever sign the source used. Sales with no VAT at all are zero-rated or exempt and do not belong in Box 1 (standard rate).
+    const zeroRated = allSale.filter(o => o.base > 0 && Math.abs(o.vat) < 0.005), sale = allSale.filter(o => zeroRated.indexOf(o) < 0);
+    const retAdj = ret.reduce((a, o) => a - Math.abs(o.base), 0), retVat = ret.reduce((a, o) => a - Math.abs(o.vat), 0);
+    const b1 = { amount: sale.reduce((a, o) => a + o.base, 0), adj: retAdj, vat: sale.reduce((a, o) => a + o.vat, 0) + retVat };
+    return { undated, zeroRated: { n: zeroRated.length, base: zeroRated.reduce((a, o) => a + o.base, 0) }, invs, months: Object.values(mon).sort((a, b) => a.month < b.month ? -1 : 1), b1, count: invs.length, noVat: invs.filter(o => o.type !== 'مرتجع' && !o.vatNo && o.base >= 1000), odd: invs.filter(o => o.odd) };
   }
   function vatReturn(o) {
     const z = { amount: 0, adj: 0, vat: 0 }, b = k => Object.assign({}, z, o[k] || {});
@@ -496,6 +522,6 @@
     return { equity, lt, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
+  const api = { BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);
