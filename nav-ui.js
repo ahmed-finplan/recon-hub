@@ -4,6 +4,8 @@
   const E = window.EXT, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
   const go = d => { const S = window.__S; if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; window.__render(); window.scrollTo(0, 0); };
   const REP = [
+    ['full', '📘', 'التقرير الشامل (قوائم + مشاريع + مصروفات + عهد + شركاء)', 'Comprehensive report (statements + projects + expenses + custodies + partners)'],
+    ['expr', '🧾', 'تقرير المصروفات (ملوّن + لوحة)', 'Expenses report (colored + dashboard)'],
     ['acct:cls', '📊', 'المركز المالي وقائمة الدخل', 'Balance sheet & income statement'],
     ['acct:tb', '⚖️', 'ميزان المراجعة', 'Trial balance'],
     ['pinc', '⭐', 'كشف حساب العميل', 'Customer statement'],
@@ -51,6 +53,8 @@
     ['merge', '🔗 ربط بين الملفات', '🔗 Link files'],
     ['tbc', '⚖️ مقارنة ميزان دفترة بالقيود', '⚖️ Daftra TB vs journals'],
     ['#', 'التقارير', 'Reports'],
+    ['full', '📘 التقرير الشامل', '📘 Comprehensive report'],
+    ['expr', '🧾 تقرير المصروفات', '🧾 Expenses report'],
     ['reports', '📑 كل التقارير', '📑 All reports'],
     ['#', 'الإعدادات', 'Settings'],
     ['settings', '⚙ الإعدادات والربط', '⚙ Settings & connections']];
