@@ -42,7 +42,7 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
-  EXT.fsxUrl = '1-fs-export.js?v=1796677000';
+  EXT.fsxUrl = '1-fs-export.js?v=1796678000';
   EXT.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
     ['#', 'التقارير', 'Reports'],
     ['acct:cls', '📊 المركز المالي وقائمة الدخل', '📊 Balance sheet & income'],
@@ -119,7 +119,7 @@
     const h = document.getElementById('fs-host'); if (!h) return;
     let b = document.getElementById('fs-keybtn');
     if (hasKey()) { if (b) b.remove(); return; }
-    if (!b) { b = document.createElement('div'); b.id = 'fs-keybtn'; b.style.cssText = 'margin:6px 0;padding:8px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px'; b.innerHTML = T('المساعد يحتاج مفتاح الذكاء الاصطناعي. ', 'The assistant needs the AI key. ') + '<button class="btn" data-aikey="1">🔑 ' + T('أدخل المفتاح', 'Enter the key') + '</button>'; h.parentNode.insertBefore(b, h); }
+    if (!b) { b = document.createElement('div'); b.id = 'fs-keybtn'; b.style.cssText = 'margin:6px 0;padding:8px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px'; b.innerHTML = T('المساعد يحتاج مفتاح الذكاء الاصطناعي. ', 'The assistant needs the AI key. ') + '<button class="btn" data-aikey="1">🔑 ' + T('كل المفاتيح', 'All keys') + '</button><br><span class="rh-qk"></span>'; h.parentNode.insertBefore(b, h); }
   }, 1000);
 })();
 
@@ -127,7 +127,7 @@
 (function () {
   const T = (a, e) => (window.I18N && I18N.en && I18N.en()) ? e : a;
   if (document.getElementById('ai-fab')) return;
-  const st = document.createElement('style'); st.textContent = '#ai-fab{position:fixed;bottom:16px;inset-inline-start:16px;z-index:9;background:#14285a;color:#fff;border:0;border-radius:99px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.3)}#ai-fabm{position:fixed;bottom:62px;inset-inline-start:16px;z-index:9;background:#fff;border:1px solid #c7d2fe;border-radius:10px;padding:6px;display:none;box-shadow:0 2px 12px rgba(0,0,0,.25)}#ai-fabm button{display:block;width:100%;text-align:start;margin:2px 0;padding:8px 12px;border:0;background:#eef2ff;border-radius:8px;font:inherit;cursor:pointer}@media print{#ai-fab,#ai-fabm{display:none!important}}';
+  const st = document.createElement('style'); st.textContent = '#ai-fab{position:fixed;bottom:16px;inset-inline-end:16px;z-index:9;background:#14285a;color:#fff;border:0;border-radius:99px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.3)}#ai-fabm{position:fixed;bottom:62px;inset-inline-end:16px;z-index:9;background:#fff;border:1px solid #c7d2fe;border-radius:10px;padding:6px;display:none;box-shadow:0 2px 12px rgba(0,0,0,.25)}#ai-fabm button{display:block;width:100%;text-align:start;margin:2px 0;padding:8px 12px;border:0;background:#eef2ff;border-radius:8px;font:inherit;cursor:pointer}#toast{bottom:70px}.asb{display:none!important}.asp{inset-inline-start:auto!important;inset-inline-end:16px!important}@media print{#ai-fab,#ai-fabm{display:none!important}}';
   document.head.appendChild(st);
   const b = document.createElement('button'); b.id = 'ai-fab'; b.type = 'button'; const m = document.createElement('div'); m.id = 'ai-fabm';
   const draw = () => { b.textContent = '🤖 ' + T('المساعد الذكي', 'AI assistant'); m.innerHTML = '<button data-go="fsa">' + T('🤖 مساعد الدراسة والإدارة', '🤖 Study & management assistant') + '</button><button data-go="ai">' + T('🧾 مساعد القيود والتقارير', '🧾 Journal & reports assistant') + '</button>'; };
