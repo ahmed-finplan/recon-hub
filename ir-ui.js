@@ -387,6 +387,7 @@ function bind() {
   $('retry').onclick = () => { S.files.forEach(F => { if (F.st === 'warn' || F.st === 'err') { F.st = 'wait'; F.invs = []; } }); S.msg = ''; renderFiles(); dupPass(); renderAll(); run(); };
   $('clear').onclick = () => { if (!confirm('مسح كل الملفات والنتائج من الشاشة؟')) return; S.files = []; S.msg = ''; renderFiles(); renderAll(); };
   $('export').onclick = () => exportXlsx().catch(e => toast('تعذّر التصدير: ' + e.message));
+  $('tojrn').onclick = () => { if (!window.__AIFLOW) return toast('المساعد الذكي غير محمّل'); window.__AIFLOW.feed(S.files.flatMap(F => (F.invs || []).map(inv => ({ inv, file: F.f })))); };
   const showSub = t => { S.sub = t; [...$('tabs').children].forEach(x => x.classList.toggle('ir-on', x.dataset.t === t)); ['sum', 'items', 'issues', 'bank'].forEach(x => { $('tab-' + x).hidden = x !== t; }); };
   $('tabs').onclick = e => { const b = e.target.closest('button'); if (b) showSub(b.dataset.t); };
   $('tab-sum').addEventListener('change', onEdit);
@@ -415,7 +416,7 @@ const VIEW = () => `<div class="ir-root" data-noflt="1">
 <div id="ir-flist" class="ir-flist"></div></div>
 <div class="ir-card" id="ir-c-res" hidden><h3>نتائج قراءة الفواتير</h3>
 <div id="ir-stats" class="ir-stats"></div>
-<div class="ir-row"><button id="ir-export" class="ir-btn ir-pri">تصدير إلى Excel</button><span class="ir-hint">أربع شيتات: ملخص الفواتير، البنود، الملاحظات، كشف البنك.</span></div>
+<div class="ir-row"><button id="ir-export" class="ir-btn ir-pri">تصدير إلى Excel</button> <button id="ir-tojrn" class="ir-btn">🧾 جهّز قيود للمراجعة (لن يُسجَّل شيء)</button><span class="ir-hint">أربع شيتات: ملخص الفواتير، البنود، الملاحظات، كشف البنك.</span></div>
 <nav id="ir-tabs" class="ir-tabs"><button data-t="sum" class="ir-on">ملخص الفواتير</button><button data-t="items">البنود</button><button data-t="issues">الملاحظات والمراجعة</button><button data-t="bank">كشف البنك</button></nav>
 <div id="ir-tab-sum" class="ir-tw"></div><div id="ir-tab-items" class="ir-tw" hidden></div><div id="ir-tab-issues" class="ir-tw" hidden></div><div id="ir-tab-bank" class="ir-tw" hidden></div>
 <div class="ir-hint">الخانات المظلّلة بالأصفر قراءتها غير مؤكدة. يمكنك تعديل أي خانة في الملخص وتتحدث الفحوصات مباشرة. هذه المرحلة تحليل فقط، لا يتم ترحيل أي شيء.</div></div></div>`;
