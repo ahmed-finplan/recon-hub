@@ -672,7 +672,7 @@
     ['أثاث وتجهيزات', /اثاث|أثاث|furniture|ديكور|تجهيز/i, 10], ['مباني', /مباني|مبنى|عقار|building/i, 33]];
   let DPS = (() => { try { const j = JSON.parse(localStorage.getItem(DPK)); if (j && j.life) return j; } catch (e) { } return { life: {}, cap: 1000, dec: {}, off: {}, view: '', q: '', avail: {} }; })();
   const dpSave = () => { try { localStorage.setItem(DPK, JSON.stringify(DPS)); } catch (e) { } };
-  const dpLife = c => { if (DPS.off && DPS.off[c]) return 0; if (DPS.life[c] != null && DPS.life[c] !== '') return +DPS.life[c]; const d = DPCLS.find(x => x[0] === c); return d ? d[2] : 10; };
+  const dpLife = c => { if (DPS.off && DPS.off[c]) return 0; if (DPS.life[c] != null && DPS.life[c] !== '') return +DPS.life[c]; const d = DPCLS.find(x => x[0] === c); return d ? (d[2] > 0 ? 5 : 0) : 5; };
   const mi = d => { const p = String(d).slice(0, 7).split('-'); return (+p[0]) * 12 + (+p[1]) - 1; };
   const miStr = x => Math.floor(x / 12) + '-' + String(x % 12 + 1).padStart(2, '0');
   function dpData(D) {
