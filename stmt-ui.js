@@ -24,13 +24,14 @@
   const META = { blankNo: 0, badDates: 0, noCur: false, n: 0 };
   function lines() {
     const d = jds(); if (!d) return null; const hx = n => d.headers.indexOf(n), hf = a => { for (let i = 0; i < a.length; i++) { const j = hx(a[i]); if (j >= 0) return j; } return -1; };
+    const iAt = hf(['المرفقات', 'عدد المرفقات', 'مرفقات', 'مرفق', 'Attachments', 'attachments', 'Attachment', 'Files', 'files']), attN = v => { const t = String(v == null ? '' : v).trim(); if (!t) return 0; if (/^(0|لا|لا يوجد|no|none|false|-)$/i.test(t)) return 0; const n = parseFloat(t.replace(/,/g, '')); return isFinite(n) ? n : 1; };
     const iId = hf(['معرف القيد', 'معرّف القيد', 'الرقم التسلسلي', 'journal_id', 'id', 'ID']), iTy = hf(['نوع القيد', 'نوع المصدر', 'المصدر', 'النوع']), iBr = hf(['الفرع', 'branch']);
     META.noCur = hx('العملة') < 0 && hx('Currency') < 0; META.blankNo = 0; META.badDates = 0;
     const out = d.rows.map((r, i) => {
       const date = dt(r[hx('التاريخ')]); const no = hx('رقم القيد') >= 0 ? String(r[hx('رقم القيد')] == null ? '' : r[hx('رقم القيد')]).trim() : '';
       let drc = cents(r[hx('مدين')]), crc = cents(r[hx('دائن')]); if (drc > 0 && crc > 0) { const nt = drc - crc; drc = Math.max(nt, 0); crc = Math.max(-nt, 0); } // a line with both sides is netted once, here
       const ek = iId >= 0 && String(r[iId] || '').trim() ? 'id|' + String(r[iId]).trim() : no ? [iTy >= 0 ? String(r[iTy] || '').trim() : '', iBr >= 0 ? String(r[iBr] || '').trim() : '', String(date).slice(0, 4), no].join('|') : '';
-      return { id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), code: String(r[hx('كود الحساب')] || '').trim(), acct: hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '').trim() : '', drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '' };
+      return { id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), code: String(r[hx('كود الحساب')] || '').trim(), acct: hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '').trim() : '', drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
     }).filter(l => { if (!l.date) return false; if (!/^\d{4}-\d{2}-\d{2}$/.test(l.date)) { META.badDates++; return false; } return true; });
     out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; return out;
   }
