@@ -61,6 +61,7 @@
     ['fu', '📌 المتابعة والمشاكل', '📌 Follow-up and issues'],
     ['reports', '📑 كل التقارير', '📑 All reports'],
     ['#', 'أدوات', 'Tools'],
+    ['imp', '📥 استيراد إكسيل عام', '📥 General Excel import'],
     ['invread', '🧾 قراءة الفواتير وتحليلها', '🧾 Invoice reader'],
     ['fs', '📐 دراسة جدوى', '📐 Feasibility study'],
     ['#', 'الإعدادات', 'Settings'],
