@@ -313,7 +313,10 @@
   const RUNW = /صيانة|صيانه|اصلاح|إصلاح|قطع|وقود|بنزين|تأمين|تامين|ايجار|إيجار|رخصة|استمارة|غسيل|تأجير|maintenance|repair|fuel|insurance|rent|licen|spare/i;
   const isAcc = l => /مجمع|accumulated/i.test(l.acct) && /إهلاك|اهلاك|استهلاك|deprec/i.test(l.acct);
   const isDepE = l => !isAcc(l) && /إهلاك|اهلاك|استهلاك|deprec|amortiz/i.test(l.acct) && !/^[1-3]/.test(l.code);
-  const isFix = l => /^1/.test(l.code) && !isAcc(l) && !isCust(l) && !isPartner(l) && (/أصول ثابتة|اصول ثابتة|أصل ثابت|اصل ثابت|fixed asset/i.test(l.acct) || (ASSETW.test(l.acct) && !/بنك|نقد|صندوق|عملاء|مخزون|ضريب/i.test(l.acct)));
+  let FXP = { ds: null, v: '' };
+  function fixPfx() { try { const ds = (window.__H.S.ds || []).find(d => d.headers.includes('كود الحساب') && d.headers.includes('اسم الحساب') && !d.headers.includes('مدين') && !d.headers.includes('دائن') && d.rows.length > 3); if (!ds) return ''; if (FXP.ds === ds) return FXP.v; const ic = ds.headers.indexOf('كود الحساب'), inm = ds.headers.indexOf('اسم الحساب'), codes = ds.rows.map(r => String(r[ic]).trim()).filter(Boolean), cand = ds.rows.map(r => [String(r[ic]).trim(), String(r[inm]).trim()]).filter(a => a[0] && /^(ال)?أصول ثابتة$|^(ال)?اصول ثابتة$|الأصول الثابتة|الاصول الثابتة|fixed assets|property.*equipment/i.test(a[1]) && !/مجمع|إهلاك|اهلاك/.test(a[1]) && codes.some(c => c !== a[0] && c.startsWith(a[0]))).sort((a, b) => a[0].length - b[0].length); FXP = { ds, v: cand.length ? cand[0][0] : '' }; return FXP.v; } catch (e) { return ''; } }
+  const isPartyAcc = l => /^12041/.test(l.code) || /^2211/.test(l.code) || (typeof stP === 'function' && ((stP('pc') && String(l.code).startsWith(stP('pc'))) || (stP('ps') && String(l.code).startsWith(stP('ps')))));
+  const isFix = l => /^1/.test(l.code) && !isAcc(l) && !isCust(l) && !isPartner(l) && !isPartyAcc(l) && ((fixPfx() && String(l.code).startsWith(fixPfx())) || /أصول ثابتة|اصول ثابتة|أصل ثابت|اصل ثابت|fixed asset/i.test(l.acct) || (ASSETW.test(l.acct) && !/بنك|نقد|صندوق|عملاء|مخزون|ضريب/i.test(l.acct)));
   const lifeOf = n => /سيار|مركب|vehicle|car/i.test(n) ? 5 : /اجهز|أجهز|حاسب|كمبيوتر|لابتوب|computer|laptop/i.test(n) ? 4 : /اثاث|أثاث|furniture/i.test(n) ? 10 : /مباني|مبنى|عقار|building/i.test(n) ? 33 : 10;
   function depChecks(D) {
     const L = D.L || [], out = [], r2 = v => Math.round(v * 100) / 100, net = l => (l.dr || 0) - (l.cr || 0);
