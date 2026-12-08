@@ -24,7 +24,7 @@
     const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { return null; } if (!L || !L.length) return null;
     const inP = d => (!MG.from || d >= MG.from) && (!MG.to || d <= MG.to);
     const src = {}, ent = {}; let n = 0;
-    L.forEach(l => { if (!inP(l.date)) return; n++; const o = src[l.code] = src[l.code] || { code: l.code, name: l.acct, dr: 0, cr: 0, n: 0 }; o.dr += +l.dr || 0; o.cr += +l.cr || 0; o.n++; const e = ent[l.ek] = ent[l.ek] || { ek: l.ek, no: l.no, date: l.date, dr: 0, cr: 0 }; e.dr += +l.dr || 0; e.cr += +l.cr || 0; });
+    L.forEach(l => { const o = src[l.code] = src[l.code] || { code: l.code, name: l.acct, dr: 0, cr: 0, n: 0 }; if (!inP(l.date)) return; n++; o.dr += +l.dr || 0; o.cr += +l.cr || 0; o.n++; const e = ent[l.ek] = ent[l.ek] || { ek: l.ek, no: l.no, date: l.date, dr: 0, cr: 0 }; e.dr += +l.dr || 0; e.cr += +l.cr || 0; });
     const accts = Object.keys(src).map(k => src[k]).sort((a, b) => String(a.code).localeCompare(String(b.code), 'en', { numeric: true }));
     const T0 = tgtChart(), tl = T0 && T0.list ? T0.list : null;
     accts.forEach(a => {
