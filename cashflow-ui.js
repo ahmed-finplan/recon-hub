@@ -1,0 +1,113 @@
+/* cashflow-ui.js - cash flow statement (indirect method) built from the loaded journal lines, reconciled to the cash accounts */
+(function () {
+  'use strict';
+  const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
+  const ST = { from: '', to: '' }; window.__CFS = ST;
+  const CO = () => { try { return (window.__RHCO && window.__RHCO.name && window.__RHCO.name()) || ''; } catch (e) { return ''; } };
+  const r2 = v => Math.round(v * 100) / 100;
+  const RX_CASH = /نقد|صندوق|خزين|خزنة|بنك|مصرف|عهدة نقد|cash|bank|treasury|petty/i;
+  const RX_ACC = /مجمع|اهلاك|إهلاك|استهلاك|accumulated|acc\.? ?dep/i;
+  const RX_FIX = /أصول ثابتة|اصول ثابتة|أصل ثابت|معدات|آلات|الات|ماكينات|سيارات|مركبات|أثاث|اثاث|مباني|مبانى|أراضي|اراضي|عقار|أجهزة|اجهزة|حاسب|برمجيات|تحسينات|fixed|equipment|vehicle|machinery|furniture|building|land|property|plant|computer|software/i;
+  const RX_LOAN = /قرض|قروض|تمويل|سلفة بنك|loan|borrow|financ/i;
+  const RX_PART = /شريك|شركاء|مالك|جاري|سحوبات|توزيعات|partner|owner|drawing|dividend/i;
+  // classify one account into a cash-flow bucket
+  function bucket(code, name) {
+    const c = String(code || ''), f = c.charAt(0);
+    if (f === '1') {
+      if (RX_CASH.test(name) && !RX_ACC.test(name) && !/مدين|ذمم|عملاء|receiv/i.test(name)) return 'cash';
+      if (RX_ACC.test(name)) return 'accdep';
+      if (RX_FIX.test(name)) return 'invest';
+      return 'wc_a';
+    }
+    if (f === '2') return RX_LOAN.test(name) ? 'fin_l' : 'wc_l';
+    if (f === '3') return 'fin_e';
+    return 'pl';
+  }
+  function build() {
+    const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { return null; } if (!L || !L.length) return null;
+    const from = ST.from, to = ST.to, inP = d => (!from || d >= from) && (!to || d <= to);
+    const R = { from, to, ni: 0, rev: 0, exp: 0, accdep: 0, depExp: 0, wc: {}, inv: {}, fin: {}, cashO: 0, cashC: 0, cashMv: 0, cashAcc: {}, other: 0, n: 0, noCash: false };
+    const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
+    L.forEach(l => {
+      const dr = +l.dr || 0, cr = +l.cr || 0, code = String(l.code || ''), nm = String(l.acct || ''), b = bucket(code, nm), key = code + ' - ' + nm;
+      if (b === 'cash') { if (from && l.date < from) R.cashO += dr - cr; if (!to || l.date <= to) R.cashC += dr - cr; if (inP(l.date)) { R.cashMv += dr - cr; add(R.cashAcc, key, dr - cr); } return; }
+      if (!inP(l.date)) return; R.n++;
+      if (b === 'pl') { const v = cr - dr; R.ni += v; if (code.charAt(0) === '4') R.rev += v; else { R.exp -= v; if (/إهلاك|اهلاك|استهلاك|depreciation|amortization/i.test(nm)) R.depExp -= v; } }
+      else if (b === 'accdep') R.accdep += cr - dr;
+      else if (b === 'wc_a') add(R.wc, key, -(dr - cr));
+      else if (b === 'wc_l') add(R.wc, key, cr - dr);
+      else if (b === 'invest') add(R.inv, key, -(dr - cr));
+      else if (b === 'fin_l' || b === 'fin_e') add(R.fin, key, cr - dr);
+    });
+    R.noCash = !Object.keys(R.cashAcc).length && !R.cashC && !R.cashO;
+    const sum = o => r2(Object.keys(o).reduce((t, k) => t + o[k], 0));
+    R.wcT = sum(R.wc); R.invT = sum(R.inv); R.finT = sum(R.fin);
+    R.opT = r2(R.ni + R.accdep + R.wcT);
+    R.calc = r2(R.opT + R.invT + R.finT); R.cashMv = r2(R.cashMv); R.cashO = r2(R.cashO); R.cashC = r2(R.cashC);
+    R.diff = r2(R.calc - R.cashMv);
+    R.ni = r2(R.ni); R.accdep = r2(R.accdep);
+    return R;
+  }
+  const tbl = (head, rows) => '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><tr>' + head.map(h => '<th style="background:#14285a;color:#fff;padding:6px;text-align:start;-webkit-print-color-adjust:exact;print-color-adjust:exact">' + h + '</th>').join('') + '</tr>' + rows.map((r, i) => '<tr style="background:' + (r.b ? '#e8edf8' : i % 2 ? '#f4f6fb' : '#fff') + ';' + (r.b ? 'font-weight:700' : '') + '">' + r.c.map((c, j) => '<td style="padding:5px 6px;border-bottom:1px solid #e3e7f0;' + (j && !r.t ? 'direction:ltr;text-align:end' : '') + '">' + c + '</td>').join('') + '</tr>').join('') + '</table></div>';
+  const sec = (t, b) => '<div style="margin:14px 0"><h3 style="color:#14285a;border-inline-start:5px solid #ff7f0e;padding-inline-start:8px;margin:0 0 8px">' + t + '</h3>' + b + '</div>';
+  const sorted = o => Object.keys(o).filter(k => Math.abs(o[k]) >= 0.005).map(k => [k, o[k]]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  const row = (t, v, b) => ({ c: [t, fmt(v)], b });
+  function rows(R) {
+    const out = [];
+    out.push({ c: [T('أولًا: التدفقات النقدية من الأنشطة التشغيلية', 'A. Operating activities'), ''], b: 1, t: 1 });
+    out.push(row(T('صافي ربح (خسارة) الفترة', 'Net profit (loss)'), R.ni));
+    out.push(row(T('يضاف: إهلاك الفترة (مصروف غير نقدي، من حركة مجمع الإهلاك)', 'Add: depreciation (non-cash)'), R.accdep));
+    sorted(R.wc).forEach(x => out.push(row('&nbsp;&nbsp;' + T('تغير في: ', 'Change in: ') + esc(x[0]), x[1])));
+    out.push(row(T('صافي النقد من الأنشطة التشغيلية', 'Net cash from operating activities'), R.opT, 1));
+    out.push({ c: [T('ثانيًا: التدفقات النقدية من الأنشطة الاستثمارية', 'B. Investing activities'), ''], b: 1, t: 1 });
+    if (!sorted(R.inv).length) out.push({ c: [T('لا حركة على الأصول الثابتة في الفترة', 'No fixed-asset movement'), '-'] });
+    sorted(R.inv).forEach(x => out.push(row('&nbsp;&nbsp;' + esc(x[0]) + ' (' + (x[1] < 0 ? T('شراء', 'purchase') : T('بيع/استبعاد', 'disposal')) + ')', x[1])));
+    out.push(row(T('صافي النقد من الأنشطة الاستثمارية', 'Net cash from investing activities'), R.invT, 1));
+    out.push({ c: [T('ثالثًا: التدفقات النقدية من الأنشطة التمويلية', 'C. Financing activities'), ''], b: 1, t: 1 });
+    if (!sorted(R.fin).length) out.push({ c: [T('لا حركة على القروض أو حقوق الملكية أو جاري الشركاء', 'No financing movement'), '-'] });
+    sorted(R.fin).forEach(x => out.push(row('&nbsp;&nbsp;' + esc(x[0]), x[1])));
+    out.push(row(T('صافي النقد من الأنشطة التمويلية', 'Net cash from financing activities'), R.finT, 1));
+    out.push(row(T('صافي التغير في النقد (أولًا + ثانيًا + ثالثًا)', 'Net change in cash'), R.calc, 1));
+    out.push(row(T('رصيد النقد أول الفترة', 'Opening cash'), R.cashO));
+    out.push(row(T('رصيد النقد آخر الفترة (محسوب)', 'Closing cash (computed)'), r2(R.cashO + R.calc), 1));
+    return out;
+  }
+  function html() {
+    const R = build();
+    let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('قائمة التدفقات النقدية (الطريقة غير المباشرة)', 'Cash flow statement (indirect method)') + '</h1>';
+    if (R) h += '<div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(R.from || T('من أول قيد', 'first entry')) + ' → ' + esc(R.to || T('آخر قيد', 'last entry')) + '</div>';
+    h += '<div style="background:#f1f5f9;border-radius:8px;padding:10px;font-size:13px;line-height:1.9;margin:8px 0"><b>' + T('بتعرض إيه؟ ', 'What it shows: ') + '</b>' + T('النقد دخل منين وخرج فين في الفترة: من التشغيل (الربح بعد تعديل الإهلاك وتغير العملاء والموردين والمخزون)، ومن شراء وبيع الأصول، ومن القروض ورأس المال وجاري الشركاء. وفي الآخر بنقارن الناتج برصيد حسابات النقدية والبنوك في الدفتر.', 'Where cash came from and where it went.') + '</div>';
+    if (!R) return h + '<p style="font-size:13px">' + T('حمّل ملف القيود اليومية (أو دفتر الأستاذ) من تبويب القيود، وبعدها تظهر القائمة هنا.', 'Load the journal file first.') + '</p></div>';
+    if (R.noCash) return h + '<div style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;border-radius:8px;padding:10px 12px;line-height:1.9"><b>' + T('ما لقيتش حسابات نقدية في القيود.', 'No cash accounts found.') + '</b> ' + T('بدور على حسابات أصول (كود يبدأ بـ 1) اسمها فيه نقد أو صندوق أو خزينة أو بنك. لو حساباتك بأسماء تانية قولّي.', 'Looking for asset accounts named cash/bank.') + '</div></div>';
+    const ok = Math.abs(R.diff) < 0.5;
+    h += '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;line-height:1.9;font-size:13px;background:' + (ok ? '#e6f4ea' : '#fff3e0') + ';border:1px solid ' + (ok ? '#34a853' : '#ff9800') + '">' + (ok ? '✅ ' + T('القائمة متطابقة مع حركة حسابات النقدية والبنوك في الدفتر: التغير ' + fmt(R.cashMv) + '.', 'Reconciles to the cash accounts movement: ' + fmt(R.cashMv)) : '⚠️ ' + T('فيه فرق ' + fmt(R.diff) + ' بين القائمة (' + fmt(R.calc) + ') وحركة النقدية في الدفتر (' + fmt(R.cashMv) + '). غالبًا بسبب قيود غير متوازنة أو بنود في الفترة من غير الطرف المقابل في الملف المحمّل، أو قيود إقفال سنة.', 'Difference vs ledger: ' + fmt(R.diff))) + '</div>';
+    h += sec(T('القائمة', 'Statement'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], rows(R)));
+    h += sec(T('تسوية مع الدفتر', 'Reconciliation to the ledger'), tbl([T('حساب النقدية / البنك', 'Cash / bank account'), T('حركة الفترة', 'Period movement')], sorted(R.cashAcc).map(x => ({ c: [esc(x[0]), fmt(x[1])] })).concat([row(T('إجمالي حركة النقدية في الدفتر', 'Total cash movement'), R.cashMv, 1), row(T('رصيد النقد أول الفترة', 'Opening cash'), R.cashO), row(T('رصيد النقد آخر الفترة (من الدفتر)', 'Closing cash (ledger)'), R.cashC, 1), row(T('الفرق بين القائمة والدفتر', 'Difference'), R.diff)])));
+    h += '<div style="font-size:12px;color:#444;line-height:1.8;margin-top:8px"><b>' + T('طريقة التصنيف: ', 'Method: ') + '</b>' + T('النقدية = أصول (كود 1) اسمها نقد/صندوق/خزينة/بنك. الأصول الثابتة = أصول اسمها معدات/سيارات/أثاث/مباني... وتغيرها استثماري. القروض وحقوق الملكية (كود 2 قرض، كود 3) تمويلي. باقي الأصول والالتزامات (عملاء، موردين، مخزون، مقدم، مستحق) تغيرها ضمن التشغيل. الإهلاك مأخوذ من حركة حسابات «مجمع الإهلاك». أرقام الفترة من القيود المحمّلة فقط. راجع التصنيف قبل الاعتماد، ولو حساب اتصنف غلط قولّي اسمه.', 'Classification is by account code and name; review before relying on it.') + '</div>';
+    return h + '<div style="font-size:11px;color:#555;margin-top:10px">' + esc('إعداد: أحمد المغازي ومحمد اللواتي') + (CO() ? '<br>' + esc('الشركة: ' + CO()) : '') + '</div></div>';
+  }
+  const printNow = h => { const r = document.getElementById('printroot'); r.innerHTML = h; const t0 = document.title; document.title = T('تقرير', 'Report'); document.body.classList.add('printing'); const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(() => window.print(), 150); };
+  function view() { return '<div class="card"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><label>' + T('من', 'From') + ' <input type="date" id="cf-from" value="' + esc(ST.from) + '"></label><label>' + T('إلى', 'To') + ' <input type="date" id="cf-to" value="' + esc(ST.to) + '"></label><button class="btn" id="cf-pdf">🖨 PDF / ' + T('طباعة', 'Print') + '</button> <button class="btn" id="cf-xl">⬇ Excel</button></div></div><div class="card" id="cf-body">' + html() + '</div>'; }
+  function xl() {
+    const R = build(); const wb = XLSX.utils.book_new(); const a = [['قائمة التدفقات النقدية (الطريقة غير المباشرة)'], ['الفترة', (R && R.from) || '', (R && R.to) || '']];
+    if (R) { a.push([], ['البند', 'المبلغ']); rows(R).forEach(r => a.push([String(r.c[0]).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&'), r.c[1] === '' ? '' : (r.c[1] === '-' ? 0 : null)])); }
+    // numeric values: rebuild without formatting
+    if (R) { a.length = 2; a.push([], ['البند', 'المبلغ']); const nm = s => String(s).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+      a.push(['أولًا: التشغيل']); a.push(['صافي ربح الفترة', R.ni], ['إهلاك الفترة', R.accdep]); sorted(R.wc).forEach(x => a.push(['تغير في: ' + x[0], r2(x[1])])); a.push(['صافي النقد من التشغيل', R.opT]);
+      a.push(['ثانيًا: الاستثمار']); sorted(R.inv).forEach(x => a.push([x[0], r2(x[1])])); a.push(['صافي النقد من الاستثمار', R.invT]);
+      a.push(['ثالثًا: التمويل']); sorted(R.fin).forEach(x => a.push([x[0], r2(x[1])])); a.push(['صافي النقد من التمويل', R.finT]);
+      a.push(['صافي التغير في النقد', R.calc], ['رصيد النقد أول الفترة', R.cashO], ['رصيد النقد آخر الفترة (محسوب)', r2(R.cashO + R.calc)], [], ['تسوية مع الدفتر'], ['حركة النقدية في الدفتر', R.cashMv], ['رصيد النقد آخر الفترة (الدفتر)', R.cashC], ['الفرق', R.diff]); void nm; }
+    a.push([], ['إعداد: أحمد المغازي ومحمد اللواتي']); if (CO()) a.push(['الشركة: ' + CO()]);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(a), 'CashFlow'); wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' };
+    (window.__xlsave ? window.__xlsave(wb, 'cashflow.xlsx') : XLSX.writeFile(wb, 'cashflow.xlsx'));
+  }
+  function bind() {
+    const $ = id => document.getElementById(id), rr = () => { if (window.__render) window.__render(); };
+    if ($('cf-from')) $('cf-from').onchange = e => { ST.from = e.target.value; rr(); };
+    if ($('cf-to')) $('cf-to').onchange = e => { ST.to = e.target.value; rr(); };
+    if ($('cf-pdf')) $('cf-pdf').onclick = () => printNow(html());
+    if ($('cf-xl')) $('cf-xl').onclick = xl;
+  }
+  window.__CF = { build, html, bucket };
+  E.tabs.push(['cfs', '💵 التدفقات النقدية']); E.views.cfs = view; E.binds.cfs = bind;
+})();
