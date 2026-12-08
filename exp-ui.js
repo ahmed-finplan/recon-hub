@@ -818,7 +818,7 @@
   }
   function fuData(D) {
     const S = window.__STMT; let A = []; try { A = S.lines().filter(nz); } catch (e) { }
-    const to = D.to || '9999-12-31', from = D.from || '', r2 = v => Math.round(v * 100) / 100, net = l => (l.dr || 0) - (l.cr || 0);
+    const to = F.to || D.to || '9999-12-31', from = F.from || D.from || '', r2 = v => Math.round(v * 100) / 100, net = l => (l.dr || 0) - (l.cr || 0);
     const up = A.filter(l => l.date <= to), inP = l => (!from || l.date >= from) && l.date <= to;
     const grp = (pred, tag) => { const m = {}; up.filter(pred).forEach(l => { const k = l.code + ' - ' + l.acct; const o = m[k] = m[k] || { k, tag, bal: 0, dr: 0, cr: 0, lastDr: '', lastCr: '', n: 0 }; o.bal += net(l); if (inP(l)) { o.dr += l.dr || 0; o.cr += l.cr || 0; o.n++; } if ((l.dr || 0) > 0 && l.date > o.lastDr) o.lastDr = l.date; if ((l.cr || 0) > 0 && l.date > o.lastCr) o.lastCr = l.date; }); return Object.keys(m).map(k => m[k]); };
     const rows = [], cut = to === '9999-12-31' ? (D.to || '') : to, since = d => d && cut ? dDiff(d, cut) : null;
@@ -850,7 +850,7 @@
     // depreciation by month
     const R = depChecks(D), fix = {}; up.filter(isFix).forEach(l => { const k = l.code + ' - ' + l.acct; fix[k] = (fix[k] || 0) + net(l); });
     const fixT = r2(Object.keys(fix).reduce((t, k) => t + Math.max(0, fix[k]), 0)), monthly = r2(Object.keys(fix).reduce((t, k) => t + Math.max(0, fix[k]) / (lifeOf(k) * 12), 0));
-    const m0 = (D.from || '').slice(0, 7), m1 = (D.to || '').slice(0, 7), dm = {}, am = {};
+    const m0 = (F.from || D.from || '').slice(0, 7), m1 = (F.to || D.to || '').slice(0, 7), dm = {}, am = {};
     A.filter(l => inP(l) && isDepE(l)).forEach(l => { const m = l.date.slice(0, 7); dm[m] = (dm[m] || 0) + net(l); });
     A.filter(l => inP(l) && isAcc(l)).forEach(l => { const m = l.date.slice(0, 7); am[m] = (am[m] || 0) + (l.cr || 0) - (l.dr || 0); });
     const months = []; if (m0 && m1) for (let m = m0, i = 0; m <= m1 && i < 120; m = mAdd(m, 1), i++) months.push(m);
