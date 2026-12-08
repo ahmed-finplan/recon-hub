@@ -15,14 +15,14 @@
 
   // ---- Daftra export: products + stock transactions, joined by product id, fixed built-in mapping
   const sfx = h => norm(h).replace(/^.*\./, '').toLowerCase();
-  const colOf = (d, re) => d.headers.findIndex(h => re.test(sfx(h)));
+  const colOf = (d, re) => { let b = -1, bs = 1e9; d.headers.forEach((h, i) => { if (!re.test(sfx(h))) return; const t = norm(h), dp = (t.match(/\./g) || []).length, sc = dp * 10 + (/^(product|stocktransaction|purchaseorder|supplier)\./i.test(t) || dp === 0 ? 0 : 5) + (/(unit|category|brand|store|supplier|client|tax|currency)/i.test(t.replace(/^(supplier)\./i, '')) && !/^(supplier)\./i.test(t) ? 20 : 0); if (sc < bs) { bs = sc; b = i; } }); return b; };
   function isStock(d) { return d && d.headers && colOf(d, /^product_id$/) >= 0 && colOf(d, /^quantity$/) >= 0; }
   function isProd(d) { return d && d.headers && colOf(d, /^name$/) >= 0 && colOf(d, /^id$/) >= 0 && colOf(d, /^(product_code|stock_balance|unit_price|buy_price|average_price|track_stock|barcode)$/) >= 0 && colOf(d, /^product_id$/) < 0; }
   function buildDaftra(P, S, dead, meth) {
-    const pi = { id: colOf(P, /^id$/), name: colOf(P, /^name$/), code: colOf(P, /^(product_code|code|sku)$/), bar: colOf(P, /^barcode$/), bal: colOf(P, /^stock_balance$/), avg: colOf(P, /^average_price$/), buy: colOf(P, /^(buy_price|purchase_price)$/), unit: colOf(P, /^unit_price$/), trk: colOf(P, /^track_stock$/) };
+    const pi = { id: colOf(P, /^id$/), name: colOf(P, /^name$/), desc: colOf(P, /^(description|item_name|title)$/), code: colOf(P, /^(product_code|code|sku)$/), bar: colOf(P, /^barcode$/), bal: colOf(P, /^stock_balance$/), avg: colOf(P, /^average_price$/), buy: colOf(P, /^(buy_price|purchase_price)$/), unit: colOf(P, /^unit_price$/), trk: colOf(P, /^track_stock$/) };
     const si = { pid: colOf(S, /^product_id$/), q: colOf(S, /^quantity$/), ty: colOf(S, /^transaction_type$/), src: colOf(S, /^source_type$/), dt: colOf(S, /^(received_date|date|created)$/), pp: colOf(S, /^purchase_price$/), pr: colOf(S, /^price$/) };
     const g = (r, j) => j >= 0 ? r[j] : '';
-    const prods = {}; P.rows.forEach(r => { const id = norm(g(r, pi.id)); if (!id) return; prods[id] = { id, name: norm(g(r, pi.name)), code: norm(g(r, pi.code)) || norm(g(r, pi.bar)), bal: pi.bal >= 0 ? num(g(r, pi.bal)) : NaN, avg: num(g(r, pi.avg)), buy: num(g(r, pi.buy)), unit: num(g(r, pi.unit)), trk: pi.trk >= 0 ? norm(g(r, pi.trk)) : '', net: 0, winNet: 0, sold: 0, last: '', lastAny: '', lastBuy: NaN, mv: 0, lots: [], tq: 0, tv: 0 }; });
+    const prods = {}; P.rows.forEach(r => { const id = norm(g(r, pi.id)); if (!id) return; prods[id] = { id, name: norm(g(r, pi.name)) || norm(g(r, pi.desc)), code: norm(g(r, pi.code)) || norm(g(r, pi.bar)) || ('#' + id), bal: pi.bal >= 0 ? num(g(r, pi.bal)) : NaN, avg: num(g(r, pi.avg)), buy: num(g(r, pi.buy)), unit: num(g(r, pi.unit)), trk: pi.trk >= 0 ? norm(g(r, pi.trk)) : '', net: 0, winNet: 0, sold: 0, last: '', lastAny: '', lastBuy: NaN, mv: 0, lots: [], tq: 0, tv: 0 }; });
     const rows = S.rows.map(r => ({ pid: norm(g(r, si.pid)), q: num(g(r, si.q)), ty: num(g(r, si.ty)), src: num(g(r, si.src)), dt: iso(g(r, si.dt)), pp: num(g(r, si.pp)), pr: num(g(r, si.pr)) })).filter(x => x.pid && !isNaN(x.q));
     const signed = rows.some(x => x.q < 0), hasTy = si.ty >= 0 && rows.some(x => x.ty === 2);
     const dirOf = x => signed ? (x.q < 0 ? -1 : 1) : hasTy ? (x.ty === 2 ? -1 : 1) : 1;
