@@ -142,33 +142,47 @@
   }
 
   // ===== Goods value from the LEDGER (works with no item files): every year's closing balance, a year selector, entries and counterparties
-  const LG = { y: '' }; window.__LG = LG;
+  const LG = { y: '', pick: [] }; window.__LG = LG;
   function lgData() {
     const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { return null; } if (!L || !L.length) return null;
-    const rx = /مخزون|بضاعة|بضاعه|بضائع|inventory|stock|merchandise|goods/i, ex = /مجمع|مخصص|تأمين|تامين|مصروف|مصاريف|تكلفة|cost|اعتماد|سلفة|expense|سداد/i;
-    const isI = l => /^1/.test(String(l.code)) && rx.test(l.acct) && !ex.test(l.acct);
+    const rx = /مخزون|بضاعة|بضاعه|بضائع|مستورد|استيراد|inventory|stock|merchandise|goods|imported/i, ex = /مجمع|مخصص|تأمين|تامين|مصروف|مصاريف|تكلفة|cost|اعتماد|سلفة|expense|سداد|مشتريات|مبيعات|مردود|إيراد|ايراد|purchases|sales|revenue/i;
+    const keyOf = l => l.code + ' - ' + l.acct, pick = LG.pick || [];
+    const isI = pick.length ? (l => pick.indexOf(keyOf(l)) >= 0) : (l => !/^[456789]/.test(String(l.code)) && rx.test(l.acct) && !ex.test(l.acct));
     const byEk = {}; L.forEach(l => { (byEk[l.ek] = byEk[l.ek] || []).push(l); });
+    const bal = {}; L.forEach(l => { const k = keyOf(l); bal[k] = (bal[k] || 0) + (+l.dr || 0) - (+l.cr || 0); });
+    const ALL = Object.keys(bal).map(k => ({ k, v: r2(bal[k]) })).filter(x => Math.abs(x.v) >= 0.005).sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
     const M = L.filter(isI).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.row - b.row);
-    if (!M.length) return { none: true };
+    if (!M.length) return { none: true, ALL };
     const yrs = [...new Set(M.map(l => l.date.slice(0, 4)))].sort(), accs = [...new Set(M.map(l => l.code + ' - ' + l.acct))].sort();
     const Y = yrs.map(y => { const o = { y, open: 0, dr: 0, cr: 0, close: 0, n: 0 }; M.forEach(l => { const v = (+l.dr || 0) - (+l.cr || 0); if (l.date.slice(0, 4) < y) o.open += v; else if (l.date.slice(0, 4) === y) { o.dr += +l.dr || 0; o.cr += +l.cr || 0; o.n++; } }); o.open = r2(o.open); o.dr = r2(o.dr); o.cr = r2(o.cr); o.close = r2(o.open + o.dr - o.cr); return o; });
     const A = accs.map(k => { const o = { k, byY: {} }; yrs.forEach(y => { let op = 0, d = 0, c = 0; M.forEach(l => { if (l.code + ' - ' + l.acct !== k) return; const yy = l.date.slice(0, 4), v = (+l.dr || 0) - (+l.cr || 0); if (yy < y) op += v; else if (yy === y) { d += +l.dr || 0; c += +l.cr || 0; } }); o.byY[y] = r2(op + d - c); }); return o; });
     const cp = l => { const oth = (byEk[l.ek] || []).filter(x => x !== l && !isI(x)); const m = {}; oth.forEach(x => { const k = x.acct || x.code; m[k] = (m[k] || 0) + (+x.dr || 0) + (+x.cr || 0); }); return Object.keys(m).sort((a, b) => m[b] - m[a]).slice(0, 3); };
-    return { yrs, accs, Y, A, M, cp };
+    const cg = {}; L.forEach(l => { if (/^5/.test(String(l.code)) && /تكلفة (المبيعات|البضاعة|بضاعة|المباع)|cost of (goods|sales)|cogs/i.test(l.acct)) { const yy = l.date.slice(0, 4); cg[yy] = (cg[yy] || 0) + (+l.dr || 0) - (+l.cr || 0); } });
+    return { yrs, accs, Y, A, M, cp, ALL, cg };
   }
   function lgHtml() {
     const D = lgData();
     const head = T('📒 قيمة البضاعة من الدفتر (حسابات المخزون والبضاعة)', 'Goods value from the ledger');
     const box = (b, c) => '<div style="margin:10px 0;padding:10px 12px;border-radius:8px;line-height:1.9;font-size:13px;background:' + c + '">' + b + '</div>';
     if (!D) return sec(head, box(T('لسه ما فيش قيود محمّلة. حمّل ملف القيود اليومية (أو دفتر الأستاذ) وهتظهر قيمة البضاعة هنا من غير ما تحتاج أي ملف أصناف.', 'Load the journal first.'), '#fff3e0'));
-    if (D.none) return sec(head, box(T('ما لقيتش في القيود حساب أصول (كود يبدأ بـ 1) اسمه فيه «مخزون» أو «بضاعة». لو اسم الحساب مختلف قولّي اسمه.', 'No inventory account found.'), '#fee2e2'));
+    const picker = () => '<div style="margin:8px 0;padding:8px 10px;background:#f1f5f9;border-radius:8px;font-size:13px;line-height:2"><b>' + T('اختار حساب البضاعة بنفسك: ', 'Pick the goods account: ') + '</b><select id="lg-pick" style="max-width:100%"><option value="">— ' + T('اختر حساب (مرتبة بالأكبر رصيدًا)', 'Choose an account') + ' —</option>' + D.ALL.slice(0, 400).map(x => '<option value="' + esc(x.k) + '">' + esc(x.k) + '  |  ' + fmt(x.v) + '</option>').join('') + '</select> ' + (LG.pick.length ? LG.pick.map((k, i) => '<button class="btn" data-lgrm="' + i + '" style="font-size:12px">✕ ' + esc(k) + '</button> ').join('') + '<button class="btn" id="lg-auto" style="font-size:12px">' + T('رجّع للاختيار التلقائي', 'Back to automatic') + '</button>' : '<span style="font-size:12px;color:#555">' + T('(الاختيار التلقائي بالاسم: مخزون / بضاعة / مستوردة)', '(automatic by name)') + '</span>') + '</div>';
+    if (D.none) return sec(head, box(T('ما لقيتش في القيود حساب اسمه فيه «مخزون» أو «بضاعة» أو «مستوردة». اختار الحساب من القائمة تحت، أو شوف أرصدة كل الحسابات في الجدول.', 'No inventory account found by name.'), '#fee2e2') + picker() + '<h4 style="margin:10px 0 4px">' + T('أرصدة كل الحسابات في القيود المحمّلة (مدين - دائن)', 'All account balances') + '</h4>' + tbl([T('الحساب', 'Account'), T('الرصيد', 'Balance')], D.ALL.slice(0, 80).map(x => [esc(x.k), fmt(x.v)])));
     if (!LG.y || !D.yrs.includes(LG.y)) LG.y = D.yrs[D.yrs.length - 1];
     const y = LG.y, YR = D.Y.find(x => x.y === y);
     let h = '<div style="font-size:12.5px;color:#444;margin-bottom:6px;line-height:1.8">' + T('الأرقام دي من قيود اليومية مباشرة، يعني بتظهر حتى لو ما فيش ملف أصناف أو حركات مخزون. السنة = السنة الميلادية (١ يناير إلى ٣١ ديسمبر) وفق تواريخ القيود. الرصيد = مدين - دائن.', 'From the journal lines. Year = calendar year. Balance = debit - credit.') + '</div>';
     h += '<div class="row" style="margin-bottom:8px"><label>' + T('اختر السنة', 'Year') + ' <select id="lg-y">' + D.yrs.map(x => '<option' + (x === y ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label> <button class="btn" id="lg-xl">⬇ Excel (' + T('كل السنين والقيود', 'all years and entries') + ')</button></div>';
+    h += picker();
     h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0">' + card(T('رصيد البضاعة آخر ' + y, 'Closing goods ' + y), fmt(YR.close), '#14285a') + card(T('أول ' + y, 'Opening'), fmt(YR.open), '#1f77b4') + card(T('إضافات (مدين) ' + y, 'Additions (Dr)'), fmt(YR.dr), '#2ca02c') + card(T('صرف/خروج (دائن) ' + y, 'Issues (Cr)'), fmt(YR.cr), '#c2185b') + '</div>';
     h += '<h4 style="margin:10px 0 4px">' + T('رصيد البضاعة آخر كل سنة', 'Closing balance per year') + '</h4>' + tbl([T('السنة', 'Year'), T('أول السنة', 'Opening'), T('إضافات (مدين)', 'Debits'), T('خروج (دائن)', 'Credits'), T('الرصيد آخر السنة', 'Closing'), T('عدد السطور', 'Lines')], D.Y.map(o => [o.y, fmt(o.open), fmt(o.dr), fmt(o.cr), '<b>' + fmt(o.close) + '</b>', o.n]));
     if (D.accs.length > 1 || true) h += '<h4 style="margin:12px 0 4px">' + T('الرصيد آخر كل سنة لكل حساب', 'Closing per account per year') + '</h4>' + tbl([T('الحساب', 'Account')].concat(D.yrs), D.A.map(a => [esc(a.k)].concat(D.yrs.map(x => fmt(a.byY[x])))));
+    { const mo = {}; D.M.filter(l => l.date.slice(0, 4) === y).forEach(l => { const k = l.date.slice(0, 7), o = mo[k] = mo[k] || { dr: 0, cr: 0, n: 0 }; o.dr += +l.dr || 0; o.cr += +l.cr || 0; o.n++; });
+      let cl = YR.open; const ks = Object.keys(mo).sort(), mx = Math.max(1, ...ks.map(k => Math.abs(mo[k].dr - mo[k].cr))), mr = ks.map(k => { cl += mo[k].dr - mo[k].cr; const net = mo[k].dr - mo[k].cr; return [k, mo[k].n, fmt(r2(mo[k].dr)), fmt(r2(mo[k].cr)), fmt(r2(net)), '<div style="height:10px;width:' + Math.round(100 * Math.abs(net) / mx) + 'px;background:' + (net >= 0 ? '#2ca02c' : '#c2185b') + ';-webkit-print-color-adjust:exact;print-color-adjust:exact"></div>', '<b>' + fmt(r2(cl)) + '</b>']; });
+      h += '<h4 style="margin:12px 0 4px">' + T('حركة البضاعة شهر بشهر في ' + y + ' (اتجاه الرصيد)', 'Monthly movement ' + y) + '</h4>' + tbl([T('الشهر', 'Month'), T('سطور', 'Lines'), T('إضافات (مدين)', 'Dr'), T('خروج (دائن)', 'Cr'), T('الصافي', 'Net'), '', T('الرصيد آخر الشهر', 'Closing')], mr);
+      const cg = D.cg[y], av = (YR.open + YR.close) / 2, tov = cg && av > 0 ? cg / av : null;
+      let a2 = '<ul style="margin:4px 0;padding-inline-start:22px;line-height:2;font-size:13px"><li><b>' + T('اللي يقدر يعرضه من القيود: ', 'What the ledger can show: ') + '</b>' + T('رصيد البضاعة آخر كل سنة، الإضافات والخروج، حركة كل شهر، القيود نفسها، ومين الحساب المقابل (المورد أو المصروف).', 'Balances, movements, entries, counter accounts.') + '</li>';
+      a2 += '<li>' + (tov !== null ? T('دوران المخزون من الدفتر لسنة ' + y + ': تكلفة البضاعة المباعة ' + fmt(r2(cg)) + ' ÷ متوسط الرصيد ' + fmt(r2(av)) + ' = ' + (Math.round(tov * 100) / 100) + ' مرة (يعني البضاعة بتتصرف كل ' + Math.round(365 / tov) + ' يوم تقريبًا). تقدير من الحسابات مش من الأصناف.', 'Turnover from the ledger.') : T('دوران المخزون: ما لقيتش حساب «تكلفة البضاعة المباعة» له حركة في ' + y + '، فلا يمكن حساب الدوران من الدفتر.', 'No cost-of-goods-sold account with movement, turnover not computable.')) + '</li>';
+      a2 += '<li><b>' + T('اللي مش ممكن بدون بيانات مخزون: ', 'Not possible without stock data: ') + '</b>' + T('تحليل على مستوى الصنف (أكتر صنف مبيعًا، تكلفة كل صنف، الراكد، الكميات، الجرد، دوران كل صنف). القيد اليدوي بيسجل مبلغ بس، من غير صنف ولا كمية.', 'Item-level analysis needs item/quantity data.') + '</li></ul>';
+      h += box(a2, '#eef6ff'); }
     // entries of the selected year
     const E0 = D.M.filter(l => l.date.slice(0, 4) === y); let run = YR.open; const rows = E0.map(l => { run += (+l.dr || 0) - (+l.cr || 0); return [l.date, esc(l.no || ''), esc(l.ds || ''), esc(D.cp(l).join(' ، ') || '-'), esc(l.src || ''), (+l.dr || 0) ? fmt(+l.dr) : '', (+l.cr || 0) ? fmt(+l.cr) : '', fmt(r2(run))]; });
     h += '<h4 style="margin:12px 0 4px">' + T('قيود حسابات البضاعة في ' + y + ' (' + E0.length + ' سطر)', 'Entries in ' + y) + '</h4><div style="font-size:12px;color:#444;margin-bottom:6px">' + T('بتعرض: التاريخ، رقم القيد، البيان، الحساب المقابل (غالبًا المورد أو المصروف)، رقم المصدر، المدين والدائن والرصيد الجاري. أول ٣٠٠ سطر على الشاشة والباقي في Excel.', 'Entries.') + '</div>' + tbl([T('التاريخ', 'Date'), T('رقم القيد', 'No.'), T('البيان', 'Description'), T('الحساب المقابل', 'Counter account'), T('المصدر', 'Source'), T('مدين', 'Dr'), T('دائن', 'Cr'), T('الرصيد', 'Balance')], rows.slice(0, 300));
@@ -235,7 +249,7 @@
   }
   function view() { let out = view0(); if (out.indexOf('id="ex-body"') < 0) { const k = out.indexOf('</h3>'); const blk = '<div class="card">' + lgHtml() + '</div>'; out = k >= 0 ? out.slice(0, k + 5) + '</div>' + blk + '<div class="card">' + out.slice(k + 5) : blk + out; } return out; }
   function bind() {
-    { const gy = document.getElementById('lg-y'); if (gy) gy.onchange = e => { LG.y = e.target.value; window.__render(); }; const gx = document.getElementById('lg-xl'); if (gx) gx.onclick = lgXl; }
+    { const gy = document.getElementById('lg-y'); if (gy) gy.onchange = e => { LG.y = e.target.value; window.__render(); }; const gx = document.getElementById('lg-xl'); if (gx) gx.onclick = lgXl; const gp = document.getElementById('lg-pick'); if (gp) gp.onchange = e => { if (e.target.value && LG.pick.indexOf(e.target.value) < 0) LG.pick.push(e.target.value); LG.y = ''; window.__render(); }; const ga = document.getElementById('lg-auto'); if (ga) ga.onclick = () => { LG.pick = []; LG.y = ''; window.__render(); }; document.querySelectorAll('[data-lgrm]').forEach(b => b.onclick = () => { LG.pick.splice(+b.dataset.lgrm, 1); LG.y = ''; window.__render(); }); }
     const me = document.getElementById('iv-meth'); if (me) me.onchange = e => { IV.meth = e.target.value; window.__render(); };
     const gs = document.getElementById('iv-gosales'); if (gs) gs.onclick = () => { H().S.tab = 'sales'; window.__render(); };
     const dgb = document.getElementById('iv-dg'); if (dgb) dgb.onclick = () => { IV.dg = !IV.dg; window.__render(); };
