@@ -783,8 +783,9 @@
   // ===== Follow-up report: depreciation by month, prepaid, accrued, custodies (balances that sit unreviewed)
   const FU = { days: 30, terms: 60, asset: '', view: 'det' };
   const isPre = l => /^1/.test(l.code) && !isCust(l) && !isPartner(l) && /مقدم|prepaid|مدفوع مسبق/i.test(l.acct);
-  const isSup = l => /^2211/.test(l.code) || (/^2/.test(l.code) && /مورد|supplier|vendor/i.test(l.acct) && !/مستحق|ضريب/i.test(l.acct));
-  const isCli = l => /^1/.test(l.code) && /عميل|عملاء|ذمم مدينة|customer|receivable/i.test(l.acct) && !/ضريب|vat|مخصص|مجمع|عهد|شريك/i.test(l.acct);
+  const stP = k => { const v = String((window.__STMTST || {})[k] || ''); return v.length >= 4 ? v : ''; };
+  const isSup = l => /^2211/.test(l.code) || (stP('ps') && String(l.code).startsWith(stP('ps')) && !/ضريب|vat|tax|زكاة/i.test(l.acct)) || (/^2/.test(l.code) && /مورد|supplier|vendor/i.test(l.acct) && !/مستحق|ضريب/i.test(l.acct));
+  const isCli = l => /^1/.test(l.code) && !/ضريب|vat|tax|مخصص|مجمع|عهد|شريك/i.test(l.acct) && (/^12041/.test(l.code) || (stP('pc') && String(l.code).startsWith(stP('pc'))) || /عميل|عملاء|ذمم مدينة|customer|receivable/i.test(l.acct));
   const isAccr = l => /^2/.test(l.code) && /مستحق|accrued/i.test(l.acct) && !/ضريب|vat|tax|زكاة/i.test(l.acct);
   const dDiff = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
   const mAdd = (m, k) => { const d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + k, 1)); return d.toISOString().slice(0, 7); };
