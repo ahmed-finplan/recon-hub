@@ -743,4 +743,89 @@
   E.tabs.push(['dep', '📉 جدول الإهلاك']); E.views.dep = viewDp; E.binds.dep = bindDp;
   E.tabs.push(['act', '🧊 ميزانية مصغرة لنشاط']); E.views.act = viewAct; E.binds.act = bindAct;
   E.tabs.push(['notes', '🔎 تقرير الملاحظات']); E.views.notes = viewNotes; E.binds.notes = bindNotes;
+  // ===== Follow-up report: depreciation by month, prepaid, accrued, custodies (balances that sit unreviewed)
+  const FU = { days: 30, terms: 60 };
+  const isPre = l => /^1/.test(l.code) && !isCust(l) && !isPartner(l) && /مقدم|prepaid|مدفوع مسبق/i.test(l.acct);
+  const isSup = l => /^2211/.test(l.code) || (/^2/.test(l.code) && /مورد|supplier|vendor/i.test(l.acct) && !/مستحق|ضريب/i.test(l.acct));
+  const isAccr = l => /^2/.test(l.code) && /مستحق|accrued/i.test(l.acct) && !/ضريب|vat|tax|زكاة/i.test(l.acct);
+  const dDiff = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+  const mAdd = (m, k) => { const d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + k, 1)); return d.toISOString().slice(0, 7); };
+  function fuData(D) {
+    const S = window.__STMT; let A = []; try { A = S.lines().filter(nz); } catch (e) { }
+    const to = D.to || '9999-12-31', from = D.from || '', r2 = v => Math.round(v * 100) / 100, net = l => (l.dr || 0) - (l.cr || 0);
+    const up = A.filter(l => l.date <= to), inP = l => (!from || l.date >= from) && l.date <= to;
+    const grp = (pred, tag) => { const m = {}; up.filter(pred).forEach(l => { const k = l.code + ' - ' + l.acct; const o = m[k] = m[k] || { k, tag, bal: 0, dr: 0, cr: 0, lastDr: '', lastCr: '', n: 0 }; o.bal += net(l); if (inP(l)) { o.dr += l.dr || 0; o.cr += l.cr || 0; o.n++; } if ((l.dr || 0) > 0 && l.date > o.lastDr) o.lastDr = l.date; if ((l.cr || 0) > 0 && l.date > o.lastCr) o.lastCr = l.date; }); return Object.keys(m).map(k => m[k]); };
+    const rows = [], cut = to === '9999-12-31' ? (D.to || '') : to, since = d => d && cut ? dDiff(d, cut) : null;
+    grp(isPre, 'مصروف مقدم').forEach(o => { if (Math.abs(o.bal) < 0.005 && !o.n) return; const bal = r2(o.bal); let st, nt;
+      if (Math.abs(bal) < 0.005) { st = 'سُوّي'; nt = 'الرصيد صفر: اتحمّل بالكامل على المصروف.'; }
+      else if (o.cr <= 0.005) { st = 'لم يُحمَّل'; nt = 'مدفوع مقدمًا ولم يُحمَّل أي جزء منه على المصروف خلال الفترة. راجع هل انقضت مدته وتحتاج قيد تحميل (مدين مصروف / دائن ' + o.k.replace(/^\S+ - /, '') + ').'; }
+      else { st = 'حُمّل جزئيًا'; nt = 'اتحمّل ' + fmt(o.cr) + ' خلال الفترة وباقي ' + fmt(bal) + '. راجع هل الباقي ما زال يخص فترات قادمة.'; }
+      rows.push({ type: 'مصروف مقدم', acct: o.k, bal, dr: r2(o.dr), cr: r2(o.cr), last: o.lastCr, days: since(o.lastCr), st, nt, bad: st !== 'سُوّي' }); });
+    grp(isAccr, 'مصروف مستحق').forEach(o => { const bal = r2(-o.bal); if (Math.abs(bal) < 0.005 && !o.n) return; let st, nt;
+      if (Math.abs(bal) < 0.005) { st = 'سُوّي'; nt = 'الرصيد صفر: المستحق اتسدد.'; }
+      else if (o.dr <= 0.005) { st = 'لم يُراجع'; nt = 'مستحق ' + fmt(bal) + ' ولم يُسدَّد منه شيء خلال الفترة' + (o.lastDr ? ' (آخر سداد ' + o.lastDr + ')' : ' (لا يوجد سداد مسجل)') + '. راجع هل ما زال التزامًا قائمًا أو يحتاج عكس.'; }
+      else { st = 'سُدّد جزئيًا'; nt = 'سُدّد ' + fmt(o.dr) + ' خلال الفترة وباقي ' + fmt(bal) + '. راجع الباقي.'; }
+      rows.push({ type: 'مصروف مستحق', acct: o.k, bal, dr: r2(o.dr), cr: r2(o.cr), last: o.lastDr, days: since(o.lastDr), st, nt, bad: st !== 'سُوّي' }); });
+    grp(isCust, 'عهدة').forEach(o => { const bal = r2(o.bal); if (Math.abs(bal) < 0.005 && !o.n) return; let st, nt; const dd = since(o.lastCr);
+      if (Math.abs(bal) < 0.005) { st = 'سُوّيت'; nt = 'رصيد العهدة صفر.'; }
+      else if (bal < 0) { st = 'رصيد دائن'; nt = 'العهدة رصيدها دائن ' + fmt(-bal) + ' (له). راجع القيد، العهدة عادة رصيدها مدين.'; }
+      else if (!o.lastCr || dd > FU.days) { st = 'لم تُراجع'; nt = 'عليه ' + fmt(bal) + (o.lastCr ? ' وآخر تسوية بتاريخ ' + o.lastCr + ' (قبل ' + dd + ' يوم)' : ' ولا توجد أي تسوية مسجلة') + '. اطلب كشف تسوية العهدة.'; }
+      else { st = 'سُوّيت حديثًا'; nt = 'آخر تسوية ' + o.lastCr + ' (قبل ' + dd + ' يوم) والرصيد المتبقي ' + fmt(bal) + '.'; }
+      rows.push({ type: 'عهدة', acct: o.k, bal, dr: r2(o.dr), cr: r2(o.cr), last: o.lastCr, days: dd, st, nt, bad: st === 'لم تُراجع' || st === 'رصيد دائن' }); });
+    // suppliers: FIFO ageing of unpaid invoices (credits) against payments (debits)
+    const sup = {}; up.filter(isSup).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0).forEach(l => { const k = l.code + ' - ' + l.acct, o = sup[k] = sup[k] || { k, inv: [], pay: 0 }; if ((l.cr || 0) > 0) o.inv.push({ d: l.date, a: l.cr, no: l.no }); if ((l.dr || 0) > 0) o.pay += l.dr; });
+    const supRows = Object.keys(sup).map(k => { const o = sup[k]; let p = o.pay; const open = []; o.inv.forEach(i => { let a = i.a; const t = Math.min(a, p); a -= t; p -= t; if (a > 0.005) open.push({ d: i.d, a, no: i.no }); }); const bal = r2(open.reduce((t, i) => t + i.a, 0) - p), od = open.filter(i => cut && dDiff(i.d, cut) > FU.terms), odA = r2(od.reduce((t, i) => t + i.a, 0)), mx = od.length ? Math.max.apply(null, od.map(i => dDiff(i.d, cut) - FU.terms)) : 0; if (Math.abs(bal) < 0.005 && !open.length) return null;
+      let st, nt; if (bal < -0.005) { st = 'رصيد مدين'; nt = 'دفعنا للمورد أكثر من فواتيره بمبلغ ' + fmt(-bal) + ' (دفعة مقدمة أو خطأ). راجع.'; } else if (odA > 0.005) { st = 'متأخر'; nt = 'عدّت فترة السداد (' + FU.terms + ' يوم) على ' + fmt(odA) + ' من أصل ' + fmt(bal) + '، وأقدم فاتورة مفتوحة بتاريخ ' + od[0].d + ' (تأخير ' + mx + ' يوم). لم نسدد.'; } else { st = 'ضمن المدة'; nt = 'المستحق ' + fmt(bal) + ' ولم تعدّ فترة السداد بعد.'; }
+      return { k, bal, odA, mx, oldest: open.length ? open[0].d : '', st, nt, bad: st !== 'ضمن المدة' }; }).filter(Boolean).sort((a, b) => b.odA - a.odA);
+    // depreciation by month
+    const R = depChecks(D), fix = {}; up.filter(isFix).forEach(l => { const k = l.code + ' - ' + l.acct; fix[k] = (fix[k] || 0) + net(l); });
+    const fixT = r2(Object.keys(fix).reduce((t, k) => t + Math.max(0, fix[k]), 0)), monthly = r2(Object.keys(fix).reduce((t, k) => t + Math.max(0, fix[k]) / (lifeOf(k) * 12), 0));
+    const m0 = (D.from || '').slice(0, 7), m1 = (D.to || '').slice(0, 7), dm = {}, am = {};
+    A.filter(l => inP(l) && isDepE(l)).forEach(l => { const m = l.date.slice(0, 7); dm[m] = (dm[m] || 0) + net(l); });
+    A.filter(l => inP(l) && isAcc(l)).forEach(l => { const m = l.date.slice(0, 7); am[m] = (am[m] || 0) + (l.cr || 0) - (l.dr || 0); });
+    const months = []; if (m0 && m1) for (let m = m0, i = 0; m <= m1 && i < 120; m = mAdd(m, 1), i++) months.push(m);
+    const dep = months.map(m => { const e = r2(dm[m] || 0), a = r2(am[m] || 0), ok = e > 0.005 || a > 0.005; return { m, exp: e, acc: a, ok, expect: monthly }; });
+    const depTot = r2(dep.reduce((t, x) => t + x.exp, 0)), expTot = r2(monthly * months.length), miss = dep.filter(x => !x.ok).map(x => x.m);
+    let dnote = '';
+    if (fixT <= 0.005) dnote = 'لا توجد أصول ثابتة في الدفتر المحمّل حتى نهاية الفترة، فلا إهلاك مطلوب.';
+    else if (!dep.some(x => x.ok)) dnote = 'تنبيه: سجّل الإهلاك (الأداة لا تسجله). لم يُسجَّل أي إهلاك في أي شهر من الفترة. المتوقع بالقسط الثابت ' + fmt(monthly) + ' شهريًا (إجمالي ' + fmt(expTot) + ' عن ' + months.length + ' شهر).';
+    else if (miss.length) dnote = 'تنبيه: سجّل إهلاك الأشهر الناقصة (الأداة لا تسجله). الإهلاك مسجل في ' + dep.filter(x => x.ok).map(x => x.m).join('، ') + ' ولم يُسجَّل في ' + miss.length + ' شهر (' + miss.slice(0, 6).join('، ') + (miss.length > 6 ? ' …' : '') + '). المسجل ' + fmt(depTot) + ' مقابل متوقع ' + fmt(expTot) + '. إن كان الإهلاك يُسجَّل دفعة واحدة (أول السنة أو شهر معين) فتأكد أن مجموعه يغطي الفترة كلها.';
+    else dnote = 'الإهلاك مسجل في كل شهور الفترة. المسجل ' + fmt(depTot) + ' مقابل متوقع تقريبي ' + fmt(expTot) + (Math.abs(depTot - expTot) > Math.max(1, expTot * 0.1) ? ' (فرق ' + fmt(depTot - expTot) + '، راجع الأعمار أو الإضافات)' : '') + '.';
+    const how = 'طريقة الحساب: قسط ثابت = تكلفة كل أصل ÷ (العمر بالسنوات × 12) لكل شهر، بدون قيمة متبقية. الأعمار المفترضة: سيارات 5، أجهزة 4، أثاث 10، مباني 33، غيرها 10 سنوات. تقدير للمراجعة وليس قيدًا مسجلًا.';
+    const bad = rows.filter(x => x.bad).length + supRows.filter(x => x.bad).length + (fixT > 0.005 && (miss.length || !dep.some(x => x.ok)) ? 1 : 0);
+    return { rows, sup: supRows, dep, fixT, monthly, depTot, expTot, miss, dnote, how, bad, from: D.from, to: D.to, prop: R.prop };
+  }
+  function fuHtml(D, ui) {
+    const F2 = fuData(D), cls = { 'سُوّي': '#0b6e4f', 'سُوّيت': '#0b6e4f', 'سُوّيت حديثًا': '#0b6e4f' };
+    let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('المتابعة والملاحظات والمشاكل', 'Follow-up, notes and issues') + '</h1><div style="font-size:12px;color:#555;margin-bottom:6px">' + T('الفترة: من ', 'Period: ') + esc(D.from) + T(' إلى ', ' to ') + esc(D.to) + '</div>';
+    h += '<div style="background:#f1f5f9;border-radius:8px;padding:10px;font-size:13px;line-height:1.9;margin:8px 0"><b>' + T('بالكلام العادي: ', 'In plain words: ') + '</b>' + T('هذا التقرير يجمع الأرصدة اللي بتفضل مفتوحة بدون متابعة: الإهلاك، المصروفات المقدمة، المستحقة، والعهد. فيه ' + F2.bad + ' بند يحتاج مراجعة. كل صف يوضح الرصيد من أين جاء (حركة الفترة وآخر حركة تسوية) وماذا تفعل.', 'Balances that stay open without follow-up: depreciation, prepaid, accrued and custodies. ' + F2.bad + ' item(s) need review.') + '</div>';
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('بنود تحتاج مراجعة', 'Items to review'), F2.bad, F2.bad ? '#c2185b' : '#0b6e4f') + card(T('مصروفات مقدمة', 'Prepaid'), F2.rows.filter(x => x.type === 'مصروف مقدم').length, '#1f77b4') + card(T('مصروفات مستحقة', 'Accrued'), F2.rows.filter(x => x.type === 'مصروف مستحق').length, '#ff7f0e') + card(T('عهد', 'Custodies'), F2.rows.filter(x => x.type === 'عهدة').length, '#7f7f7f') + '</div>';
+    h += sec(T('١. الإهلاك شهرًا بشهر', '1. Depreciation by month'), '<p style="font-size:13px;line-height:1.8;margin:0 0 6px;color:' + (F2.miss.length || (F2.fixT > 0.005 && !F2.dep.some(x => x.ok)) ? '#c2185b' : '#0b6e4f') + ';font-weight:700">' + esc(F2.dnote) + '</p>' + (F2.dep.length && F2.fixT > 0.005 ? tbl([T('الشهر', 'Month'), T('مصروف إهلاك مسجل', 'Recorded expense'), T('زيادة مجمع الإهلاك', 'Accumulated increase'), T('المتوقع شهريًا', 'Expected monthly'), T('الحالة', 'Status')], F2.dep.map(x => [x.m, fmt(x.exp), fmt(x.acc), fmt(x.expect), x.ok ? '<b style="color:#0b6e4f">' + T('سُجّل', 'Recorded') + '</b>' : '<b style="color:#c2185b">' + T('لم يُسجَّل', 'Missing') + '</b>'])) : '') + '<div style="font-size:11px;color:#555;margin-top:6px;line-height:1.7">' + esc(F2.how) + '</div>');
+    const grpT = [['مصروف مقدم', '٢. المصروفات المقدمة', '2. Prepaid expenses'], ['مصروف مستحق', '٣. المصروفات المستحقة', '3. Accrued expenses'], ['عهدة', '٤. العهد', '4. Custodies']];
+    grpT.forEach(g => { const rs = F2.rows.filter(x => x.type === g[0]); h += sec(T(g[1], g[2]), rs.length ? tbl([T('الحساب', 'Account'), T('الرصيد في نهاية الفترة', 'Closing balance'), T('مدين الفترة', 'Period debit'), T('دائن الفترة', 'Period credit'), T('آخر تسوية/حركة', 'Last settlement'), T('أيام منذ آخر حركة', 'Days since'), T('الحالة', 'Status'), T('الملاحظة', 'Note')], rs.map(x => [esc(x.acct), fmt(x.bal), fmt(x.dr), fmt(x.cr), x.last || '-', x.days === null ? '-' : x.days, '<b style="color:' + (cls[x.st] || (x.bad ? '#c2185b' : '#ff7f0e')) + '">' + esc(x.st) + '</b>', esc(x.nt)])) : '<p style="font-size:13px;color:#555;margin:0">' + T('لا توجد حسابات من هذا النوع في الدفتر المحمّل.', 'No accounts of this type in the loaded ledger.') + '</p>'); });
+    h += sec(T('٥. الموردون المتأخرون عن فترة السداد', '5. Suppliers past payment terms'), F2.sup.length ? tbl([T('المورد', 'Supplier'), T('الرصيد المستحق', 'Balance due'), T('المتأخر عن المدة', 'Overdue'), T('أقدم فاتورة مفتوحة', 'Oldest open invoice'), T('أيام التأخير', 'Days late'), T('الحالة', 'Status'), T('الملاحظة', 'Note')], F2.sup.map(x => [esc(x.k), fmt(x.bal), fmt(x.odA), x.oldest || '-', x.mx || '-', '<b style="color:' + (x.bad ? '#c2185b' : '#0b6e4f') + '">' + esc(x.st) + '</b>', esc(x.nt)])) : '<p style="font-size:13px;color:#555;margin:0">' + T('لا توجد أرصدة موردين في الدفتر المحمّل.', 'No supplier balances in the loaded ledger.') + '</p>');
+    h += '<div style="font-size:11px;color:#555;line-height:1.7;margin-top:8px">' + T('الفحص يعتمد على أسماء الحسابات وحركة الدفتر المحمّل (الأرصدة تراكمية حتى نهاية الفترة). تنبيهات للمراجعة وليست أخطاء مؤكدة. العهدة تُعتبر "لم تُراجع" إذا مرّ أكثر من ' + FU.days + ' يومًا على آخر تسوية.', 'Based on account names and the loaded ledger. Review flags, not confirmed errors.') + '</div>';
+    return h + foot() + '</div>';
+  }
+  function fuXl(D) {
+    const F2 = fuData(D), by = ['إعداد: أحمد المغازي ومحمد اللواتي'], co = CO() ? [['الشركة: ' + CO()]] : [];
+    const a = [['المتابعة والملاحظات والمشاكل'], ['من', D.from, 'إلى', D.to], [], ['النوع', 'الحساب', 'الرصيد في نهاية الفترة', 'مدين الفترة', 'دائن الفترة', 'آخر تسوية/حركة', 'أيام منذ آخر حركة', 'الحالة', 'الملاحظة']];
+    F2.rows.forEach(x => a.push([x.type, x.acct, x.bal, x.dr, x.cr, x.last || '', x.days === null ? '' : x.days, x.st, x.nt])); a.push([], ['الموردون المتأخرون', 'الرصيد المستحق', 'المتأخر عن المدة', 'أقدم فاتورة', 'أيام التأخير', 'الحالة', 'الملاحظة']); F2.sup.forEach(x => a.push([x.k, x.bal, x.odA, x.oldest, x.mx, x.st, x.nt])); a.push([], ['الإهلاك', F2.dnote], ['طريقة الحساب', F2.how], [], by, ...co);
+    const d = [['الإهلاك شهرًا بشهر'], ['الشهر', 'مصروف إهلاك مسجل', 'زيادة مجمع الإهلاك', 'المتوقع شهريًا', 'الحالة']]; F2.dep.forEach(x => d.push([x.m, x.exp, x.acc, x.expect, x.ok ? 'سُجّل' : 'لم يُسجَّل'])); d.push([], ['ملاحظة', F2.dnote], [], by, ...co);
+    const wb = XLSX.utils.book_new(), w1 = XLSX.utils.aoa_to_sheet(a), w2 = XLSX.utils.aoa_to_sheet(d); w1['!cols'] = [14, 40, 18, 14, 14, 14, 12, 14, 80].map(x => ({ wch: x })); w2['!cols'] = [12, 18, 18, 16, 14].map(x => ({ wch: x }));
+    XLSX.utils.book_append_sheet(wb, w1, 'FollowUp'); XLSX.utils.book_append_sheet(wb, w2, 'Depreciation'); wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' };
+    (window.__xlsave ? window.__xlsave(wb, 'follow-up.xlsx') : XLSX.writeFile(wb, 'follow-up.xlsx'));
+  }
+  function viewFu() {
+    const D = data(); if (!D) return '<div class="card"><h3>' + T('المتابعة والملاحظات والمشاكل', 'Follow-up and issues') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
+    return '<div class="card">' + periodBar() + '<div class="row"><label>' + T('فترة سداد الموردين (يوم)', 'Supplier terms (days)') + '<input type="number" id="fu-t" min="1" value="' + FU.terms + '" style="min-width:80px"></label> <label>' + T('تنبيه العهدة بعد (يوم من آخر تسوية)', 'Flag custody after (days)') + '<input type="number" id="fu-d" min="1" value="' + FU.days + '" style="min-width:80px"></label> <button class="btn" id="fu-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="fu-xl">⬇ Excel</button></div></div><div class="card" id="ex-body">' + fuHtml(D) + '</div>';
+  }
+  function bindFu() {
+    bindPeriod(); const d = document.getElementById('fu-d'); if (d) d.onchange = () => { FU.days = Math.max(1, +d.value || 30); window.__render(); };
+    const tt = document.getElementById('fu-t'); if (tt) tt.onchange = () => { FU.terms = Math.max(1, +tt.value || 60); window.__render(); };
+    const p = document.getElementById('fu-pdf'); if (p) p.onclick = () => { const D = data(); if (D) printNow(fuHtml(D)); };
+    const x = document.getElementById('fu-xl'); if (x) x.onclick = () => { const D = data(); if (D) fuXl(D); };
+  }
+  window.__FU = { data: () => { const D = data(); return D && fuData(D); }, html: () => { const D = data(); return D && fuHtml(D); } };
+  E.tabs.push(['fu', '📌 المتابعة والملاحظات والمشاكل']); E.views.fu = viewFu; E.binds.fu = bindFu;
 })();
