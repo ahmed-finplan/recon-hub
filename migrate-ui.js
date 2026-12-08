@@ -74,6 +74,7 @@
     if (!forPrint) h += '<datalist id="mg-dl">' + ['NEW', 'SKIP'].map(x => '<option value="' + x + '">').join('') + (B.T0 && B.T0.list ? B.T0.list.map(t => '<option value="' + esc(t.code) + '" label="' + esc(t.name) + '">').join('') : '') + '</datalist>';
     h += sec(T('٣. الميزان بعد الربط (حساب الهدف: مدين ودائن ومن أي حسابات)', '3. Target trial balance'), tbl([T('كود الهدف', 'Target code'), T('الاسم', 'Name'), T('مدين', 'Dr'), T('دائن', 'Cr'), T('الصافي', 'Net'), T('من حسابات المصدر', 'From source')], B.tgl.slice(0, forPrint ? 400 : 150).map(t => [esc(t.code) + (t.isNew ? ' <b style="color:#b45309">' + T('جديد', 'new') + '</b>' : ''), esc(t.name), fmt(t.dr), fmt(t.cr), fmt(t.net), esc(t.from.slice(0, 4).join(' ، ') + (t.from.length > 4 ? ' ... (+' + (t.from.length - 4) + ')' : ''))])));
     if (B.unb.length) h += sec(T('٤. قيود غير متوازنة في المصدر', '4. Unbalanced source entries'), tbl([T('رقم القيد', 'No.'), T('التاريخ', 'Date'), T('الفرق (مدين - دائن)', 'Diff')], B.unb.slice(0, 50).map(u => [esc(u.no), u.date, fmt(u.d)])) + box(T('القيد غير المتوازن بيترفض عادة في برامج الهدف. لازم يتصلح في المصدر قبل الترحيل.', 'Unbalanced entries are usually rejected by targets.'), '#fff8e1'));
+    if (window.__MIGX) { try { h += window.__MIGX.html(B, forPrint); } catch (e) { h += box('تعذر قراءة باقي الأنواع: ' + esc(e.message), '#fee2e2'); } }
     h += box('<b>' + T('مهم: ', 'Important: ') + '</b>' + T('النسخة دي بتجهّز الملفات وتطابق الأرصدة فقط، وما بتكتبش في أي برنامج. صيغة استيراد قيود قيود (Qoyod) نفسها ما اتأكدتش منها بعد، فالملف المُصدَّر عام (حساب، تاريخ، بيان، مدين، دائن) ويحتاج مطابقة مع قالب الاستيراد أو واجهة الـ API قبل الرفع. العملاء والموردين ملف منفصل. أي رفع فعلي يحتاج موافقتك الصريحة وبيتعمل مسودة.', 'Export only. Target import format not verified.'), '#eef6ff');
     return h + '<div style="font-size:11px;color:#555;margin-top:10px">' + esc('إعداد: أحمد المغازي ومحمد اللواتي') + (CO() ? '<br>' + esc('الشركة: ' + CO()) : '') + '</div></div>';
   }
@@ -92,7 +93,7 @@
     add('Journal', J.concat(by));
     // customers / suppliers from loaded files
     const cs = [['النوع', 'الكود', 'الاسم', 'الرقم الضريبي', 'الهاتف']]; cands().forEach(([i, d]) => { const kind = /client|عميل|عملاء/i.test(d.name || '') ? 'عميل' : /supplier|مورد/i.test(d.name || '') ? 'مورد' : null; if (!kind) return; const hx = re => d.headers.findIndex(h => re.test(norm(h))); const ic = hx(/^(الكود|code|Client\.client_number|Supplier\.supplier_number)$/i), inm = hx(/^(الاسم|name|Client\.business_name|Supplier\.business_name)$/i), it = hx(/^(الرقم الضريبي|tax)/i), ip = hx(/^(الهاتف|جوال|Client\.phone1|Supplier\.phone1)$/i); d.rows.forEach(r => cs.push([kind, ic >= 0 ? norm(r[ic]) : '', inm >= 0 ? norm(r[inm]) : '', it >= 0 ? norm(r[it]) : '', ip >= 0 ? norm(r[ip]) : ''])); });
-    add('Parties', cs.concat(by));
+    if (window.__MIGX) { try { window.__MIGX.sheets(B).forEach(x => add(x[0], x[1].concat(by))); } catch (e) { } } else add('Parties', cs.concat(by));
     wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' };
     (window.__xlsave ? window.__xlsave(wb, 'migration.xlsx') : XLSX.writeFile(wb, 'migration.xlsx'));
   }
