@@ -82,3 +82,15 @@ body.menu-open #ai-keybar{padding-inline-start:266px!important}@media(max-width:
 @media(max-width:700px){.vatbox input{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box!important}.vatbox td.n{overflow:hidden!important}}
 .scrollhint{font-size:12px;color:#7a4b00;background:#fff4d6;border:1px solid #e6c36a;border-radius:6px;padding:4px 8px;margin:4px 0}
 @media print{.scrollhint{display:none!important}}
+/* print / PDF: fit to page width, wrap text, never clip wide tables */
+#printroot{direction:rtl;overflow:visible}
+#printroot .rp,#printroot .rp>div{max-width:100%}
+#printroot table{width:100%!important;max-width:100%;table-layout:auto;border-collapse:collapse}
+#printroot th,#printroot td{white-space:normal!important;word-break:normal;overflow-wrap:break-word;font-size:10px!important;padding:4px 5px!important;vertical-align:top;text-align:start}
+#printroot tr{page-break-inside:avoid;break-inside:avoid}
+#printroot thead{display:table-header-group}
+#printroot div{page-break-inside:auto!important;break-inside:auto!important}
+#printroot h1,#printroot h2,#printroot h3,#printroot h4{page-break-after:avoid;break-after:avoid}
+#printroot img{max-width:100%}
+@media print{#printroot td:nth-child(n),#printroot th:nth-child(n){min-width:0}}
+#printroot div{overflow:visible!important}
