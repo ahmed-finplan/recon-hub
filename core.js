@@ -188,7 +188,7 @@
     // pass 1: same amount + same reference
     bank.forEach((b, bi) => {
       if (bm[bi] >= 0 || !b.ref) return;
-      const c = (byAmt.get(key(b.amt)) || []).filter(j => lm[j] < 0 && (refMatch(b.ref, led[j].ref) || refMatch(b.ref, led[j].desc)) && days(b.date, led[j].date) <= 45);
+      const c = (byAmt.get(key(b.amt)) || []).filter(j => lm[j] < 0 && (refMatch(b.ref, led[j].ref) || refMatch(b.ref, led[j].desc)) && days(b.date, led[j].date) <= Math.max(45, o.tolDays));
       if (c.length) { c.sort((x, y) => days(b.date, led[x].date) - days(b.date, led[y].date)); add([bi], [c[0]], 'مبلغ + مرجع'); }
     });
     // pass 2: same amount, date within tolerance
@@ -209,7 +209,7 @@
           const l = led[j]; const d = Math.abs(Math.round(l.amt * 100) - Math.round(b.amt * 100)) / 100;
           if (d <= o.tolAmt + 1e-9 && d < bd) { bd = d; best = j; }
         }));
-        if (best >= 0) add([bi], [best], 'فرق مبلغ بسيط');
+        if (best >= 0) add([bi], [best], 'فرق كسور');
       });
     }
     // pass 4: one bank line = two ledger lines, or two bank lines = one ledger line
@@ -231,6 +231,7 @@
         }
       });
     }
+    matches.forEach(m => { if (m.bank.length === 1 && m.led.length === 1 && (m.type === 'مبلغ + تاريخ' || m.type === 'مبلغ + مرجع')) { const lag = days(bank[m.bank[0]].date, led[m.led[0]].date); if (lag > 0) { m.timing = true; m.lag = lag; m.type = m.type === 'مبلغ + مرجع' ? 'فرق توقيت (بنفس المرجع)' : 'فرق توقيت'; } } });
     const bankOnly = bank.map((b, i) => i).filter(i => bm[i] < 0);
     const ledOnly = led.map((l, i) => i).filter(i => lm[i] < 0);
     const sum = (arr, ix) => r2(ix.reduce((s, i) => s + arr[i].amt, 0));
@@ -241,9 +242,17 @@
       bankOnlyCount: bankOnly.length, ledOnlyCount: ledOnly.length,
       bankOnlyTotal: sum(bank, bankOnly), ledOnlyTotal: sum(led, ledOnly)
     };
+    { const tm = matches.filter(m => m.timing), am = matches.filter(m => m.type === 'فرق كسور'), em = matches.filter(m => !m.timing && m.type !== 'فرق كسور');
+      const sb = (ms, a, k) => r2(ms.reduce((t, m) => t + m[k].reduce((u, i) => u + a[i].amt, 0), 0));
+      summary.exactCount = em.length; summary.exactBank = sb(em, bank, 'bank'); summary.exactLed = sb(em, led, 'led');
+      summary.timingCount = tm.length; summary.timingBank = sb(tm, bank, 'bank'); summary.timingLed = sb(tm, led, 'led');
+      summary.fracCount = am.length; summary.fracBank = sb(am, bank, 'bank'); summary.fracLed = sb(am, led, 'led'); summary.amtDiff = r2(summary.fracBank - summary.fracLed);
+      summary.checkBank = r2(summary.exactBank + summary.timingBank + summary.fracBank + summary.bankOnlyTotal - summary.bankTotal);
+      summary.checkLed = r2(summary.exactLed + summary.timingLed + summary.fracLed + summary.ledOnlyTotal - summary.ledTotal); }
     summary.diff = r2(summary.bankTotal - summary.ledTotal);
     summary.explained = r2(summary.bankOnlyTotal - summary.ledOnlyTotal);
     summary.unexplained = r2(summary.diff - summary.explained);
+    summary.remaining = r2(summary.unexplained - summary.amtDiff);
     return { matches, bm, lm, bankOnly, ledOnly, summary };
   }
   function dupes(recs) {
