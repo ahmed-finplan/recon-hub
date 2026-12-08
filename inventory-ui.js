@@ -202,7 +202,10 @@
   // ===== Suppliers report (own tab): top seller + its cost, top supplier, price per item per supplier, comparison
   function glSup() {
     const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { return null; } if (!L || !L.length) return null;
-    const m = {}; L.forEach(l => { if (!/^2/.test(String(l.code)) || !/مورد|موردين|supplier|vendor|دائنون/i.test(l.acct) || /ضريب|vat|مستحق/i.test(l.acct)) return; const k = l.code + ' - ' + l.acct, o = m[k] = m[k] || { k, cr: 0, dr: 0, n: 0, last: '' }; o.cr += +l.cr || 0; o.dr += +l.dr || 0; o.n++; if ((+l.cr || 0) > 0 && l.date > o.last) o.last = l.date; });
+    let ps = ''; try { if (window.__JSTCOA) window.__JSTCOA(); ps = String((window.__STMTST || {}).ps || ''); } catch (e) { }
+    const sn = new Set(); (H().S.ds || []).forEach(d => { if (!d || !d.headers) return; const i = d.headers.findIndex(h => /^Supplier\.(business_name)$/i.test(norm(h))), j = d.headers.findIndex(h => /^(الاسم|name)$/i.test(norm(h))), k = d.headers.findIndex(h => /^Supplier\.id$/i.test(norm(h))); if (k < 0) return; const c = i >= 0 ? i : j; if (c >= 0) d.rows.forEach(r => { const v = norm(r[c]); if (v) sn.add(v); }); });
+    const isSup = l => { const c = String(l.code), a = String(l.acct || ''); if (/ضريب|vat|مستحق/i.test(a)) return false; if (ps.length >= 3 && c.indexOf(ps) === 0 && c !== ps) return true; if (sn.has(norm(a))) return true; return /^2/.test(c) && /مورد|موردين|supplier|vendor|دائنون/i.test(a); };
+    const m = {}; L.forEach(l => { if (!isSup(l)) return; const k = l.code + ' - ' + l.acct, o = m[k] = m[k] || { k, cr: 0, dr: 0, n: 0, last: '' }; o.cr += +l.cr || 0; o.dr += +l.dr || 0; o.n++; if ((+l.cr || 0) > 0 && l.date > o.last) o.last = l.date; });
     const rows = Object.keys(m).map(k => m[k]).sort((a, b) => b.cr - a.cr); return rows.length ? rows : null;
   }
   function supHtml() {
