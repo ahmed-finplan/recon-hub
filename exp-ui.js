@@ -421,7 +421,7 @@
     const sm = [['ميزانية مصغرة لنشاط: ' + ((ACT.cc || '').split('|').join('، ') + ' ' + (ACT.kw || '')).trim()], ['من', D.from, 'إلى', D.to], [], ['النوع', 'مدين', 'دائن', 'الصافي (مدين − دائن)']]; ['إيراد', 'مصروف', 'نقد/بنك', 'أصل', 'مجمع إهلاك', 'التزام', 'ملكية', 'شريك', 'مدير', 'عهدة', 'أخرى'].forEach(r => { const i = sm.length + 1; sm.push([r, FM('SUMIFS(' + RG('H') + ',' + RG('E') + ',A' + i + ')', R.roles[r].dr), FM('SUMIFS(' + RG('I') + ',' + RG('E') + ',A' + i + ')', R.roles[r].cr), FM('B' + i + '-C' + i, R.roles[r].dr - R.roles[r].cr)]); });
     sm.push(['الإجمالي', FM('SUM(B5:B15)', R.dr), FM('SUM(C5:C15)', R.cr), FM('B16-C16', R.dr - R.cr)], [], ['صافي النشاط (إيراد − مصروف لأسطر النشاط)', FM('SUMIFS(' + RG('I') + ',' + RG('E') + ',"إيراد",' + RG('J') + ',"نعم")-SUMIFS(' + RG('H') + ',' + RG('E') + ',"إيراد",' + RG('J') + ',"نعم")-(SUMIFS(' + RG('H') + ',' + RG('E') + ',"مصروف",' + RG('J') + ',"نعم")-SUMIFS(' + RG('I') + ',' + RG('E') + ',"مصروف",' + RG('J') + ',"نعم"))', R.rev - R.exp)], [], ['إعداد: أحمد المغازي ومحمد اللواتي'], ...(CO() ? [['الشركة: ' + CO()]] : []));
     const wb = XLSX.utils.book_new(), w1 = XLSX.utils.aoa_to_sheet(sm), w2 = XLSX.utils.aoa_to_sheet(rows); w1['!cols'] = [40, 16, 16, 20].map(x => ({ wch: x })); w2['!cols'] = [12, 10, 12, 34, 12, 40, 22, 14, 14, 12].map(x => ({ wch: x }));
-    XLSX.utils.book_append_sheet(wb, w1, 'Summary'); XLSX.utils.book_append_sheet(wb, w2, 'Lines'); wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' };
+    XLSX.utils.book_append_sheet(wb, w1, 'Summary'); XLSX.utils.book_append_sheet(wb, w2, 'Lines'); { const A = attEntries(D); if (A.mode !== 'none') { const at = [['قيود بلا مرفقات'], ['من', D.from, 'إلى', D.to], [], ['رقم القيد', 'التاريخ', 'البيان', 'إجمالي المدين', 'عدد الأسطر', 'مصدر القيد']]; A.rows.forEach(r => at.push([r.no, r.date, r.ds, r.amt, r.n, r.src || 'يدوي'])); at.push([], ['إعداد: أحمد المغازي ومحمد اللواتي']); if (CO()) at.push(['الشركة: ' + CO()]); const wa = XLSX.utils.aoa_to_sheet(at); wa['!cols'] = [14, 12, 44, 14, 10, 16].map(x => ({ wch: x })); XLSX.utils.book_append_sheet(wb, wa, 'NoAttachments'); } } wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Application: 'Microsoft Excel' };
     const RN = ['إيراد', 'مصروف', 'نقد/بنك', 'أصل', 'مجمع إهلاك', 'التزام', 'ملكية', 'شريك', 'مدير', 'عهدة', 'أخرى'], charts = [
       { type: 'col', title: 'الصافي حسب النوع (مدين − دائن)', name: 'الصافي', cat: 'Summary!$A$5:$A$15', val: 'Summary!$D$5:$D$15', cats: RN, vals: RN.map(r => R.roles[r].dr - R.roles[r].cr), anchor: [5, 2, 13, 19] },
       { type: 'col', title: 'إجمالي المدين حسب النوع', name: 'مدين', cat: 'Summary!$A$5:$A$15', val: 'Summary!$B$5:$B$15', cats: RN, vals: RN.map(r => R.roles[r].dr), anchor: [5, 20, 13, 37] }];
@@ -481,11 +481,46 @@
   }
   const expl = g => T('محتمل: نفس الحساب والمبلغ والطرف ظهر ' + g.n + ' مرات؛ لو كانت مكررة فالمبلغ الزايد ' + fmt(g.stake) + '؛ راجع القيد الأصلي.', 'Possible: same account, amount and side shown ' + g.n + ' times; if repeated, the excess is ' + fmt(g.stake) + '; check the original entry.');
   const legend = () => '<div style="border:1px solid #c7d2fe;background:#f5f7ff;border-radius:8px;padding:8px 12px;margin:10px 0;font-size:12px;line-height:1.8"><b>' + T('شرح سريع', 'Quick legend') + '</b><br>' + T('<b>عدد مرات الظهور</b>: كم مرة ظهر نفس السطر (نفس الحساب والمبلغ والطرف). <b>المبلغ اللي ممكن يكون زايد</b>: لو السطور دي تكرار بالغلط فده المبلغ الزايد = المبلغ × (عدد المرات − 1). <b>رأي المراجع</b>: خلاصة بتقارن القيد والمرجع وملف الفواتير المرفوع (لو موجود) وتقول الأرجح تكرار ولا عمليات حقيقية. <b>أ / ب / ج</b>: ثلاث درجات تشابه من الأقوى للأضعف. كل ده احتمال وليس خطأ مؤكدًا، ممكن السطرين حقيقيين، راجع القيد الأصلي.', '<b>Times shown</b>: how many times the same line (same account, amount, side) appears. <b>Possibly excess amount</b>: if the lines are an accidental repeat, the excess = amount × (times − 1). <b>A / B / C</b>: three similarity levels, strongest to weakest. All of this is a possibility, not a confirmed error; both lines may be genuine.') + '</div>';
+
+  // ---- entries with no attachment: uses an attachments column when the journal file has one, and/or a list of entry numbers that do have attachments
+  const ATT = { list: null, hideAuto: false };
+  try { const q = JSON.parse(localStorage.getItem('rh-attlist') || 'null'); if (Array.isArray(q)) ATT.list = q; } catch (e) { }
+  const attSave = () => { try { if (ATT.list) localStorage.setItem('rh-attlist', JSON.stringify(ATT.list)); else localStorage.removeItem('rh-attlist'); } catch (e) { } };
+  function attEntries(D) {
+    const ent = {}, order = []; (D.L || []).forEach(l => { if (!ent[l.ek]) { ent[l.ek] = []; order.push(l.ek); } ent[l.ek].push(l); });
+    const hasCol = (D.L || []).some(l => l.att !== undefined), lst = ATT.list && ATT.list.length ? new Set(ATT.list.map(String)) : null;
+    if (!hasCol && !lst) return { mode: 'none', hasCol };
+    const rows = []; let withAtt = 0, hid = 0;
+    order.forEach(k => { const es = ent[k], no = es[0].no || '', lab = no || ('سطر ' + es[0].row); let has = false; if (hasCol) has = es.some(l => l.att > 0); if (!has && lst && no && lst.has(String(no))) has = true; if (has) { withAtt++; return; }
+      const auto = es.some(l => l.src); if (ATT.hideAuto && auto) { hid++; return; }
+      rows.push({ no: lab, date: es[0].date, ds: (es.find(l => l.ds) || {}).ds || '', amt: Math.round(es.reduce((t, l) => t + (l.dr || 0), 0) * 100) / 100, n: es.length, src: (es.find(l => l.src) || {}).src || '', auto }); });
+    rows.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.no).localeCompare(String(b.no), undefined, { numeric: true }));
+    return { mode: hasCol && lst ? 'both' : hasCol ? 'col' : 'list', rows, total: order.length, withAtt, hid, hasCol };
+  }
+  function attSection(D) {
+    const A = attEntries(D); if (A.mode === 'none') return '';
+    const srcTxt = A.mode === 'col' ? T('المصدر: عمود المرفقات في ملف القيود.', 'Source: the attachments column in the journal file.') : A.mode === 'list' ? T('المصدر: قائمة أرقام القيود اللي لها مرفقات والتي أدخلتها (الملف نفسه لا يحمل معلومة المرفقات). القيد الغايب عن القائمة يُعد بلا مرفق، فتأكد إن القائمة كاملة.', 'Source: the list of entry numbers with attachments that you supplied (the file itself carries no attachment data). An entry missing from the list counts as having none, so make sure the list is complete.') : T('المصدر: عمود المرفقات في الملف، مع قائمة أرقام القيود التي أدخلتها.', 'Source: the file attachments column plus the list you supplied.');
+    let b = '<div style="font-size:12px;color:#555;margin-bottom:6px">' + srcTxt + '</div><div style="display:flex;gap:10px;flex-wrap:wrap;margin:8px 0">' + card(T('عدد القيود في الفترة', 'Entries in period'), A.total, '#1f77b4') + card(T('لها مرفقات', 'With attachments'), A.withAtt, '#2ca02c') + card(T('بلا مرفقات', 'Without attachments'), A.rows.length + A.hid, '#c2185b') + '</div>';
+    if (A.hid) b += '<div style="font-size:12px;color:#555;margin-bottom:6px">' + T(A.hid + ' قيد ناتج تلقائيًا من مستند مصدر (فاتورة...) مُخفى من القائمة.', A.hid + ' auto-generated entries (from a source document) are hidden from the list.') + '</div>';
+    b += A.rows.length ? tbl([T('رقم القيد', 'Entry no.'), T('التاريخ', 'Date'), T('البيان', 'Narration'), T('إجمالي المدين', 'Total debit'), T('عدد الأسطر', 'Lines'), T('مصدر القيد', 'Source')], A.rows.map(r => [esc(r.no), esc(r.date), esc(r.ds), fmt(r.amt), r.n, esc(r.src ? (r.src + (r.auto ? '' : '')) : T('يدوي', 'Manual'))])) : '<p style="color:#0b6e4f;font-weight:700">' + T('كل القيود في الفترة لها مرفقات.', 'Every entry in the period has an attachment.') + '</p>';
+    return sec(T('قيود بلا مرفقات (للمراجعة)', 'Entries without attachments (for review)'), b);
+  }
+  function attControls(D) {
+    const A = attEntries(D); const st = A.hasCol ? T('✓ الملف يحمل عمود مرفقات، والتحليل تلقائي.', '✓ The file has an attachments column; the analysis is automatic.') : T('الملف لا يحمل معلومة المرفقات (دفترة لا تعرضها في تصدير القيود). الصق هنا أرقام القيود اللي لها مرفقات، وأنا أطلّع القيود الباقية.', 'The file carries no attachment data. Paste the entry numbers that do have attachments and the rest are listed.');
+    return '<div class="card" data-noflt="1"><h3>' + T('📎 تحليل المرفقات', '📎 Attachments check') + '</h3><div class="hint">' + st + '</div><div class="row"><textarea id="att-txt" rows="3" style="flex:1;min-width:220px" placeholder="' + T('أرقام القيود اللي لها مرفقات: مفصولة بمسافة أو فاصلة أو سطر جديد', 'Entry numbers that have attachments: separated by space, comma or new line') + '">' + esc((ATT.list || []).join(' ')) + '</textarea></div><div class="row"><button class="btn" id="att-go">' + T('حلّل', 'Analyse') + '</button><label class="btn" style="cursor:pointer">' + T('⬆ رفع قائمة (Excel / CSV)', '⬆ Upload list (Excel / CSV)') + '<input type="file" id="att-up" accept=".xlsx,.xls,.csv,.txt" style="display:none"></label><label style="font-size:13px"><input type="checkbox" id="att-auto"' + (ATT.hideAuto ? ' checked' : '') + '> ' + T('أخفِ القيود الناتجة تلقائيًا من فواتير ومستندات', 'Hide entries generated automatically from invoices and documents') + '</label><button class="btn" id="att-clr">' + T('مسح القائمة', 'Clear list') + '</button></div></div>';
+  }
+  function attBind() {
+    const g = document.getElementById('att-go'); if (g) g.onclick = () => { const t = document.getElementById('att-txt').value; ATT.list = [...new Set(t.split(/[\s,;،]+/).map(x => x.trim()).filter(Boolean))]; attSave(); window.__render(); };
+    const c = document.getElementById('att-clr'); if (c) c.onclick = () => { ATT.list = null; attSave(); window.__render(); };
+    const a = document.getElementById('att-auto'); if (a) a.onchange = () => { ATT.hideAuto = a.checked; window.__render(); };
+    const u = document.getElementById('att-up'); if (u) u.onchange = async () => { const f = u.files[0]; if (!f) return; try { const wb = XLSX.read(new Uint8Array(await f.arrayBuffer()), { type: 'array' }); const aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }); const hi = aoa.findIndex(r => r.some(x => /رقم القيد|entry|journal/i.test(String(x)))); let col = 0, from = 0; if (hi >= 0) { col = aoa[hi].findIndex(x => /رقم القيد|entry|journal/i.test(String(x))); from = hi + 1; } const set = new Set(ATT.list || []); aoa.slice(from).forEach(r => { const v = String(r[col] == null ? '' : r[col]).trim(); if (v) set.add(v); }); ATT.list = [...set]; attSave(); window.__render(); } catch (e) { window.__H && __H.toast('تعذّر قراءة الملف.'); } };
+  }
+  window.__ATTCHK = attEntries;
   function notesReport(D) {
     const G = dupGroups(D.L), DT = dupTotals(G), lines = DT.lines, RX = reviewCtx(D);
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('تقرير الملاحظات (تكرارات محتملة، وليست أخطاء مؤكدة)', 'Review report (possible repeats, not confirmed errors)') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>' + warnBox(D) + legend();
     h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('عدد المجموعات المشتبه بها', 'Suspected groups'), G.length, '#c2185b') + card(T('عدد الأسطر داخلها', 'Lines inside them'), lines, '#1f77b4') + card(T('اللي ممكن يكون زايد: طرف المدين', 'Possibly excess: debit side'), fmt(DT.dr), '#d62728') + card(T('اللي ممكن يكون زايد: طرف الدائن', 'Possibly excess: credit side'), fmt(DT.cr), '#ff7f0e') + '</div>';
-    const DEP = depSection(D);
+    const DEP = depSection(D) + attSection(D);
     if (!G.length) return h + DEP + '<p style="color:#0b6e4f;font-weight:700">' + T('لا توجد تكرارات مشتبه بها في الفترة المحمّلة.', 'No suspected repeats in the loaded period.') + '</p>' + foot() + '</div>';
     [['A', '#c2185b'], ['B', '#ff7f0e'], ['C', '#7f7f7f']].forEach(([k, col]) => {
       const gs = G.filter(g => g.k === k); if (!gs.length) return;
@@ -506,10 +541,10 @@
   }
   function viewNotes() {
     const D = data(); if (!D) return '<div class="card"><h3>' + T('🔎 تقرير الملاحظات', '🔎 Review report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
-    return '<div class="card">' + periodBar() + '<div class="row"><button class="btn" id="nt-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="nt-xl">⬇ Excel</button></div></div><div class="card" id="ex-body">' + notesReport(D) + '</div>';
+    return '<div class="card">' + periodBar() + '<div class="row"><button class="btn" id="nt-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="nt-xl">⬇ Excel</button></div></div>' + attControls(D) + '<div class="card" id="ex-body">' + notesReport(D) + '</div>';
   }
   function bindNotes() {
-    bindPeriod();
+    bindPeriod(); attBind();
     const p = document.getElementById('nt-pdf'); if (p) p.onclick = () => { const D = data(); if (D) printNow(notesReport(D)); };
     const x = document.getElementById('nt-xl'); if (x) x.onclick = () => { const D = data(); if (D) notesXl(D); };
   }
