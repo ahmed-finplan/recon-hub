@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const H = () => window.__H, esc = s => H().esc(s), en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
-  const ST = { diag: [], maps: { acc: {}, tre: {} }, prog: 'daftra', sub: '', host: 'daftra.com', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, jrep: 1, journals: 0, isr: 1, bsr: 1, products: 1, stores: 1, stock: 1, expenses: 1, incomes: 1 }, log: [], busy: false, cors: false };
+  const ST = { diag: [], maps: { acc: {}, tre: {} }, prog: 'daftra', sub: '', host: 'daftra.com', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, jrep: 1, journals: 0, isr: 1, bsr: 1, products: 1, stores: 1, stock: 1, purchase_orders: 1, expenses: 1, incomes: 1 }, log: [], busy: false, cors: false };
   const DAFTRA = [
     { id: 'tb', ar: 'ميزان المراجعة (الأهم)', en: 'Trial balance (most important)', path: '/reports/trial_balance_nets', special: 'tb' },
     { id: 'coa', ar: 'دليل الحسابات', en: 'Chart of accounts', path: '/journal_accounts.json', paged: 'limit' },
@@ -18,6 +18,7 @@
     { id: 'products', ar: 'المنتجات', en: 'Products', path: '/products.json', paged: 'limit' },
     { id: 'stores', ar: 'المخازن', en: 'Stores', path: '/stores.json', paged: 'limit' },
     { id: 'stock', ar: 'حركات المخزون', en: 'Stock transactions', path: '/stock_transactions.json', paged: 'limit' },
+    { id: 'purchase_orders', ar: 'أوامر الشراء (لتحليل الموردين والمخزون)', en: 'Purchase orders (supplier and stock analysis)', path: '/purchase_orders.json', paged: 'limit' },
     { id: 'expenses', ar: 'المصروفات', en: 'Expenses', path: '/expenses.json', paged: 'limit' },
     { id: 'incomes', ar: 'الإيرادات', en: 'Incomes', path: '/incomes.json', paged: 'limit' }
   ];
