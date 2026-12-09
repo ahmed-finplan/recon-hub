@@ -261,6 +261,7 @@
     return h + '</div>';
   }
   window.__QPLAN = plan;
+  window.__QAIX = { gk: () => Q.gk, model: async () => { Q.gModel = Q.gModel || await gPickModel(); return Q.gModel; }, GB: GB, parse: parseAi };
   function view() {
     if (!Q.key && window.__QOYKEY) Q.key = window.__QOYKEY() || '';
     const P = plan(); const okc = document.getElementById('qy-ok') ? 1 : 0;
