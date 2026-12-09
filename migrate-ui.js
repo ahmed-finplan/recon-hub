@@ -116,7 +116,7 @@
 (function () {
   'use strict';
   const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
-  const Q = { ai: false, sug: {}, aiTxt: '', aiMsg: '', tbf: -1, key: '', acc: null, byCode: {}, log: [], tested: false, busy: false, base: 'https://www.qoyod.com/2.0' }; window.__QYD = Q;
+  const Q = { aiNum: false, ai: false, sug: {}, aiTxt: '', aiMsg: '', tbf: -1, key: '', acc: null, byCode: {}, log: [], tested: false, busy: false, base: 'https://www.qoyod.com/2.0' }; window.__QYD = Q;
   const r2 = v => Math.round(v * 100) / 100;
   const sentKey = 'rh_qy_sent';
   const sent = () => { try { return JSON.parse(sessionStorage.getItem(sentKey) || '[]'); } catch (e) { return []; } };
@@ -168,15 +168,15 @@
   }
   // optional AI suggestions: OFF by default; nothing is sent from this page. The tool only prepares a names/types-only request and reads the answer you paste back.
   function aiPrompt(B) {
-    const tl = (B.T0 && B.T0.list) || []; const src = B.accts.map(a => a.code + ' | ' + a.name + ' | ' + a.cls).join('\n'); const tg = tl.map(t => t.code + ' | ' + t.name).join('\n');
-    return 'You are an accountant. Map each source account to the best target account using names, account class and Arabic/English variants. Use only a code that exists in the target list, or null if none fits. Answer with JSON only: [{"from":"<source code>","to":"<target code or null>"}]\n\nSOURCE (code | name | class):\n' + src + '\n\nTARGET (code | name):\n' + tg;
+    const tl = (B.T0 && B.T0.list) || []; const src = B.accts.map(a => a.code + ' | ' + a.name + ' | ' + a.cls + (Q.aiNum ? ' | Dr ' + a.dr + ' | Cr ' + a.cr : '')).join('\n'); const tg = tl.map(t => t.code + ' | ' + t.name).join('\n');
+    return 'You are an accountant. Map each source account to the best target account using names, account class and Arabic/English variants. Use only a code that exists in the target list, or null if none fits. Answer with JSON only: [{"from":"<source code>","to":"<target code or null>"}]\n\nSOURCE (code | name | class' + (Q.aiNum ? ' | debit | credit' : '') + '):\n' + src + '\n\nTARGET (code | name):\n' + tg;
   }
   function parseAi(txt) { const m = String(txt || '').match(/\[[\s\S]*\]/); if (!m) return null; try { const a = JSON.parse(m[0]); const o = {}; a.forEach(x => { if (x && x.from != null) o[String(x.from).trim()] = (x.to == null || x.to === '' ? null : String(x.to).trim()); }); return o; } catch (e) { return null; } }
   function aiBox(B) {
     let h = '<div style="margin-top:10px;border:1px solid #cbd5e1;border-radius:8px;padding:8px"><label><input type="checkbox" id="qy-ai"' + (Q.ai ? ' checked' : '') + '> <b>' + T('اقتراحات الذكاء الاصطناعي للربط (مقفول افتراضيًا)', 'AI mapping suggestions (off by default)') + '</b></label>';
     if (!Q.ai) return h + '</div>';
     const tl = (B.T0 && B.T0.list) || []; const tcode = {}; tl.forEach(t => { tcode[t.code] = t.name; });
-    h += box(T('الأداة ما بتبعتش حاجة لأي موقع. بتجهّز طلب فيه كود واسم ونوع الحساب بس (من غير أي مبالغ أو أرصدة)، وإنت اللي تنسخه للذكاء الاصطناعي اللي تختاره، وتلصق الرد (JSON) هنا. مطابقة الميزان بتتم محليًا.', 'Nothing is sent from here. Names/types only, no amounts. Paste the JSON answer back.'), '#eff6ff');
+    h += box(T('الأداة نفسها ما بتبعتش حاجة لأي موقع. بتجهّز طلب وإنت اللي تنسخه وتلصقه عند الذكاء الاصطناعي اللي تختاره، وبعدين تلصق الرد (JSON) هنا. مطابقة الميزان بتتم محليًا. الافتراضي: كود واسم ونوع الحساب بس.', 'The tool sends nothing. It prepares a request you copy to your chosen AI, then paste the JSON answer back. Default: names/types only.'), '#eff6ff') + '<label style="display:block;margin:6px 0"><input type="checkbox" id="qy-ain"' + (Q.aiNum ? ' checked' : '') + '> ' + T('ضمّن الأرقام (المدين والدائن لكل حساب) في الطلب. تنبيه: لما تفعّلها، الأرقام دي هتروح للمزوّد اللي إنت تلصق عنده الطلب.', 'Include debit/credit numbers in the request. When ON, those numbers go to whichever AI provider you paste the request into.') + '</label>';
     h += '<div class="row" style="gap:8px"><button class="btn" id="qy-aip">' + T('اعرض الطلب (أسماء وأنواع بس)', 'Show request') + '</button></div>';
     if (Q.aiTxt) h += '<textarea readonly rows="6" style="width:100%;direction:ltr;font-size:11px">' + esc(Q.aiTxt) + '</textarea>';
     h += '<textarea id="qy-air" rows="4" style="width:100%;direction:ltr;font-size:11px" placeholder="[{&quot;from&quot;:&quot;1101&quot;,&quot;to&quot;:&quot;1101&quot;}]"></textarea><button class="btn" id="qy-aia">' + T('طبّق المقارنة', 'Compare') + '</button>';
@@ -232,6 +232,7 @@
   function bind() {
     const $ = id => document.getElementById(id), rr = () => { if (window.__render) window.__render(); };
     if ($('qy-ai')) $('qy-ai').onchange = e => { Q.ai = e.target.checked; rr(); };
+    if ($('qy-ain')) $('qy-ain').onchange = e => { Q.aiNum = e.target.checked; Q.aiTxt = ''; rr(); };
     if ($('qy-aip')) $('qy-aip').onclick = () => { const B = window.__MIGB(); if (B) { Q.aiTxt = aiPrompt(B); rr(); } };
     if ($('qy-aia')) $('qy-aia').onclick = () => { const o = parseAi($('qy-air').value); if (!o) { Q.aiMsg = T('ما قدرتش أقرا الرد. لازم يكون JSON فيه from و to.', 'Could not parse JSON.'); } else { Q.sug = o; Q.aiMsg = T('اتقرا ' + Object.keys(o).length + ' اقتراح.', Object.keys(o).length + ' suggestions read.'); } rr(); };
     document.querySelectorAll('[data-ai]').forEach(b => b.onclick = () => { const c = b.dataset.ai; if (Q.sug[c]) window.__MIG.ov[c] = Q.sug[c]; rr(); });
