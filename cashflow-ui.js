@@ -150,3 +150,98 @@
   window.__CF = { build, html, bucket, cashRows };
   E.tabs.push(['cfs', '💵 التدفقات النقدية']); E.views.cfs = view; E.binds.cfs = bind;
 })();
+
+/* integrity tests + assumptions sheet: local checks on the loaded journal lines. Nothing is sent anywhere. */
+(function () {
+  'use strict';
+  const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
+  const r2 = v => Math.round(v * 100) / 100;
+  const CO = () => { try { return (window.__RHCO && window.__RHCO.name && window.__RHCO.name()) || ''; } catch (e) { return ''; } };
+  const PREP = 'إعداد: أحمد المغازي ومحمد اللواتي';
+  const lines = () => { const S = window.__STMT; if (!S || !S.lines) return null; try { const L = S.lines(); return L && L.length ? L : null; } catch (e) { return null; } };
+  const sm = (a, f) => a.slice(0, 6).map(f);
+  function tests() {
+    const L = lines(); if (!L) return null; const out = [];
+    const add = (id, name, why, st, n, sample) => out.push({ id, name, why, st, n, sample: sample || [] });
+    const dr = x => +x.dr || 0, cr = x => +x.cr || 0;
+    // 1 totals
+    const tD = r2(L.reduce((t, l) => t + dr(l), 0)), tC = r2(L.reduce((t, l) => t + cr(l), 0)), dif = r2(tD - tC);
+    add(1, T('إجمالي المدين = إجمالي الدائن', 'Total debit = total credit'), T('أي فرق معناه إن في قيود ناقصة أو ملف مقطوع.', 'Any gap means missing entries or a truncated file.'), Math.abs(dif) < 0.005 ? 'pass' : Math.abs(dif) < 1 ? 'warn' : 'fail', Math.abs(dif) < 0.005 ? 0 : 1, [T('المدين ', 'Debit ') + fmt(tD) + T(' | الدائن ', ' | Credit ') + fmt(tC) + T(' | الفرق ', ' | gap ') + fmt(dif)]);
+    // 2 unbalanced entries
+    const E1 = {}; L.forEach(l => { const e = E1[l.ek] = E1[l.ek] || { no: l.no, date: l.date, d: 0, c: 0 }; e.d += dr(l); e.c += cr(l); });
+    const ub = Object.keys(E1).map(k => E1[k]).filter(e => Math.abs(e.d - e.c) > 0.005);
+    add(2, T('كل قيد متوازن', 'Every entry balances'), T('القيد لازم يكون مدينه = دائنه.', 'Debit must equal credit in each entry.'), ub.length ? 'fail' : 'pass', ub.length, sm(ub, e => T('قيد ', 'Entry ') + e.no + ' | ' + e.date + T(' | الفرق ', ' | gap ') + fmt(r2(e.d - e.c))));
+    // 3 duplicates
+    const seen = {}, dup = []; L.forEach(l => { const k = [l.ek, l.code, l.date, r2(dr(l)), r2(cr(l)), l.ds || ''].join('|'); if (seen[k]) dup.push(l); else seen[k] = 1; });
+    add(3, T('مفيش سطور مكررة بالكامل', 'No exact duplicate lines'), T('نفس القيد والحساب والمبلغ والبيان مرتين غالبًا تكرار في التصدير. (ممكن يكون حقيقي لو القيد فيه سطرين متشابهين فعلًا.)', 'Same entry, account, amount and text twice usually means an export duplicate.'), dup.length ? 'warn' : 'pass', dup.length, sm(dup, l => T('قيد ', 'Entry ') + l.no + ' | ' + l.code + ' | ' + fmt(dr(l) || cr(l))));
+    // 4 lines with both sides or none
+    const bad = L.filter(l => (dr(l) && cr(l)) || (!dr(l) && !cr(l)));
+    add(4, T('كل سطر له طرف واحد بمبلغ', 'Each line has one side with an amount'), T('سطر فيه مدين ودائن مع بعض أو صفر في الاتنين شكله غلط في الإدخال.', 'A line with both sides or neither looks like a data entry mistake.'), bad.length ? 'warn' : 'pass', bad.length, sm(bad, l => T('قيد ', 'Entry ') + l.no + ' | ' + l.code + ' | ' + fmt(dr(l)) + '/' + fmt(cr(l))));
+    // 5 dates
+    const today = new Date().toISOString().slice(0, 10), nod = L.filter(l => !l.date), fut = L.filter(l => l.date && l.date > today);
+    add(5, T('التواريخ سليمة (مفيش بدون تاريخ أو في المستقبل)', 'Dates are valid'), T('قيد من غير تاريخ أو بتاريخ مستقبلي هيطلع في فترة غلط.', 'Missing or future dates land in the wrong period.'), nod.length || fut.length ? 'warn' : 'pass', nod.length + fut.length, sm(nod.concat(fut), l => T('قيد ', 'Entry ') + l.no + ' | ' + (l.date || T('بدون تاريخ', 'no date'))));
+    // 6 account identity
+    const noid = L.filter(l => !String(l.code || '').trim() || !String(l.acct || '').trim());
+    add(6, T('كل سطر عليه كود واسم حساب', 'Every line has account code and name'), T('سطر من غير كود أو اسم مش هيدخل في أي تقرير صح.', 'Lines without a code or name cannot be reported correctly.'), noid.length ? 'fail' : 'pass', noid.length, sm(noid, l => T('قيد ', 'Entry ') + l.no));
+    // 7 same code, different names
+    const nm = {}; L.forEach(l => { const c = String(l.code || ''); if (!c) return; (nm[c] = nm[c] || {})[String(l.acct || '')] = 1; });
+    const dn = Object.keys(nm).filter(c => Object.keys(nm[c]).length > 1);
+    add(7, T('نفس الكود ما عليهوش أكتر من اسم', 'One name per account code'), T('كود واحد بأسماء مختلفة ممكن يخلط حسابين أو يكون تغيير اسم.', 'One code with several names may mix two accounts or be a rename.'), dn.length ? 'warn' : 'pass', dn.length, sm(dn, c => c + ' : ' + Object.keys(nm[c]).slice(0, 3).join(' / ')));
+    // 8 abnormal balances
+    const B = {}; L.forEach(l => { const k = String(l.code) + ' - ' + l.acct; B[k] = (B[k] || 0) + dr(l) - cr(l); });
+    const ab = Object.keys(B).filter(k => { const f = k.charAt(0), v = B[k]; if (Math.abs(v) < 0.5) return false; const c = window.__CF && window.__CF.bucket ? window.__CF.bucket(k.split(' - ')[0], k.split(' - ').slice(1).join(' - ')) : ''; return (f === '1' && v < 0 && !/جاري|شريك/.test(k)) || (f === '2' && v > 0) || (f === '4' && v > 0); });
+    add(8, T('الأرصدة بتتجه الاتجاه الطبيعي', 'Balances in their normal direction'), T('أصل رصيده دائن، أو التزام/إيراد رصيده مدين، يستاهل مراجعة (مثلًا مبالغ مدفوعة زيادة أو قيد معكوس).', 'An asset with a credit balance or a liability/revenue with a debit balance deserves a look.'), ab.length ? 'warn' : 'pass', ab.length, sm(ab, k => k + ' = ' + fmt(r2(B[k]))));
+    // 9 cash negative
+    const cash = Object.keys(B).filter(k => { const c = k.split(' - ')[0], n = k.split(' - ').slice(1).join(' - '); return window.__CF && window.__CF.bucket && window.__CF.bucket(c, n) === 'cash' && B[k] < -0.5; });
+    add(9, T('مفيش بنك أو خزينة رصيدها بالسالب', 'No negative cash or bank'), T('رصيد نقدية سالب مستحيل فعليًا: غالبًا قيد ناقص أو مدخل غلط.', 'A negative cash balance is impossible: usually a missing or wrong entry.'), cash.length ? 'fail' : 'pass', cash.length, sm(cash, k => k + ' = ' + fmt(r2(B[k]))));
+    // 10 accounting equation
+    const sumF = f => r2(Object.keys(B).filter(k => k.charAt(0) === f).reduce((t, k) => t + B[k], 0));
+    const A1 = sumF('1'), L2 = -sumF('2'), E3 = -sumF('3'), rev = -sumF('4'), exp = Object.keys(B).filter(k => /^[5-9]/.test(k)).reduce((t, k) => t + B[k], 0), np = r2(rev - exp), eq = r2(A1 - (L2 + E3 + np));
+    add(10, T('الأصول = الالتزامات + الملكية + صافي الربح', 'Assets = liabilities + equity + profit'), T('معادلة الميزانية الأساسية من نفس سطور القيود.', 'The balance sheet equation from the same lines.'), Math.abs(eq) < 0.5 ? 'pass' : 'fail', Math.abs(eq) < 0.5 ? 0 : 1, [T('أصول ', 'Assets ') + fmt(A1) + T(' | التزامات ', ' | liabilities ') + fmt(L2) + T(' | ملكية ', ' | equity ') + fmt(E3) + T(' | صافي الربح ', ' | profit ') + fmt(np) + T(' | الفرق ', ' | gap ') + fmt(eq)]);
+    // 11 entry number gaps
+    const ns = Object.keys(E1).map(k => E1[k].no).filter(n => /^\d+$/.test(String(n))).map(Number).sort((a, b) => a - b), gaps = []; for (let i = 1; i < ns.length; i++) if (ns[i] - ns[i - 1] > 1) gaps.push(ns[i - 1] + ' → ' + ns[i]);
+    add(11, T('أرقام القيود متتالية', 'Entry numbers are consecutive'), T('فجوة في أرقام القيود ممكن تكون قيود محذوفة أو ما اتصدرتش. (لو الملف فترة فقط فالفجوات طبيعية.)', 'Gaps may be deleted or unexported entries.'), gaps.length ? 'warn' : 'pass', gaps.length, sm(gaps, x => x));
+    // 12 round-trips: same amount debit and credit on same partner account? skipped; large entries
+    const big = Object.keys(E1).map(k => E1[k]).sort((a, b) => b.d - a.d).slice(0, 3);
+    add(12, T('أكبر 3 قيود (للاطلاع)', 'Largest 3 entries (info)'), T('بس للتأكد إنها مفهومة ومدعومة بمستند.', 'Just to confirm they are understood and supported.'), 'info', 0, big.map(e => T('قيد ', 'Entry ') + e.no + ' | ' + e.date + ' | ' + fmt(r2(e.d))));
+    return { out, n: L.length, ne: Object.keys(E1).length };
+  }
+  const ICON = { pass: '✅', warn: '⚠️', fail: '❌', info: 'ℹ️' }, COL = { pass: '#e6f4ea', warn: '#fff3e0', fail: '#fee2e2', info: '#eff6ff' };
+  function integHtml(forPrint) {
+    const R = tests(); let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('اختبارات سلامة البيانات', 'Data integrity tests') + '</h1>';
+    if (!R) return h + '<p>' + T('حمّل ملف القيود اليومية الأول.', 'Load the journal file first.') + '</p></div>';
+    const c = k => R.out.filter(x => x.st === k).length;
+    h += '<div style="font-size:12px;color:#555">' + T('سطور: ', 'Lines: ') + R.n + ' | ' + T('قيود: ', 'Entries: ') + R.ne + '</div><div style="margin:8px 0;font-size:13px">✅ ' + c('pass') + ' &nbsp; ⚠️ ' + c('warn') + ' &nbsp; ❌ ' + c('fail') + '</div>';
+    R.out.forEach(x => { h += '<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:' + COL[x.st] + ';line-height:1.8;font-size:13px"><b>' + ICON[x.st] + ' ' + x.id + '. ' + esc(x.name) + (x.n ? ' (' + x.n + ')' : '') + '</b><br><span style="font-size:12px;color:#444">' + esc(x.why) + '</span>' + (x.sample.length && x.st !== 'pass' ? '<div style="font-size:12px;margin-top:3px">' + x.sample.map(esc).join('<br>') + '</div>' : '') + '</div>'; });
+    return h + '<div style="font-size:11px;color:#555;margin-top:10px">' + esc(PREP) + (CO() ? '<br>' + esc('الشركة: ' + CO()) : '') + '</div></div>';
+  }
+  // ---- assumptions sheet
+  function assum() {
+    const L = lines(), ls = (() => { try { return String(localStorage.getItem('rh_cashx') || '').split(/\n+/).filter(Boolean); } catch (e) { return []; } })(), no = (() => { try { return String(localStorage.getItem('rh_cashno') || '').split(/\n+/).filter(Boolean); } catch (e) { return []; } })(), ST = window.__STMTST || {}, cf = window.__CFS || {};
+    const dates = L ? L.map(l => l.date).filter(Boolean).sort() : [];
+    return [
+      [T('البيانات', 'Data'), T('سطور القيود المحمّلة: ', 'Journal lines loaded: ') + (L ? L.length : 0) + (dates.length ? T(' | من ', ' | from ') + dates[0] + T(' إلى ', ' to ') + dates[dates.length - 1] : '')],
+      [T('الفترة', 'Period'), T('كل تقرير بيستخدم فلتر من/إلى الخاص بيه. لو الفلتر فاضي بيشمل كل القيود. التدفقات النقدية: ', 'Each report uses its own From/To filter; empty means all entries. Cash flow: ') + (cf.from || '-') + ' → ' + (cf.to || '-')],
+      [T('تصنيف الحسابات', 'Account classes'), T('بالرقم الأول من الكود: 1 أصول، 2 التزامات، 3 حقوق ملكية، 4 إيرادات، 5 وما بعده مصروفات. العملاء والموردين بيتحددوا من الدليل المحاسبي (الأب والابن) لو الدليل محمّل، وإلا الأكواد ', 'By first digit: 1 assets, 2 liabilities, 3 equity, 4 revenue, 5+ expenses. Customers and suppliers come from the chart hierarchy if loaded; otherwise prefixes ') + (ST.pc || '1204') + ' / ' + (ST.ps || '2211')],
+      [T('النقدية والبنوك', 'Cash and banks'), T('أصل (كود 1) اسمه فيه نقد/صندوق/خزينة/بنك أو اسم بنك معروف، أو تحت أب بنك/نقد في الدليل، أو اسم منصة/محفظة (يتحسب تلقائيًا ويتعرض للمراجعة). قائمة الإضافة اليدوية: ', 'Asset accounts named cash/bank, a known bank, under a bank/cash parent, or a platform/wallet name (auto, shown for review). Manual list: ') + (ls.length ? ls.join('، ') : T('فاضية', 'empty')) + T(' | المستبعد: ', ' | excluded: ') + (no.length ? no.join('، ') : T('مفيش', 'none'))],
+      [T('جاري الشركاء', 'Partner accounts'), T('"فعلي" = قيد فيه طرف نقدية/بنك. القيد من غير طرف نقدي (ترحيل، إقفال، مصروف دفعه الشريك) بيتعرض في عمود منفصل. الرصيد الختامي بيشمل الكل. نفس الشريك لو الاسم اتكتب بطريقتين، بتدمجهم أنت يدويًا لو لزم.', 'Actual = entry with a cash/bank leg; non-cash entries shown separately; closing includes all.')],
+      [T('الإهلاك', 'Depreciation'), T('قسط ثابت، شهر الشراء بيتحسب كامل، قيمة الخردة صفر، العمر الافتراضي 5 سنين لكل أصل (قابل للتعديل) مع مقارنة 3 و5. ربط القيد بالأصل بالاسم/حساب المصروف، مش بتوزيع على الفترات.', 'Straight-line, purchase month counts in full, residual 0, default life 5 years (editable) with 3 vs 5.')],
+      [T('التدفقات النقدية', 'Cash flow'), T('الطريقة غير المباشرة: صافي الربح + الإهلاك ± تغير رأس المال العامل، والاستثمار (أصول ثابتة)، والتمويل (قروض وحقوق ملكية وجاري الشركاء)، ثم مطابقة مع حركة حسابات النقدية.', 'Indirect method, reconciled to cash accounts.')],
+      [T('التسامح في المطابقة', 'Tolerance'), T('فرق أقل من 0.5 ريال بيتعتبر مطابق في اختبارات التدفقات والترحيل. فرق ميزان المراجعة الصغير (زي 0.04) بيتعرض ولا بيتخفى.', 'Differences under 0.5 are treated as matching; small trial balance gaps are displayed, not hidden.')],
+      [T('العملة', 'Currency'), T('كل الأرقام زي ما هي في الملف (الريال). مفيش تحويل عملة.', 'Amounts as in the file; no currency conversion.')],
+      [T('ما تفعله الأداة', 'What the tool does'), T('بتقرا وتحلل وتعرض بس. مفيش تعديل في برنامج المحاسبة. الكتابة في برنامج تاني بتتم فقط بتأكيدك الصريح.', 'Reads and analyses only; writes elsewhere only with your explicit confirmation.')],
+      [T('حدود', 'Limits'), T('الأداة بتحلل اللي في الملف المحمّل. لو الملف ناقص (فترة، أرصدة افتتاحية) التقارير هتتأثر. الذكاء الاصطناعي مقفول إلا لو شغّلته.', 'Results depend on the loaded file; AI is off unless enabled.')]
+    ];
+  }
+  function assumHtml() { let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('ورقة الافتراضات', 'Assumptions sheet') + '</h1><div style="font-size:12px;color:#555;margin-bottom:8px">' + T('القواعد والافتراضات اللي بنيت عليها الأرقام في التقارير.', 'The rules and assumptions behind the figures.') + '</div><table style="width:100%;border-collapse:collapse;font-size:13px;line-height:1.8">'; assum().forEach(r => { h += '<tr><td style="border:1px solid #cbd5e1;padding:6px 8px;background:#f1f5f9;width:22%;vertical-align:top"><b>' + esc(r[0]) + '</b></td><td style="border:1px solid #cbd5e1;padding:6px 8px">' + esc(r[1]) + '</td></tr>'; }); return h + '</table><div style="font-size:11px;color:#555;margin-top:10px">' + esc(PREP) + (CO() ? '<br>' + esc('الشركة: ' + CO()) : '') + '</div></div>'; }
+  const printNow = h => { const r = document.getElementById('printroot'); r.innerHTML = h; const t0 = document.title; document.title = T('تقرير', 'Report'); document.body.classList.add('printing'); const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(() => window.print(), 150); };
+  function save(aoa, sheet, file) { const wb = XLSX.utils.book_new(); aoa.push([], [PREP]); if (CO()) aoa.push(['الشركة: ' + CO()]); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), sheet); wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ' }; (window.__xlsave ? window.__xlsave(wb, file) : XLSX.writeFile(wb, file)); }
+  const bar = p => '<div class="card"><button class="btn" id="' + p + '-pdf">🖨 PDF / ' + T('طباعة', 'Print') + '</button> <button class="btn" id="' + p + '-xl">⬇ Excel</button></div>';
+  function viewI() { return bar('ig') + '<div class="card">' + integHtml() + '</div>'; }
+  function bindI() { const $ = id => document.getElementById(id); if ($('ig-pdf')) $('ig-pdf').onclick = () => printNow(integHtml(true)); if ($('ig-xl')) $('ig-xl').onclick = () => { const R = tests(); if (!R) return; const a = [['اختبارات سلامة البيانات'], ['#', 'الاختبار', 'النتيجة', 'العدد', 'الشرح', 'أمثلة']]; R.out.forEach(x => a.push([x.id, x.name, x.st === 'pass' ? 'سليم' : x.st === 'warn' ? 'تنبيه' : x.st === 'fail' ? 'خطأ' : 'معلومة', x.n, x.why, x.sample.join(' || ')])); save(a, 'Integrity', 'integrity-tests.xlsx'); }; }
+  function viewA() { return bar('as') + '<div class="card">' + assumHtml() + '</div>'; }
+  function bindA() { const $ = id => document.getElementById(id); if ($('as-pdf')) $('as-pdf').onclick = () => printNow(assumHtml()); if ($('as-xl')) $('as-xl').onclick = () => { const a = [['ورقة الافتراضات'], ['البند', 'الافتراض']]; assum().forEach(r => a.push(r)); save(a, 'Assumptions', 'assumptions.xlsx'); }; }
+  window.__INTEG = { tests, assum };
+  E.tabs.push(['integ', '🧪 اختبارات السلامة']); E.views.integ = viewI; E.binds.integ = bindI;
+  E.tabs.push(['assum', '📋 ورقة الافتراضات']); E.views.assum = viewA; E.binds.assum = bindA;
+})();
