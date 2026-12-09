@@ -407,11 +407,11 @@
   E.tabs.push(['expr', '🧾 تقرير المصروفات']); E.views.expr = view; E.binds.expr = bind;
   // ---- partner settlement / liquidation report (تصفية الشركاء)
   const SP = { v: 'acct', pct: {} };
-  const spKey = n => { const s = String(n || '').replace(/[\u064B-\u065F\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').toLowerCase().replace(/جاري|الجاري|رأس ?ال?مال|راس ?ال?مال|حساب|الشركاء|الشريك|شريك|partners?|current|capital|account|owner|مالك|[-:\/()]/g, ' ').replace(/\s+/g, ' ').trim(); return s || 'الشريك'; };
-  const spIsCap = n => /رأس ?ال?مال|راس ?ال?مال|capital/i.test(String(n || ''));
+  const spKey = n => { const s = String(n || '').replace(/[\u064B-\u065F\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').toLowerCase().replace(/الجاري|جاري|راس ?(?:ال)?مال|حساب|الشركاء|الشريك|شريك|partners?|current|capital|account|owner|مالك|[-:\/()]/g, ' ').replace(/\s+/g, ' ').trim(); return s || 'الشريك'; };
+  const spIsCap = n => /رأس ?(?:ال)?مال|راس ?(?:ال)?مال|capital/i.test(String(n || ''));
   function settleData(D) {
     const PD = partnerData(D), r2 = PD.r2, F2 = fin(D), P = {};
-    PD.rows.forEach(x => { const k = spKey(x.p.name); const o = P[k] = P[k] || { k, name: String(x.p.name).replace(/جاري|رأس ?ال?مال|راس ?ال?مال|capital|current/gi, '').replace(/\s+/g, ' ').trim() || k, caps: [], curs: [] }; (spIsCap(x.p.name) ? o.caps : o.curs).push(x); });
+    PD.rows.forEach(x => { const k = spKey(x.p.name); const o = P[k] = P[k] || { k, name: String(x.p.name).replace(/جاري|رأس ?(?:ال)?مال|راس ?(?:ال)?مال|capital|current/gi, '').replace(/\s+/g, ' ').trim() || k, caps: [], curs: [] }; (spIsCap(x.p.name) ? o.caps : o.curs).push(x); });
     const rows = Object.keys(P).map(k => P[k]); const n = rows.length;
     rows.forEach(o => { o.cap = r2(o.caps.reduce((t, x) => t + x.p.close, 0)); o.cur = r2(o.curs.reduce((t, x) => t + x.p.close, 0)); o.dep = r2(o.curs.reduce((t, x) => t + x.p.cr, 0)); o.wd = r2(o.curs.reduce((t, x) => t + x.p.dr, 0)); o.open = r2(o.caps.concat(o.curs).reduce((t, x) => t + x.p.open, 0)); });
     const capT = r2(rows.reduce((t, o) => t + Math.max(o.cap, 0), 0)); let acc = 0;
