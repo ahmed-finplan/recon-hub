@@ -68,6 +68,7 @@
     ['isup', '🏭 الموردين والأسعار', '🏭 Suppliers and prices'],
     ['cfs', '💵 التدفقات النقدية', '💵 Cash flow'],
     ['mig', '🔁 ترحيل بين البرامج', '🔁 Migration'],
+    ['qyd', '⬆ إرسال القيود إلى قيود', '⬆ Send to Qoyod'],
     ['staff', '👥 نشاط الموظفين', '👥 Employee activity'],
     ['reports', '📑 كل التقارير', '📑 All reports'],
     ['#', 'أدوات', 'Tools'],
