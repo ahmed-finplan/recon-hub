@@ -110,3 +110,86 @@
   window.__MIGB = build;
   E.tabs.push(['mig', '🔁 ترحيل بين البرامج']); E.views.mig = view; E.binds.mig = bind;
 })();
+
+/* qoyod write side: dry-run first, nothing is sent without a typed confirmation. API key is kept in memory only (never stored). */
+(function () {
+  'use strict';
+  const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
+  const Q = { key: '', acc: null, byCode: {}, log: [], tested: false, busy: false, base: 'https://www.qoyod.com/2.0' }; window.__QYD = Q;
+  const r2 = v => Math.round(v * 100) / 100;
+  const sentKey = 'rh_qy_sent';
+  const sent = () => { try { return JSON.parse(sessionStorage.getItem(sentKey) || '[]'); } catch (e) { return []; } };
+  const markSent = k => { try { const a = sent(); a.push(k); sessionStorage.setItem(sentKey, JSON.stringify(a)); } catch (e) { } };
+  const box = (b, c) => '<div style="margin:8px 0;padding:9px 12px;border-radius:8px;line-height:1.9;font-size:13px;background:' + c + '">' + b + '</div>';
+  // build the entries to send from the migration mapping (source code -> target code -> target account id)
+  function plan() {
+    const B = window.__MIGB && window.__MIGB(); if (!B) return null;
+    const map = {}; B.accts.forEach(a => { map[a.code] = a.sel; });
+    const ents = {}, order = [];
+    B.L.forEach(l => { if (!B.inP(l.date)) return; const e = ents[l.ek] = ents[l.ek] || (order.push(l.ek), { ek: l.ek, no: l.no, date: l.date, ds: '', lines: [], bad: [] }); if (!e.ds && l.ds) e.ds = String(l.ds); e.lines.push(l); });
+    const ready = [], blocked = []; let tDr = 0, tCr = 0;
+    order.forEach(k => {
+      const e = ents[k], dr = [], cr = []; let sd = 0, sc = 0, why = [];
+      e.lines.forEach(l => {
+        const t = map[l.code]; const d = r2(+l.dr || 0), c = r2(+l.cr || 0); if (!d && !c) return;
+        if (t === 'SKIP') { why.push(T('سطر على حساب مستبعد (' + l.code + ')', 'skipped account line')); return; }
+        if (t === 'NEW' || t === undefined) { why.push(T('حساب ' + l.code + ' لسه ملوش مقابل في قيود (NEW)', 'unmapped account')); return; }
+        const id = Q.byCode[String(t)]; if (!id) { why.push(T('كود قيود ' + t + ' مش موجود في حسابات قيود المسحوبة', 'target code not in Qoyod accounts')); return; }
+        const cm = (l.ds ? String(l.ds) : '').slice(0, 120);
+        if (d) { dr.push({ account_id: id, amount: d, comment: cm }); sd += d; } if (c) { cr.push({ account_id: id, amount: c, comment: cm }); sc += c; }
+      });
+      if (Math.abs(sd - sc) > 0.005) why.push(T('القيد مش متوازن بعد الربط (فرق ' + fmt(r2(sd - sc)) + ')', 'unbalanced'));
+      if (!dr.length || !cr.length) why.push(T('القيد من غير طرف مدين أو دائن', 'one side empty'));
+      const p = { journal_entry: { description: (T('قيد ', 'Entry ') + e.no + (e.ds ? ' - ' + e.ds : '')).slice(0, 250), date: e.date, debit_amounts: dr, credit_amounts: cr } };
+      if (why.length) blocked.push({ ek: k, no: e.no, date: e.date, why: Array.from(new Set(why)) }); else { ready.push({ ek: k, no: e.no, p, d: r2(sd) }); tDr += sd; tCr += sc; }
+    });
+    return { B, ready, blocked, total: order.length, tDr: r2(tDr), tCr: r2(tCr) };
+  }
+  const items = j => Array.isArray(j) ? j : (j && (j.accounts || j.data || j.items)) || [];
+  async function pullAccounts() {
+    Q.log = []; const hdr = { headers: { 'API-KEY': Q.key, 'Accept': 'application/json' } };
+    try { const r = await fetch(Q.base + '/accounts', hdr); if (!r.ok) { Q.log.push('GET accounts: HTTP ' + r.status); return; } const j = await r.json(); const a = items(j); Q.acc = a; Q.byCode = {}; a.forEach(x => { const c = String(x.code != null ? x.code : x.account_code != null ? x.account_code : '').trim(); if (c && x.id != null) Q.byCode[c] = x.id; }); Q.log.push('GET accounts: ' + a.length + ' حساب، منهم ' + Object.keys(Q.byCode).length + ' بكود'); }
+    catch (e) { Q.log.push(T('المتصفح ما قدرش يتصل بقيود مباشرة (غالبًا منع CORS أو المفتاح غلط): ' + e.message + '. استخدم ملف الاستيراد بدل الإرسال المباشر.', 'Browser could not reach Qoyod (CORS?): ' + e.message)); }
+  }
+  async function post(item) {
+    const r = await fetch(Q.base + '/journal_entries', { method: 'POST', headers: { 'API-KEY': Q.key, 'Accept': 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(item.p) });
+    let t = ''; try { t = (await r.text()).slice(0, 200); } catch (e) { } return { ok: r.ok, st: r.status, t };
+  }
+  function dl(name, text, mime) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: mime })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+  const csvq = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  function csv(P) { const rows = [['رقم القيد', 'التاريخ', 'البيان', 'كود الحساب (الهدف)', 'اسم الحساب', 'مدين', 'دائن']]; const map = {}; P.B.accts.forEach(a => { map[a.code] = a; }); P.B.L.forEach(l => { if (!P.B.inP(l.date)) return; const a = map[l.code]; if (!a || a.sel === 'SKIP') return; const tc = a.sel === 'NEW' ? a.code : a.sel; rows.push([l.no, l.date, l.ds || '', tc, a.name, r2(+l.dr || 0) || '', r2(+l.cr || 0) || '']); }); return rows.map(r => r.map(csvq).join(',')).join('\r\n'); }
+  function view() {
+    const P = plan(); const okc = document.getElementById('qy-ok') ? 1 : 0;
+    let h = '<div class="card"><h3>' + T('إرسال القيود إلى قيود (Qoyod)', 'Send journal entries to Qoyod') + '</h3>';
+    h += box('<b>' + T('مهم قبل أي إرسال: ', 'Before sending: ') + '</b>' + T('الأداة بترسل بس بعد ما تكتب جملة التأكيد بنفسك. توثيق قيود (apidoc.qoyod.com) ما بيذكرش خيار "مسودة" لقيود اليومية، فالقيد ممكن يتسجل نهائي مباشرة، وما اتأكدتش من ده. جرّب قيد واحد على شركة تجريبية الأول. مفتاح الـ API بيتحفظ في ذاكرة الصفحة بس وبيضيع لما تقفلها.', 'Nothing is sent until you type the confirmation. Qoyod docs do not mention a draft status, so entries may be posted directly (unverified).'), '#fff3e0');
+    h += '<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><label>API-KEY <input type="password" id="qy-key" autocomplete="off" style="min-width:260px" value="' + esc(Q.key) + '"></label><button class="btn" id="qy-acc">' + T('١. اسحب حسابات قيود (قراءة فقط)', '1. Read Qoyod accounts') + '</button></div>';
+    if (Q.log.length) h += box(Q.log.map(esc).join('<br>'), '#f1f5f9');
+    if (!P) return h + box(T('حمّل ملف القيود وافتح تبويب الترحيل وظبّط ربط الحسابات الأول.', 'Load journals and set the account mapping in the migration tab first.'), '#fee2e2') + '</div>';
+    h += '<div style="font-size:13px;line-height:1.9">' + T('قيود في الفترة: ', 'Entries: ') + '<b>' + P.total + '</b> | ' + T('جاهزة للإرسال: ', 'ready: ') + '<b style="color:#15803d">' + P.ready.length + '</b> | ' + T('متوقفة: ', 'blocked: ') + '<b style="color:#be123c">' + P.blocked.length + '</b> | ' + T('إجمالي المدين = الدائن للجاهزة: ', 'ready totals: ') + fmt(P.tDr) + ' / ' + fmt(P.tCr) + '</div>';
+    if (!Object.keys(Q.byCode).length) h += box(T('لسه ما سحبتش حسابات قيود، فكل القيود هتبان متوقفة. اسحب الحسابات بالخطوة ١، أو نزّل ملف الاستيراد (٣) وارفعه يدويًا.', 'Pull the Qoyod accounts first.'), '#fff7ed');
+    if (P.blocked.length) h += '<details><summary style="cursor:pointer">' + T('القيود المتوقفة وأسبابها (' + P.blocked.length + ')', 'Blocked entries') + '</summary><div style="max-height:260px;overflow:auto;font-size:12px">' + P.blocked.slice(0, 200).map(b => esc(String(b.no)) + ' | ' + esc(b.date) + ' | ' + b.why.map(esc).join('؛ ')).join('<br>') + '</div></details>';
+    if (P.ready.length) h += '<details><summary style="cursor:pointer">' + T('معاينة أول قيد جاهز (بالشكل اللي هيتبعت)', 'Preview first ready payload') + '</summary><pre dir="ltr" style="font-size:11px;background:#f8fafc;padding:8px;overflow:auto">' + esc(JSON.stringify(P.ready[0].p, null, 2)) + '</pre></details>';
+    h += '<div class="row" style="gap:8px;margin-top:8px"><button class="btn" id="qy-json">' + T('٢. تنزيل كل القيود الجاهزة JSON (تشغيل جاف، بدون إرسال)', '2. Download JSON (dry run)') + '</button><button class="btn" id="qy-csv">' + T('٣. تنزيل ملف استيراد CSV (البديل الأضمن)', '3. Import CSV') + '</button></div>';
+    const left = P.ready.filter(x => sent().indexOf(x.ek) < 0).length;
+    h += '<div style="margin-top:10px;border:2px solid #be123c;border-radius:8px;padding:10px"><b>' + T('الإرسال الفعلي إلى قيود', 'Actual send') + '</b><br>' + T('اكتب كلمة: أوافق (بالظبط) علشان تفعّل الأزرار:', 'Type the confirmation word:') + ' <input id="qy-ok" style="width:120px" value="' + esc(Q.ok || '') + '"> <button class="btn" id="qy-one"' + (Q.ok === 'أوافق' && left ? '' : ' disabled') + '>' + T('٤. أرسل قيد واحد تجريبي', '4. Send ONE test entry') + '</button> <button class="btn" id="qy-all"' + (Q.ok === 'أوافق' && Q.tested && left ? '' : ' disabled') + '>' + T('٥. أرسل الباقي (' + left + ')', '5. Send the rest') + '</button><div style="font-size:12px;color:#555">' + T('زر الباقي بيشتغل بعد نجاح القيد التجريبي، ويقف عند أول خطأ، ومش بيعيد قيد اتبعت قبل كده في نفس الجلسة.', 'Stops at first error; skips entries already sent in this session.') + '</div></div>';
+    return h + '</div>';
+  }
+  function bind() {
+    const $ = id => document.getElementById(id), rr = () => { if (window.__render) window.__render(); };
+    if ($('qy-key')) $('qy-key').onchange = e => { Q.key = e.target.value.trim(); };
+    if ($('qy-acc')) $('qy-acc').onclick = async () => { Q.key = ($('qy-key').value || '').trim(); if (!Q.key) { Q.log = [T('اكتب مفتاح الـ API الأول.', 'Enter the API key.')]; rr(); return; } Q.log = [T('بقرأ حسابات قيود...', 'Reading...')]; rr(); await pullAccounts(); rr(); };
+    if ($('qy-ok')) $('qy-ok').oninput = e => { const v = e.target.value.trim(); const was = Q.ok === 'أوافق'; Q.ok = v; if ((v === 'أوافق') !== was) { rr(); const n = $('qy-ok'); if (n) { n.focus(); n.setSelectionRange(v.length, v.length); } } };
+    if ($('qy-json')) $('qy-json').onclick = () => { const P = plan(); if (P) dl('journal-entries-dryrun.json', JSON.stringify(P.ready.map(x => x.p), null, 1), 'application/json'); };
+    if ($('qy-csv')) $('qy-csv').onclick = () => { const P = plan(); if (P) dl('journal-import.csv', csv(P), 'text/csv'); };
+    const run = async all => {
+      if (Q.ok !== 'أوافق' || Q.busy) return; const P = plan(); if (!P) return; const todo = P.ready.filter(x => sent().indexOf(x.ek) < 0); if (!todo.length) return; Q.busy = true; Q.log = [];
+      const list = all ? todo : todo.slice(0, 1);
+      for (const it of list) { try { const r = await post(it); if (!r.ok) { Q.log.push(T('توقف عند القيد ' + it.no + ': HTTP ' + r.st + ' ' + r.t, 'Stopped at ' + it.no + ': HTTP ' + r.st)); break; } markSent(it.ek); Q.log.push('OK ' + it.no); if (!all) Q.tested = true; } catch (e) { Q.log.push(T('توقف عند القيد ' + it.no + ': ' + e.message, 'Stopped: ' + e.message)); break; } await new Promise(r => setTimeout(r, 700)); }
+      Q.busy = false; rr();
+    };
+    if ($('qy-one')) $('qy-one').onclick = () => run(false);
+    if ($('qy-all')) $('qy-all').onclick = () => run(true);
+  }
+  window.__QYDP = plan;
+  E.tabs.push(['qyd', '⬆ إرسال القيود إلى قيود']); E.views.qyd = view; E.binds.qyd = bind;
+})();
