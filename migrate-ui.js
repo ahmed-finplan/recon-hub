@@ -13,6 +13,7 @@
   const cands = () => (H().S.ds || []).map((d, i) => [i, d]).filter(x => x[1] && x[1].headers && x[1].rows && x[1].rows.length);
   // target chart from any loaded file that has a code column and a name column
   function tgtChart() {
+    if (MG.tgt === -3) { const D = window.__DFT; if (D && D.list && D.list.length) { const seen = {}; D.list.forEach(x => { seen[x.code] = 1; }); return { list: D.list, byCode: seen }; } return null; }
     if (MG.tgt === -2) { const aa = (window.__QYD && window.__QYD.acc) || [], out = [], seen = {}; aa.forEach(x => { const c = AR(x.code != null ? x.code : x.account_code != null ? x.account_code : '').trim(), n = norm(x.name_ar || x.name || x.name_en || x.title); if (!c || !n || seen[c]) return; seen[c] = 1; out.push({ code: c, name: n }); }); return out.length ? { list: out, byCode: seen } : null; }
     if (MG.tgt < 0) return null; const d = H().S.ds[MG.tgt]; if (!d) return null;
     const hi = re => d.headers.findIndex(h => re.test(norm(h)));
@@ -259,6 +260,7 @@
     }
     return h + '</div>';
   }
+  window.__QPLAN = plan;
   function view() {
     if (!Q.key && window.__QOYKEY) Q.key = window.__QOYKEY() || '';
     const P = plan(); const okc = document.getElementById('qy-ok') ? 1 : 0;
