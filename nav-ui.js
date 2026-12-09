@@ -71,6 +71,7 @@
     ['integ', '🧪 اختبارات السلامة', '🧪 Integrity tests'],
     ['assum', '📋 ورقة الافتراضات', '📋 Assumptions sheet'],
     ['mig', '🔁 ترحيل بين البرامج', '🔁 Migration'],
+    ['dfp', '🚀 نقل مباشر إلى دفترة', '🚀 Direct transfer to Daftra'],
     ['qyd', '⬆ إرسال القيود إلى قيود', '⬆ Send to Qoyod'],
     ['staff', '👥 نشاط الموظفين', '👥 Employee activity'],
     ['reports', '📑 كل التقارير', '📑 All reports'],
