@@ -13,6 +13,7 @@
   const cands = () => (H().S.ds || []).map((d, i) => [i, d]).filter(x => x[1] && x[1].headers && x[1].rows && x[1].rows.length);
   // target chart from any loaded file that has a code column and a name column
   function tgtChart() {
+    if (MG.tgt === -2) { const aa = (window.__QYD && window.__QYD.acc) || [], out = [], seen = {}; aa.forEach(x => { const c = AR(x.code != null ? x.code : x.account_code != null ? x.account_code : '').trim(), n = norm(x.name_ar || x.name || x.name_en || x.title); if (!c || !n || seen[c]) return; seen[c] = 1; out.push({ code: c, name: n }); }); return out.length ? { list: out, byCode: seen } : null; }
     if (MG.tgt < 0) return null; const d = H().S.ds[MG.tgt]; if (!d) return null;
     const hi = re => d.headers.findIndex(h => re.test(norm(h)));
     const RC = /^(كود الحساب|الكود|رقم الحساب|code|account code|account_code|account number|code_account)$/i, RN = /^(اسم الحساب|الاسم|الحساب|name|account name|account_name)$/i;
@@ -81,7 +82,7 @@
   const printNow = h => { const r = document.getElementById('printroot'); r.innerHTML = h; const t0 = document.title; document.title = T('تقرير', 'Report'); document.body.classList.add('printing'); const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(() => window.print(), 150); };
   function view() {
     const C = cands();
-    return '<div class="card"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><label>' + T('ملف دليل حسابات الهدف (اختياري)', 'Target chart file (optional)') + ' <select id="mg-t" style="min-width:240px"><option value="-1">— ' + T('بدون: ابقِ نفس الأكواد', 'none: keep codes') + ' —</option>' + C.map(x => '<option value="' + x[0] + '"' + (x[0] === MG.tgt ? ' selected' : '') + '>' + esc(x[1].name || ('ملف ' + (x[0] + 1))) + ' (' + x[1].rows.length + ')</option>').join('') + '</select></label><label>' + T('من', 'From') + ' <input type="date" id="mg-f" value="' + esc(MG.from) + '"></label><label>' + T('إلى', 'To') + ' <input type="date" id="mg-to" value="' + esc(MG.to) + '"></label><button class="btn" id="mg-pdf">🖨 PDF</button> <button class="btn" id="mg-xl">⬇ Excel</button></div><div class="hint">' + T('ارفع دليل حسابات البرنامج الهدف (إكسيل/CSV فيه عمود كود وعمود اسم) من «البيانات المحمّلة» واختاره هنا. من غير ملف، الأداة بتحافظ على نفس أكواد المصدر.', 'Upload the target chart then pick it.') + '</div></div><div class="card" id="mg-body">' + html(build(), false) + '</div>';
+    return '<div class="card"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><label>' + T('ملف دليل حسابات الهدف (اختياري)', 'Target chart file (optional)') + ' <select id="mg-t" style="min-width:240px"><option value="-1">— ' + T('بدون: ابقِ نفس الأكواد', 'none: keep codes') + ' —</option>' + (window.__QYD && window.__QYD.acc && window.__QYD.acc.length ? '<option value="-2"' + (MG.tgt === -2 ? ' selected' : '') + '>' + T('حسابات قيود (من الـ API)', 'Qoyod accounts (API)') + ' (' + window.__QYD.acc.length + ')</option>' : '') + C.map(x => '<option value="' + x[0] + '"' + (x[0] === MG.tgt ? ' selected' : '') + '>' + esc(x[1].name || ('ملف ' + (x[0] + 1))) + ' (' + x[1].rows.length + ')</option>').join('') + '</select></label><label>' + T('من', 'From') + ' <input type="date" id="mg-f" value="' + esc(MG.from) + '"></label><label>' + T('إلى', 'To') + ' <input type="date" id="mg-to" value="' + esc(MG.to) + '"></label><button class="btn" id="mg-pdf">🖨 PDF</button> <button class="btn" id="mg-xl">⬇ Excel</button></div><div class="hint">' + T('ارفع دليل حسابات البرنامج الهدف (إكسيل/CSV فيه عمود كود وعمود اسم) من «البيانات المحمّلة» واختاره هنا. من غير ملف، الأداة بتحافظ على نفس أكواد المصدر.', 'Upload the target chart then pick it.') + '</div></div><div class="card" id="mg-body">' + html(build(), false) + '</div>';
   }
   function xl() {
     const B = build(); if (!B) return; const wb = XLSX.utils.book_new(), by = [[], ['إعداد: أحمد المغازي ومحمد اللواتي']]; if (CO()) by.push(['الشركة: ' + CO()]);
@@ -115,7 +116,7 @@
 (function () {
   'use strict';
   const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
-  const Q = { key: '', acc: null, byCode: {}, log: [], tested: false, busy: false, base: 'https://www.qoyod.com/2.0' }; window.__QYD = Q;
+  const Q = { ai: false, sug: {}, aiTxt: '', aiMsg: '', tbf: -1, key: '', acc: null, byCode: {}, log: [], tested: false, busy: false, base: 'https://www.qoyod.com/2.0' }; window.__QYD = Q;
   const r2 = v => Math.round(v * 100) / 100;
   const sentKey = 'rh_qy_sent';
   const sent = () => { try { return JSON.parse(sessionStorage.getItem(sentKey) || '[]'); } catch (e) { return []; } };
@@ -148,7 +149,7 @@
   const items = j => Array.isArray(j) ? j : (j && (j.accounts || j.data || j.items)) || [];
   async function pullAccounts() {
     Q.log = []; const hdr = { headers: { 'API-KEY': Q.key, 'Accept': 'application/json' } };
-    try { const r = await fetch(Q.base + '/accounts', hdr); if (!r.ok) { Q.log.push('GET accounts: HTTP ' + r.status); return; } const j = await r.json(); const a = items(j); Q.acc = a; Q.byCode = {}; a.forEach(x => { const c = String(x.code != null ? x.code : x.account_code != null ? x.account_code : '').trim(); if (c && x.id != null) Q.byCode[c] = x.id; }); Q.log.push('GET accounts: ' + a.length + ' حساب، منهم ' + Object.keys(Q.byCode).length + ' بكود'); }
+    try { const r = await fetch(Q.base + '/accounts', hdr); if (!r.ok) { Q.log.push('GET accounts: HTTP ' + r.status); return; } const j = await r.json(); const a = items(j); Q.acc = a; Q.byCode = {}; a.forEach(x => { const c = String(x.code != null ? x.code : x.account_code != null ? x.account_code : '').trim(); if (c && x.id != null) Q.byCode[c] = x.id; }); if (a.length && window.__MIG) { window.__MIG.tgt = -2; window.__MIG.ov = {}; } Q.log.push('GET accounts: ' + a.length + ' حساب، منهم ' + Object.keys(Q.byCode).length + ' بكود'); }
     catch (e) { Q.log.push(T('المتصفح ما قدرش يتصل بقيود مباشرة (غالبًا منع CORS أو المفتاح غلط): ' + e.message + '. استخدم ملف الاستيراد بدل الإرسال المباشر.', 'Browser could not reach Qoyod (CORS?): ' + e.message)); }
   }
   async function post(item) {
@@ -158,6 +159,59 @@
   function dl(name, text, mime) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: mime })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
   const csvq = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
   function csv(P) { const rows = [['رقم القيد', 'التاريخ', 'البيان', 'كود الحساب (الهدف)', 'اسم الحساب', 'مدين', 'دائن']]; const map = {}; P.B.accts.forEach(a => { map[a.code] = a; }); P.B.L.forEach(l => { if (!P.B.inP(l.date)) return; const a = map[l.code]; if (!a || a.sel === 'SKIP') return; const tc = a.sel === 'NEW' ? a.code : a.sel; rows.push([l.no, l.date, l.ds || '', tc, a.name, r2(+l.dr || 0) || '', r2(+l.cr || 0) || '']); }); return rows.map(r => r.map(csvq).join(',')).join('\r\n'); }
+  const nz = v => { const x = parseFloat(String(v == null ? '' : v).replace(/,/g, '').replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632))); return isNaN(x) ? 0 : x; };
+  // read a Qoyod trial balance file (any loaded file with code + debit/credit or balance) -> {code: net debit}
+  function readTb() {
+    const ds = (H().S.ds || [])[Q.tbf]; if (!ds || !ds.rows) return null; const hi = re => ds.headers.findIndex(h => re.test(String(h).trim()));
+    const ic = hi(/كود|code|رقم الحساب/i), idr = hi(/^(مدين|debit|دائن؟)$|مدين|debit/i), icr = hi(/دائن|credit/i), ib = hi(/رصيد|balance|الصافي/i); if (ic < 0 || (idr < 0 && ib < 0)) return { err: T('ما لقيتش عمود الكود أو المدين/الدائن في الملف.', 'Columns not found.') };
+    const o = {}; ds.rows.forEach(r => { const c = String(r[ic] == null ? '' : r[ic]).trim().replace(/\.0+$/, ''); if (!c) return; o[c] = (o[c] || 0) + (idr >= 0 && icr >= 0 ? nz(r[idr]) - nz(r[icr]) : nz(r[ib])); }); return { net: o };
+  }
+  // optional AI suggestions: OFF by default; nothing is sent from this page. The tool only prepares a names/types-only request and reads the answer you paste back.
+  function aiPrompt(B) {
+    const tl = (B.T0 && B.T0.list) || []; const src = B.accts.map(a => a.code + ' | ' + a.name + ' | ' + a.cls).join('\n'); const tg = tl.map(t => t.code + ' | ' + t.name).join('\n');
+    return 'You are an accountant. Map each source account to the best target account using names, account class and Arabic/English variants. Use only a code that exists in the target list, or null if none fits. Answer with JSON only: [{"from":"<source code>","to":"<target code or null>"}]\n\nSOURCE (code | name | class):\n' + src + '\n\nTARGET (code | name):\n' + tg;
+  }
+  function parseAi(txt) { const m = String(txt || '').match(/\[[\s\S]*\]/); if (!m) return null; try { const a = JSON.parse(m[0]); const o = {}; a.forEach(x => { if (x && x.from != null) o[String(x.from).trim()] = (x.to == null || x.to === '' ? null : String(x.to).trim()); }); return o; } catch (e) { return null; } }
+  function aiBox(B) {
+    let h = '<div style="margin-top:10px;border:1px solid #cbd5e1;border-radius:8px;padding:8px"><label><input type="checkbox" id="qy-ai"' + (Q.ai ? ' checked' : '') + '> <b>' + T('اقتراحات الذكاء الاصطناعي للربط (مقفول افتراضيًا)', 'AI mapping suggestions (off by default)') + '</b></label>';
+    if (!Q.ai) return h + '</div>';
+    const tl = (B.T0 && B.T0.list) || []; const tcode = {}; tl.forEach(t => { tcode[t.code] = t.name; });
+    h += box(T('الأداة ما بتبعتش حاجة لأي موقع. بتجهّز طلب فيه كود واسم ونوع الحساب بس (من غير أي مبالغ أو أرصدة)، وإنت اللي تنسخه للذكاء الاصطناعي اللي تختاره، وتلصق الرد (JSON) هنا. مطابقة الميزان بتتم محليًا.', 'Nothing is sent from here. Names/types only, no amounts. Paste the JSON answer back.'), '#eff6ff');
+    h += '<div class="row" style="gap:8px"><button class="btn" id="qy-aip">' + T('اعرض الطلب (أسماء وأنواع بس)', 'Show request') + '</button></div>';
+    if (Q.aiTxt) h += '<textarea readonly rows="6" style="width:100%;direction:ltr;font-size:11px">' + esc(Q.aiTxt) + '</textarea>';
+    h += '<textarea id="qy-air" rows="4" style="width:100%;direction:ltr;font-size:11px" placeholder="[{&quot;from&quot;:&quot;1101&quot;,&quot;to&quot;:&quot;1101&quot;}]"></textarea><button class="btn" id="qy-aia">' + T('طبّق المقارنة', 'Compare') + '</button>';
+    if (Q.aiMsg) h += box(esc(Q.aiMsg), '#f1f5f9');
+    const ks = Object.keys(Q.sug);
+    if (ks.length) {
+      const rows = B.accts.filter(a => a.sel !== 'SKIP' && Object.prototype.hasOwnProperty.call(Q.sug, a.code)).map(a => { const ai = Q.sug[a.code], ru = a.sel === 'NEW' ? null : a.sel; const bad = ai && !tcode[ai]; const st = bad ? 'invalid' : (ai || null) === (ru || null) ? 'agree' : 'diff'; return { a, ai, ru, st }; });
+      const ag = rows.filter(x => x.st === 'agree').length, df = rows.filter(x => x.st === 'diff'), iv = rows.filter(x => x.st === 'invalid').length;
+      h += box(T('اتفاق القواعد والذكاء: ', 'Agree: ') + '<b style="color:#15803d">' + ag + '</b> | ' + T('اختلاف: ', 'differ: ') + '<b style="color:#be123c">' + df.length + '</b> | ' + T('كود غير موجود في الهدف: ', 'invalid code: ') + iv, df.length ? '#fff3e0' : '#e6f4ea');
+      h += '<div style="max-height:300px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th style="text-align:start">' + T('حساب دفترة', 'Daftra') + '</th><th style="text-align:start">' + T('القواعد', 'Rules') + '</th><th style="text-align:start">' + T('الذكاء', 'AI') + '</th><th></th></tr>' + rows.filter(x => x.st !== 'agree').slice(0, 300).map(x => '<tr style="border-top:1px solid #e5e7eb"><td>' + esc(x.a.code + ' - ' + x.a.name) + '</td><td>' + esc(x.ru ? x.ru + ' ' + (tcode[x.ru] || '') : T('بدون', 'none')) + '</td><td>' + esc(x.ai ? x.ai + ' ' + (tcode[x.ai] || T('(غير موجود)', '(missing)')) : T('بدون', 'none')) + '</td><td>' + (x.st === 'diff' && x.ai ? '<button class="btn" data-ai="' + esc(x.a.code) + '">' + T('خد الذكاء', 'Use AI') + '</button>' : '') + '</td></tr>').join('') + '</table></div>';
+    }
+    return h + '</div>';
+  }
+  function mapReview(P) {
+    const B = P.B, mp = B.accts.filter(a => a.sel !== 'SKIP'), un = mp.filter(a => a.sel === 'NEW' || a.warn);
+    const nm = {}; (B.T0 && B.T0.list || []).forEach(t => { nm[t.code] = t.name; });
+    let h = '<div style="margin-top:10px"><b>' + T('مراجعة الربط: من دفترة إلى قيود', 'Mapping review: Daftra to Qoyod') + '</b> <span style="font-size:12px;color:#555">' + T('(التعديل من تبويب الترحيل، جدول ربط الحسابات)', '(edit in the migration tab)') + '</span>';
+    if (!B.T0 || !B.T0.list) h += box(T('اختار دليل الهدف في تبويب الترحيل (أو اسحب حسابات قيود فوق) علشان الأداة تقترح الربط تلقائيًا بالاسم والتشابه.', 'Choose a target chart first.'), '#fff7ed');
+    h += box(T('اتربط: ', 'mapped: ') + '<b>' + (mp.length - un.length) + '</b> | ' + T('محتاج مراجعة/من غير مقابل: ', 'needs review: ') + '<b style="color:#be123c">' + un.length + '</b> | ' + T('مستبعد: ', 'skipped: ') + B.nSkip, un.length ? '#fff3e0' : '#e6f4ea');
+    h += '<div style="max-height:300px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th style="text-align:start">' + T('حساب دفترة', 'Daftra') + '</th><th style="text-align:start">' + T('حساب قيود المقابل', 'Qoyod') + '</th><th>' + T('الثقة', 'Conf.') + '</th></tr>' + mp.slice().sort((a, b) => (b.sel === 'NEW' || !!b.warn) - (a.sel === 'NEW' || !!a.warn)).slice(0, 400).map(a => '<tr style="border-top:1px solid #e5e7eb' + (a.sel === 'NEW' || a.warn ? ';background:#fff1f2' : '') + '"><td>' + esc(a.code + ' - ' + a.name) + '</td><td>' + (a.sel === 'NEW' ? '<b style="color:#be123c">' + T('بدون مقابل', 'none') + '</b>' : esc(a.sel + (nm[a.sel] ? ' - ' + nm[a.sel] : '')) + (a.warn ? ' <small>⚠ ' + esc(a.warn) + '</small>' : '')) + '</td><td>' + (a.manual ? T('يدوي', 'manual') : a.conf === 'high' ? T('عالية', 'high') : a.conf === 'mid' ? T('متوسطة', 'mid') : a.conf === 'keep' ? '-' : T('لا', 'none')) + '</td></tr>').join('') + '</table></div>';
+    h += aiBox(B);
+    h += box(T('مطابقة الميزان محليًا بعد الربط: مدين المصدر ', 'Local tie-out: source Dr ') + fmt(B.sDr) + T(' ← مدين بعد الربط ', ' vs mapped Dr ') + fmt(B.tDr) + ' | ' + T('دائن ', 'Cr ') + fmt(B.sCr) + ' ← ' + fmt(B.tCr) + ' ' + (Math.abs(B.sDr - B.tDr - B.skipDr) < 0.5 && Math.abs(B.sCr - B.tCr - B.skipCr) < 0.5 ? '✅' : '⚠️'), '#f1f5f9');
+    // trial balance comparison after mapping
+    const C = (H().S.ds || []).map((d, i) => [i, d]).filter(x => x[1] && x[1].headers && x[1].rows && x[1].rows.length);
+    h += '<div style="margin-top:8px">' + T('قارن مع ميزان مراجعة قيود (ملف محمّل): ', 'Compare with a Qoyod trial balance file: ') + '<select id="qy-tbf"><option value="-1">—</option>' + C.map(x => '<option value="' + x[0] + '"' + (x[0] === Q.tbf ? ' selected' : '') + '>' + esc(x[1].name || ('ملف ' + (x[0] + 1))) + '</option>').join('') + '</select></div>';
+    if (Q.tbf >= 0) {
+      const R = readTb(); if (R && R.err) h += box(esc(R.err), '#fee2e2'); else if (R) {
+        const src = {}; B.tgl.forEach(t => { src[String(t.code)] = t.net; }); const codes = Array.from(new Set(Object.keys(src).concat(Object.keys(R.net)))).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+        const df = codes.map(c => ({ c, a: r2(src[c] || 0), b: r2(R.net[c] || 0), d: r2((src[c] || 0) - (R.net[c] || 0)) })).filter(x => Math.abs(x.d) > 0.5);
+        h += box(T('بعد الربط: حسابات فيها فرق بين دفترة (مربوط) وميزان قيود: ', 'Accounts differing after mapping: ') + '<b>' + df.length + '</b> ' + T('من ' + codes.length, 'of ' + codes.length) + '<br><small>' + T('الفرق = صافي مدين دفترة المربوط - صافي مدين قيود. ممكن يكون طبيعي لو قيود فيه أرصدة سابقة أو الفترة مختلفة.', 'Diff = mapped Daftra net debit minus Qoyod net debit.') + '</small>', df.length ? '#fff3e0' : '#e6f4ea');
+        if (df.length) h += '<div style="max-height:240px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th style="text-align:start">' + T('كود قيود', 'Code') + '</th><th>' + T('دفترة (مربوط)', 'Daftra mapped') + '</th><th>' + T('قيود', 'Qoyod') + '</th><th>' + T('الفرق', 'Diff') + '</th></tr>' + df.slice(0, 300).map(x => '<tr style="border-top:1px solid #e5e7eb"><td>' + esc(x.c + (nm[x.c] ? ' - ' + nm[x.c] : '')) + '</td><td>' + fmt(x.a) + '</td><td>' + fmt(x.b) + '</td><td>' + fmt(x.d) + '</td></tr>').join('') + '</table></div>';
+      }
+    }
+    return h + '</div>';
+  }
   function view() {
     const P = plan(); const okc = document.getElementById('qy-ok') ? 1 : 0;
     let h = '<div class="card"><h3>' + T('إرسال القيود إلى قيود (Qoyod)', 'Send journal entries to Qoyod') + '</h3>';
@@ -169,6 +223,7 @@
     if (!Object.keys(Q.byCode).length) h += box(T('لسه ما سحبتش حسابات قيود، فكل القيود هتبان متوقفة. اسحب الحسابات بالخطوة ١، أو نزّل ملف الاستيراد (٣) وارفعه يدويًا.', 'Pull the Qoyod accounts first.'), '#fff7ed');
     if (P.blocked.length) h += '<details><summary style="cursor:pointer">' + T('القيود المتوقفة وأسبابها (' + P.blocked.length + ')', 'Blocked entries') + '</summary><div style="max-height:260px;overflow:auto;font-size:12px">' + P.blocked.slice(0, 200).map(b => esc(String(b.no)) + ' | ' + esc(b.date) + ' | ' + b.why.map(esc).join('؛ ')).join('<br>') + '</div></details>';
     if (P.ready.length) h += '<details><summary style="cursor:pointer">' + T('معاينة أول قيد جاهز (بالشكل اللي هيتبعت)', 'Preview first ready payload') + '</summary><pre dir="ltr" style="font-size:11px;background:#f8fafc;padding:8px;overflow:auto">' + esc(JSON.stringify(P.ready[0].p, null, 2)) + '</pre></details>';
+    h += mapReview(P);
     h += '<div class="row" style="gap:8px;margin-top:8px"><button class="btn" id="qy-json">' + T('٢. تنزيل كل القيود الجاهزة JSON (تشغيل جاف، بدون إرسال)', '2. Download JSON (dry run)') + '</button><button class="btn" id="qy-csv">' + T('٣. تنزيل ملف استيراد CSV (البديل الأضمن)', '3. Import CSV') + '</button></div>';
     const left = P.ready.filter(x => sent().indexOf(x.ek) < 0).length;
     h += '<div style="margin-top:10px;border:2px solid #be123c;border-radius:8px;padding:10px"><b>' + T('الإرسال الفعلي إلى قيود', 'Actual send') + '</b><br>' + T('اكتب كلمة: أوافق (بالظبط) علشان تفعّل الأزرار:', 'Type the confirmation word:') + ' <input id="qy-ok" style="width:120px" value="' + esc(Q.ok || '') + '"> <button class="btn" id="qy-one"' + (Q.ok === 'أوافق' && left ? '' : ' disabled') + '>' + T('٤. أرسل قيد واحد تجريبي', '4. Send ONE test entry') + '</button> <button class="btn" id="qy-all"' + (Q.ok === 'أوافق' && Q.tested && left ? '' : ' disabled') + '>' + T('٥. أرسل الباقي (' + left + ')', '5. Send the rest') + '</button><div style="font-size:12px;color:#555">' + T('زر الباقي بيشتغل بعد نجاح القيد التجريبي، ويقف عند أول خطأ، ومش بيعيد قيد اتبعت قبل كده في نفس الجلسة.', 'Stops at first error; skips entries already sent in this session.') + '</div></div>';
@@ -176,6 +231,11 @@
   }
   function bind() {
     const $ = id => document.getElementById(id), rr = () => { if (window.__render) window.__render(); };
+    if ($('qy-ai')) $('qy-ai').onchange = e => { Q.ai = e.target.checked; rr(); };
+    if ($('qy-aip')) $('qy-aip').onclick = () => { const B = window.__MIGB(); if (B) { Q.aiTxt = aiPrompt(B); rr(); } };
+    if ($('qy-aia')) $('qy-aia').onclick = () => { const o = parseAi($('qy-air').value); if (!o) { Q.aiMsg = T('ما قدرتش أقرا الرد. لازم يكون JSON فيه from و to.', 'Could not parse JSON.'); } else { Q.sug = o; Q.aiMsg = T('اتقرا ' + Object.keys(o).length + ' اقتراح.', Object.keys(o).length + ' suggestions read.'); } rr(); };
+    document.querySelectorAll('[data-ai]').forEach(b => b.onclick = () => { const c = b.dataset.ai; if (Q.sug[c]) window.__MIG.ov[c] = Q.sug[c]; rr(); });
+    if ($('qy-tbf')) $('qy-tbf').onchange = e => { Q.tbf = +e.target.value; rr(); };
     if ($('qy-key')) $('qy-key').onchange = e => { Q.key = e.target.value.trim(); };
     if ($('qy-acc')) $('qy-acc').onclick = async () => { Q.key = ($('qy-key').value || '').trim(); if (!Q.key) { Q.log = [T('اكتب مفتاح الـ API الأول.', 'Enter the API key.')]; rr(); return; } Q.log = [T('بقرأ حسابات قيود...', 'Reading...')]; rr(); await pullAccounts(); rr(); };
     if ($('qy-ok')) $('qy-ok').oninput = e => { const v = e.target.value.trim(); const was = Q.ok === 'أوافق'; Q.ok = v; if ((v === 'أوافق') !== was) { rr(); const n = $('qy-ok'); if (n) { n.focus(); n.setSelectionRange(v.length, v.length); } } };
