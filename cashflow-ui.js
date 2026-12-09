@@ -245,3 +245,81 @@
   E.tabs.push(['integ', '🧪 اختبارات السلامة']); E.views.integ = viewI; E.binds.integ = bindI;
   E.tabs.push(['assum', '📋 ورقة الافتراضات']); E.views.assum = viewA; E.binds.assum = bindA;
 })();
+
+// ---- loss bridge (general structure; classification: sign/behavior first, name keywords second, user-fixed list remembered)
+(function () {
+  'use strict';
+  const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
+  const r2 = v => Math.round(v * 100) / 100;
+  const CO = () => { try { return (window.__RHCO && window.__RHCO.name && window.__RHCO.name()) || ''; } catch (e) { return ''; } };
+  const PREP = 'إعداد: أحمد المغازي ومحمد اللواتي';
+  const lines = () => { const S = window.__STMT; if (!S || !S.lines) return null; try { const L = S.lines(); return L && L.length ? L : null; } catch (e) { return null; } };
+  const LB = { from: '', to: '', ref: '', open: {} };
+  const GR = [['cogs', 'تكلفة مباشرة', 'Direct cost'], ['opex', 'مصروفات تشغيلية (نقدية)', 'Operating expenses (cash)'], ['dep', 'الإهلاك (غير نقدي)', 'Depreciation (non-cash)'], ['prov', 'مخصصات وبنود غير نقدية أخرى', 'Provisions and other non-cash'], ['oinc', 'إيرادات أخرى وعكوس مصروفات', 'Other income and expense reversals']];
+  const RE = { dep: /إهلاك|اهلاك|استهلاك|depreciat|amortiz/i, prov: /مخصص|ديون معدومة|ديون مشكوك|شطب|انخفاض قيمة|provision|bad debt|impair|write.?off/i, cogs: /تكلفة (المبيعات|البضاعة|البضائع|المشاريع|المشروع|التشغيل|الإنتاج)|مشتريات|مقاول(ين)? (من )?الباطن|مواد خام|cost of (sales|goods|revenue)|cogs|direct cost/i };
+  const getMap = () => { try { return JSON.parse(localStorage.getItem('rh_lbmap') || '{}'); } catch (e) { return {}; } };
+  const setMap = m => { try { localStorage.setItem('rh_lbmap', JSON.stringify(m)); } catch (e) { } };
+  function calc() {
+    const L0 = lines(); if (!L0) return null; const map = getMap();
+    const L = L0.filter(l => (!LB.from || (l.date && l.date >= LB.from)) && (!LB.to || (l.date && l.date <= LB.to)));
+    const acc = {}; L.forEach(l => { const c = String(l.code || ''); if (!/^[4-9]/.test(c)) return; const k = c + ' - ' + (l.acct || ''); const a = acc[k] = acc[k] || { k, code: c, name: l.acct || '', dr: 0, cr: 0, n: 0, ls: [] }; a.dr += +l.dr || 0; a.cr += +l.cr || 0; a.n++; a.ls.push(l); });
+    const rev = [], grp = { cogs: [], opex: [], dep: [], prov: [], oinc: [] }, unsure = [];
+    Object.keys(acc).forEach(k => { const a = acc[k]; a.net = r2(a.cr - a.dr); // + = income, - = expense
+      if (/^4/.test(a.code)) { rev.push(a); return; }
+      let g = null, why = '';
+      if (map[a.code]) { g = map[a.code]; why = 'user'; }
+      else if (a.net > 0.005) { g = 'oinc'; why = 'sign'; }
+      else if (RE.dep.test(a.name)) { g = 'dep'; why = 'name'; }
+      else if (RE.prov.test(a.name)) { g = 'prov'; why = 'name'; }
+      else if (RE.cogs.test(a.name)) { g = 'cogs'; why = 'name'; }
+      else { g = 'opex'; why = 'default'; }
+      a.g = g; a.why = why; grp[g].push(a); if (why === 'default') unsure.push(a); });
+    const sum = (arr, f) => r2(arr.reduce((t, a) => t + f(a), 0));
+    const R = sum(rev, a => a.net), G = {}; Object.keys(grp).forEach(g => { G[g] = sum(grp[g], a => g === 'oinc' ? a.net : -a.net); });
+    // G: positive = amount of expense (cost) for expense groups, positive = income for 'oinc'... keep sign: expense groups as cost amount, oinc as income amount
+    const cost = {}; ['cogs', 'opex', 'dep', 'prov'].forEach(g => { cost[g] = sum(grp[g], a => -a.net); });
+    const oinc = sum(grp.oinc, a => a.net);
+    const gross = r2(R - cost.cogs), opProfit = r2(gross - cost.opex), preNC = r2(opProfit + oinc), net = r2(preNC - cost.dep - cost.prov);
+    const tot = r2(L.reduce((t, l) => /^4/.test(String(l.code || '')) ? t + ((+l.cr || 0) - (+l.dr || 0)) : /^[5-9]/.test(String(l.code || '')) ? t - ((+l.dr || 0) - (+l.cr || 0)) : t, 0));
+    return { R, rev, grp, cost, oinc, gross, opProfit, preNC, net, tot, tie: Math.abs(net - tot) < 0.005, unsure, nl: L.length, nonCash: r2(cost.dep + cost.prov) };
+  }
+  const sg = v => v < -0.005 ? '-' + fmt(-v) : fmt(v);
+  function rowsOf(C) {
+    const row = (lab, v, key, bold) => ({ lab, v, key, bold });
+    return [row(T('الإيرادات', 'Revenue'), C.R, 'rev', 1), row(T('(-) تكلفة مباشرة', '(-) Direct cost'), -C.cost.cogs, 'cogs'), row(T('= مجمل الربح', '= Gross profit'), C.gross, '', 1), row(T('(-) مصروفات تشغيلية نقدية', '(-) Operating expenses (cash)'), -C.cost.opex, 'opex'),
+      row(T('= الربح التشغيلي', '= Operating profit'), C.opProfit, '', 1), row(T('(+) إيرادات أخرى وعكوس مصروفات', '(+) Other income and reversals'), C.oinc, 'oinc'), row(T('= النتيجة قبل البنود غير النقدية', '= Result before non-cash items'), C.preNC, '', 1),
+      row(T('(-) الإهلاك', '(-) Depreciation'), -C.cost.dep, 'dep'), row(T('(-) مخصصات وبنود غير نقدية أخرى', '(-) Provisions and other non-cash'), -C.cost.prov, 'prov'), row(T('= صافي النتيجة (ربح / خسارة)', '= Net result (profit / loss)'), C.net, '', 1)];
+  }
+  function accs(C, key) { return key === 'rev' ? C.rev : C.grp[key] || []; }
+  function html(forPrint) {
+    const C = calc(); let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('جسر الخسارة: من الإيرادات إلى صافي النتيجة', 'Loss bridge: revenue to net result') + '</h1>';
+    if (!C) return h + '<p>' + T('حمّل ملف القيود اليومية الأول.', 'Load the journal file first.') + '</p></div>';
+    h += '<div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(LB.from || T('من البداية', 'start')) + ' → ' + esc(LB.to || T('للنهاية', 'end')) + ' | ' + T('سطور: ', 'Lines: ') + C.nl + '</div>';
+    h += '<table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:13.5px">';
+    rowsOf(C).forEach(r => { const col = r.v < -0.005 ? '#b91c1c' : '#14285a'; const can = !forPrint && r.key; h += '<tr style="border-bottom:1px solid #e5e7eb;' + (r.bold ? 'background:#f1f5f9;font-weight:700' : '') + '"><td style="padding:6px 8px">' + esc(r.lab) + (can ? ' <small style="color:#64748b">▾</small>' : '') + '</td><td style="padding:6px 8px;text-align:left;direction:ltr;color:' + col + '">' + (can ? '<a href="#" data-lbk="' + r.key + '" style="color:' + col + ';text-decoration:underline">' + sg(r.v) + '</a>' : sg(r.v)) + '</td></tr>';
+      if (!forPrint && r.key && LB.open[r.key]) { h += '<tr><td colspan="2" style="padding:4px 14px;background:#fafafa"><div style="max-height:260px;overflow:auto;font-size:12px">' + accs(C, r.key).sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).map(a => '<div style="display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed #e5e7eb"><a href="#" data-lba="' + esc(a.k) + '">' + esc(a.k) + ' (' + a.n + ')</a><span dir="ltr">' + sg(a.net) + '</span></div>' + (LB.open['a|' + a.k] ? '<div style="font-size:11px;color:#444;padding:2px 10px">' + a.ls.slice().sort((x, y) => Math.abs((+y.dr || 0) - (+y.cr || 0)) - Math.abs((+x.dr || 0) - (+x.cr || 0))).slice(0, 12).map(l => esc(T('قيد ', 'Entry ') + (l.no || '') + ' | ' + (l.date || '') + ' | ' + (l.ds || '') + ' | ') + sg(r2((+l.cr || 0) - (+l.dr || 0)))).join('<br>') + '</div>' : '')).join('') + '</div></td></tr>'; } });
+    h += '</table>';
+    h += '<div style="margin-top:8px;font-size:13px;line-height:1.9">' + T('منها بنود غير نقدية (إهلاك ومخصصات): ', 'Non-cash items (depreciation, provisions): ') + '<b>' + fmt(C.nonCash) + '</b> | ' + T('النتيجة قبل البنود غير النقدية: ', 'Result before non-cash: ') + '<b dir="ltr">' + sg(C.preNC) + '</b></div>';
+    h += '<div style="margin-top:6px;padding:8px;border-radius:8px;background:' + (C.tie ? '#e6f4ea' : '#fee2e2') + ';font-size:13px">' + (C.tie ? '✅ ' + T('المجموع بيطابق مجموع حسابات الإيراد والمصروف مباشرة من القيود (', 'Matches revenue minus expense accounts directly from the entries (') + sg(C.tot) + ')' : '❌ ' + T('فرق بين الجسر (' + sg(C.net) + ') ومجموع الحسابات (' + sg(C.tot) + ')', 'Bridge differs from account totals')) + '</div>';
+    if (LB.ref !== '') { const rf = parseFloat(String(LB.ref).replace(/,/g, '')); if (!isNaN(rf)) { const d = r2(C.net - rf); h += '<div style="margin-top:6px;padding:8px;border-radius:8px;background:' + (Math.abs(d) < 0.5 ? '#e6f4ea' : '#fff3e0') + ';font-size:13px">' + T('الرقم المرجعي اللي كتبته: ', 'Reference you entered: ') + '<b dir="ltr">' + sg(rf) + '</b> | ' + T('الفرق عن صافي الجسر: ', 'Difference from bridge: ') + '<b dir="ltr">' + sg(d) + '</b>' + (Math.abs(d) < 0.5 ? ' ✅' : ' ⚠️ ' + T('يعني الفترة أو الملف أو التصنيف مختلف عن تقريرك.', 'the period, file or classification differs from your report.')) + '</div>'; } }
+    if (!forPrint && C.unsure.length) h += '<details style="margin-top:10px" ' + (LB.open.uns ? 'open' : '') + '><summary data-lbu="1" style="cursor:pointer;font-weight:700">' + T('حسابات صنّفتها تلقائيًا كمصروف تشغيلي بدون دليل (' + C.unsure.length + '): غيّر تصنيف أي حساب مرة واحدة والأداة تفتكره', 'Accounts defaulted to operating expense (' + C.unsure.length + '): change once, remembered') + '</summary><div style="max-height:240px;overflow:auto;font-size:12px">' + C.unsure.sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).slice(0, 80).map(a => '<div style="display:flex;justify-content:space-between;gap:8px;margin:2px 0"><span>' + esc(a.k) + ' | ' + sg(a.net) + '</span><select data-lbs="' + esc(a.code) + '">' + GR.map(g => '<option value="' + g[0] + '"' + (g[0] === 'opex' ? ' selected' : '') + '>' + T(g[1], g[2]) + '</option>').join('') + '</select></div>').join('') + '</div></details>';
+    return h + '<div style="font-size:11px;color:#555;margin-top:10px">' + esc(PREP) + (CO() ? '<br>' + esc('الشركة: ' + CO()) : '') + '</div></div>';
+  }
+  const printNow = h => { const r = document.getElementById('printroot'); r.innerHTML = h; const t0 = document.title; document.title = T('تقرير', 'Report'); document.body.classList.add('printing'); const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(() => window.print(), 150); };
+  function save(aoa, sheet2, aoa2) { const wb = XLSX.utils.book_new(); aoa.push([], [PREP]); if (CO()) aoa.push(['الشركة: ' + CO()]); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'LossBridge'); if (aoa2) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa2), sheet2); wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Comments: ' ' }; XLSX.writeFile(wb, 'loss-bridge.xlsx'); }
+  function view() {
+    return '<div class="card"><div style="background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:8px;font-size:13px;margin-bottom:8px">⚠️ ' + T('مبني على هيكل عام للحسابات (إيراد، تكلفة، مصروف، إهلاك، غير نقدي) ولسه ما اتجرّبش على أرقامك الحقيقية. اكتب الخسارة المرجعية تحت وقارن.', 'Built on a general structure; not yet tested on your real numbers. Enter the reference loss below to compare.') + '</div><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end"><label>' + T('من', 'From') + '<br><input type="date" id="lb-f" value="' + esc(LB.from) + '"></label><label>' + T('إلى', 'To') + '<br><input type="date" id="lb-t" value="' + esc(LB.to) + '"></label><label>' + T('الخسارة / الربح المرجعي (اختياري)', 'Reference result (optional)') + '<br><input id="lb-r" value="' + esc(LB.ref) + '" placeholder="-374408.04" style="width:140px" dir="ltr"></label><button class="btn" id="lb-pdf">🖨 PDF / ' + T('طباعة', 'Print') + '</button><button class="btn" id="lb-xl">⬇ Excel</button></div></div><div class="card">' + html() + '</div>';
+  }
+  function bind() {
+    const $ = id => document.getElementById(id), rr = () => window.__render();
+    if ($('lb-f')) $('lb-f').onchange = e => { LB.from = e.target.value; rr(); }; if ($('lb-t')) $('lb-t').onchange = e => { LB.to = e.target.value; rr(); }; if ($('lb-r')) $('lb-r').onchange = e => { LB.ref = e.target.value.trim(); rr(); };
+    if ($('lb-pdf')) $('lb-pdf').onclick = () => printNow(html(true));
+    if ($('lb-xl')) $('lb-xl').onclick = () => { const C = calc(); if (!C) return; const a = [['جسر الخسارة'], ['البند', 'المبلغ']]; rowsOf(C).forEach(r => a.push([r.lab, r.v])); a.push(['منها بنود غير نقدية (إهلاك ومخصصات)', C.nonCash]); const d = [['الحساب', 'المجموعة', 'عدد السطور', 'مدين', 'دائن', 'الصافي (+ إيراد / - مصروف)']]; C.rev.concat(...Object.keys(C.grp).map(g => C.grp[g])).forEach(x => d.push([x.k, /^4/.test(x.code) ? 'إيراد' : (GR.find(g => g[0] === x.g) || [0, ''])[1], x.n, r2(x.dr), r2(x.cr), x.net])); save(a, 'Accounts', d); };
+    document.querySelectorAll('[data-lbk]').forEach(el => { el.onclick = e => { e.preventDefault(); const k = el.dataset.lbk; LB.open[k] = !LB.open[k]; rr(); }; });
+    document.querySelectorAll('[data-lba]').forEach(el => { el.onclick = e => { e.preventDefault(); const k = 'a|' + el.dataset.lba; LB.open[k] = !LB.open[k]; rr(); }; });
+    document.querySelectorAll('[data-lbu]').forEach(el => { el.onclick = () => { LB.open.uns = !LB.open.uns; }; });
+    document.querySelectorAll('[data-lbs]').forEach(el => { el.onchange = () => { const m = getMap(); if (el.value === 'opex') delete m[el.dataset.lbs]; else m[el.dataset.lbs] = el.value; setMap(m); LB.open.uns = true; rr(); }; });
+  }
+  window.__LOSSB = { calc, LB };
+  E.tabs.push(['lossb', '📉 جسر الخسارة']); E.views.lossb = view; E.binds.lossb = bind;
+})();
