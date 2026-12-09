@@ -14,6 +14,11 @@
   const RX_BANKN = /الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|(?:^|\s)ساب(?:\s|$)|الفرنسي|SNB|مدى|mada/i;
   const RX_LIKE = /منصة|منصه|محفظة|محفظه|wallet|paypal|stripe|بوابة|بوابه|gateway|stc ?pay|تمارا|تابي|tabby|tamara|نقاط بيع|pos|شبكة|حوالة|حواله|تحصيل|payment|pay\b|فاي|fi$/i;
   const RXB = /بنك|بنوك|مصرف|bank|الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|(?:^|\s)ساب(?:\s|$)|SNB|مدى|mada/i;
+  const RX_AUTO = /منصة|منصه|محفظة|محفظه|wallet|paypal|stripe|بوابة دفع|بوابه دفع|gateway|stc ?pay|تمارا|تابي|tabby|tamara|نقاط بيع|\bpos\b|فاي/i;
+  const LSN = 'rh_cashno';
+  const nox = () => { try { return String(localStorage.getItem(LSN) || '').split(/[\n,،;]+/).map(x => x.trim()).filter(Boolean); } catch (e) { return []; } };
+  const noxSave = a => { try { localStorage.setItem(LSN, a.join('\n')); } catch (e) { } };
+  const autoHit = (code, name) => RX_AUTO.test(name) && !RX_ACC.test(name) && !/ذمم|عملاء|مدين|receiv|مخزون|قرض|loan|إيراد|ايراد/i.test(name) && !nox().includes(String(code));
   const LS = 'rh_cashx';
   const ux = () => { try { return String(localStorage.getItem(LS) || '').split(/[\n,،;]+/).map(x => x.trim()).filter(Boolean); } catch (e) { return []; } };
   const uxSave = a => { try { localStorage.setItem(LS, a.join('\n')); } catch (e) { } };
@@ -27,6 +32,7 @@
     if ((f === '1' || f === '2') && /جاري\s*(ال)?(شريك|شركاء|مالك)|حساب\s*(ال)?(شريك|شركاء)|مسحوبات|partner.{0,12}(current|drawing)|drawings?/i.test(name)) return 'fin_e';
     if (f === '1') {
       if (userHit(c, name) && !RX_ACC.test(name)) return 'cash';
+      if (autoHit(c, name)) return 'cash';
       if ((RX_CASH.test(name) || RX_BANKN.test(name) || chain(c).some(p => /^(ال)?(بنك|بنوك|مصارف|نقد|نقدية|خزائن|خزينة|الخزينة)|bank|cash/i.test(p.name) && !/ذمم|عملاء|مدين/.test(p.name))) && !RX_ACC.test(name) && !/مدين|ذمم|عملاء|receiv|قرض|loan/i.test(name)) return 'cash';
       if (RX_ACC.test(name)) return 'accdep';
       if (RX_FIX.test(name)) return 'invest';
@@ -39,10 +45,11 @@
   function build() {
     const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { return null; } if (!L || !L.length) return null;
     PARS = null; const from = ST.from, to = ST.to, inP = d => (!from || d >= from) && (!to || d <= to);
-    const R = { from, to, ni: 0, rev: 0, exp: 0, accdep: 0, depExp: 0, wc: {}, inv: {}, fin: {}, cashO: 0, cashC: 0, cashMv: 0, cashAcc: {}, maybe: {}, other: 0, n: 0, noCash: false };
+    const R = { from, to, ni: 0, rev: 0, exp: 0, accdep: 0, depExp: 0, wc: {}, inv: {}, fin: {}, cashO: 0, cashC: 0, cashMv: 0, cashAcc: {}, maybe: {}, auto: {}, other: 0, n: 0, noCash: false };
     const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
     L.forEach(l => {
       const dr = +l.dr || 0, cr = +l.cr || 0, code = String(l.code || ''), nm = String(l.acct || ''), b = bucket(code, nm), key = code + ' - ' + nm;
+      if (b === 'cash' && !RXB.test(nm) && !RX_CASH.test(nm) && autoHit(code, nm)) R.auto[key] = 1;
       if (b === 'cash') { if (from && l.date < from) R.cashO += dr - cr; if (!to || l.date <= to) R.cashC += dr - cr; if (inP(l.date)) { R.cashMv += dr - cr; add(R.cashAcc, key, dr - cr); } return; }
       if (code.charAt(0) === '1' && (b === 'wc_a' || b === 'invest') && (RX_LIKE.test(nm) || RXB.test(nm) || chain(code).some(p => RX_LIKE.test(p.name))) && !/ذمم|عملاء|مدين|receiv|مخزون/i.test(nm)) { const m = R.maybe[key] = R.maybe[key] || { mv: 0, bal: 0, par: (chain(code).slice(-1)[0] || {}).name || '' }; if (!to || l.date <= to) m.bal += dr - cr; if (inP(l.date)) m.mv += dr - cr; }
       if (!inP(l.date)) return; R.n++;
@@ -88,7 +95,7 @@
   }
   // group the cash accounts: banks / cash & treasuries / others, each with its own total; bank-like names under a platform parent still count as banks
   function cashRows(R) {
-    const G = { b: [], c: [], o: [] }; sorted(R.cashAcc).forEach(x => { const nm = x[0].split(' - ').slice(1).join(' - '), code = x[0].split(' - ')[0], ch = chain(code), par = (ch.slice(-1)[0] || {}).name || ''; const isB = RXB.test(nm) || ch.some(p => /بنك|بنوك|bank/i.test(p.name)); const isC = !isB && /نقد|صندوق|خزين|خزنة|cash|treasury|petty/i.test(nm); (isB ? G.b : isC ? G.c : G.o).push([x[0] + (par && /منصة|محفظة|wallet|فاي|pay/i.test(par) ? '  (تحت: ' + par + ')' : ''), x[1]]); });
+    const G = { b: [], c: [], o: [] }; sorted(R.cashAcc).forEach(x => { const nm = x[0].split(' - ').slice(1).join(' - '), code = x[0].split(' - ')[0], ch = chain(code), par = (ch.slice(-1)[0] || {}).name || ''; const isB = RXB.test(nm) || autoHit(code, nm) || ch.some(p => /بنك|بنوك|bank/i.test(p.name)); const isC = !isB && /نقد|صندوق|خزين|خزنة|cash|treasury|petty/i.test(nm); (isB ? G.b : isC ? G.c : G.o).push([x[0] + (par && /منصة|محفظة|wallet|فاي|pay/i.test(par) ? '  (تحت: ' + par + ')' : ''), x[1]]); });
     const out = [], sum = a => r2(a.reduce((t, x) => t + x[1], 0)); const lab = [[G.b, T('إجمالي البنوك', 'Total banks')], [G.c, T('إجمالي النقدية والخزائن', 'Total cash and treasuries')], [G.o, T('إجمالي حسابات نقدية أخرى (مضافة يدويًا / منصات)', 'Total other cash-equivalent accounts')]];
     lab.forEach(g => { if (!g[0].length) return; g[0].forEach(x => out.push({ c: [esc(x[0]), fmt(x[1])] })); out.push(row(g[1], sum(g[0]), 1)); });
     return out;
@@ -98,6 +105,7 @@
     const k = Object.keys(R.maybe || {}); let h = '<div style="border:1px solid #fb923c;background:#fff7ed;border-radius:8px;padding:10px;margin:8px 0;font-size:13px;line-height:1.9"><b>' + T('حسابات شبه بنكية (بنك / منصة / محفظة) ', 'Bank-like accounts ') + '</b>';
     if (k.length) { h += '<div style="color:#9a3412">⚠️ ' + T('الحسابات دي شكلها بنك أو منصة دفع لكنها مش محسوبة ضمن النقدية/إجمالي البنوك. لو هي فلوس فعلية اضغط «احسبه نقدية»:', 'These look like bank/platform accounts but are not counted as cash:') + '</div><table style="border-collapse:collapse;width:100%">' + k.map(x => '<tr><td style="border:1px solid #ddd;padding:3px 6px">' + esc(x) + (R.maybe[x].par ? ' <small>(تحت: ' + esc(R.maybe[x].par) + ')</small>' : '') + '</td><td style="border:1px solid #ddd;padding:3px 6px">' + fmt(r2(R.maybe[x].bal)) + '</td><td class="no-print" style="border:1px solid #ddd;padding:3px 6px"><button class="btn" data-cx="' + esc(x.split(' - ')[0]) + '">' + T('احسبه نقدية', 'Count as cash') + '</button></td></tr>').join('') + '</table>'; }
     else h += '<div style="color:#166534">✅ ' + T('مفيش حساب شبه بنكي خارج النقدية.', 'No bank-like account is outside cash.') + '</div>';
+    const au = Object.keys(R.auto || {}); if (au.length) h += '<div style="color:#166534;margin-top:6px">✅ ' + T('اتحسبت بنك/نقدية تلقائيًا (من اسم المنصة/المحفظة أو الأب في الدليل). لو غلط استبعدها:', 'Counted automatically:') + ' ' + au.map(x => esc(x) + ' <button class="btn no-print" data-cn="' + esc(x.split(' - ')[0]) + '">' + T('استبعد', 'Exclude') + '</button>').join(' ، ') + '</div>';
     const U = ux(); h += '<div class="no-print" style="margin-top:6px">' + T('قائمة حسابات النقدية الإضافية (اسم أو كود، واحد في كل سطر؛ الكود يشمل اللي تحته):', 'Extra cash-equivalent accounts (name or code per line):') + '<br><textarea id="cf-ux" rows="3" style="width:100%" dir="rtl">' + esc(U.join('\n')) + '</textarea><button class="btn" id="cf-uxs">' + T('حفظ القائمة', 'Save list') + '</button></div></div>'; return h;
   }
   function html() {
@@ -135,6 +143,7 @@
     if ($('cf-to')) $('cf-to').onchange = e => { ST.to = e.target.value; rr(); };
     if ($('cf-pdf')) $('cf-pdf').onclick = () => printNow(html());
     if ($('cf-xl')) $('cf-xl').onclick = xl;
+    document.querySelectorAll('[data-cn]').forEach(b => b.onclick = () => { const U = nox(); U.push(b.dataset.cn); noxSave(U); rr(); });
     document.querySelectorAll('[data-cx]').forEach(b => b.onclick = () => { const U = ux(); U.push(b.dataset.cx); uxSave(U); rr(); });
     if ($('cf-uxs')) $('cf-uxs').onclick = () => { uxSave(String($('cf-ux').value).split(/\n+/).map(x => x.trim()).filter(Boolean)); rr(); };
   }
