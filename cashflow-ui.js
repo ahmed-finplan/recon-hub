@@ -11,9 +11,9 @@
   const RX_LOAN = /قرض|قروض|تمويل|سلفة بنك|loan|borrow|financ/i;
   const RX_PART = /شريك|شركاء|مالك|جاري|سحوبات|توزيعات|partner|owner|drawing|dividend/i;
   // ---- robust cash/bank detection: user list (names or codes), known bank names, and the parent group in the chart of accounts
-  const RX_BANKN = /الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|ساب|الفرنسي|SNB|مدى|mada/i;
+  const RX_BANKN = /الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|(?:^|\s)ساب(?:\s|$)|الفرنسي|SNB|مدى|mada/i;
   const RX_LIKE = /منصة|منصه|محفظة|محفظه|wallet|paypal|stripe|بوابة|بوابه|gateway|stc ?pay|تمارا|تابي|tabby|tamara|نقاط بيع|pos|شبكة|حوالة|حواله|تحصيل|payment|pay\b|فاي|fi$/i;
-  const RXB = /بنك|بنوك|مصرف|bank|الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|ساب|SNB|مدى|mada/i;
+  const RXB = /بنك|بنوك|مصرف|bank|الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|(?:^|\s)ساب(?:\s|$)|SNB|مدى|mada/i;
   const LS = 'rh_cashx';
   const ux = () => { try { return String(localStorage.getItem(LS) || '').split(/[\n,،;]+/).map(x => x.trim()).filter(Boolean); } catch (e) { return []; } };
   const uxSave = a => { try { localStorage.setItem(LS, a.join('\n')); } catch (e) { } };
