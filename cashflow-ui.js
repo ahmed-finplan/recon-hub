@@ -10,12 +10,24 @@
   const RX_FIX = /أصول ثابتة|اصول ثابتة|أصل ثابت|معدات|آلات|الات|ماكينات|سيارات|مركبات|أثاث|اثاث|مباني|مبانى|أراضي|اراضي|عقار|أجهزة|اجهزة|حاسب|برمجيات|تحسينات|fixed|equipment|vehicle|machinery|furniture|building|land|property|plant|computer|software/i;
   const RX_LOAN = /قرض|قروض|تمويل|سلفة بنك|loan|borrow|financ/i;
   const RX_PART = /شريك|شركاء|مالك|جاري|سحوبات|توزيعات|partner|owner|drawing|dividend/i;
+  // ---- robust cash/bank detection: user list (names or codes), known bank names, and the parent group in the chart of accounts
+  const RX_BANKN = /الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|ساب|الفرنسي|SNB|مدى|mada/i;
+  const RX_LIKE = /منصة|منصه|محفظة|محفظه|wallet|paypal|stripe|بوابة|بوابه|gateway|stc ?pay|تمارا|تابي|tabby|tamara|نقاط بيع|pos|شبكة|حوالة|حواله|تحصيل|payment|pay\b|فاي|fi$/i;
+  const RXB = /بنك|بنوك|مصرف|bank|الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|ساب|SNB|مدى|mada/i;
+  const LS = 'rh_cashx';
+  const ux = () => { try { return String(localStorage.getItem(LS) || '').split(/[\n,،;]+/).map(x => x.trim()).filter(Boolean); } catch (e) { return []; } };
+  const uxSave = a => { try { localStorage.setItem(LS, a.join('\n')); } catch (e) { } };
+  const norm = x => String(x || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+  let PARS = null;
+  const chain = code => { const c = String(code || ''); if (!PARS) { try { const k = window.__JSTCOA && window.__JSTCOA(); PARS = (k && k.parents) || []; } catch (e) { PARS = []; } } return PARS.filter(p => p.code && p.code !== c && c.startsWith(p.code)); };
+  function userHit(code, name) { const U = ux(); if (!U.length) return false; const nn = norm(name), c = String(code || ''); const ch = chain(c); return U.some(u => /^\d+$/.test(u) ? c.startsWith(u) : (nn.includes(norm(u)) || ch.some(p => norm(p.name).includes(norm(u))))); }
   // classify one account into a cash-flow bucket
   function bucket(code, name) {
     const c = String(code || ''), f = c.charAt(0);
     if ((f === '1' || f === '2') && /جاري\s*(ال)?(شريك|شركاء|مالك)|حساب\s*(ال)?(شريك|شركاء)|مسحوبات|partner.{0,12}(current|drawing)|drawings?/i.test(name)) return 'fin_e';
     if (f === '1') {
-      if (RX_CASH.test(name) && !RX_ACC.test(name) && !/مدين|ذمم|عملاء|receiv/i.test(name)) return 'cash';
+      if (userHit(c, name) && !RX_ACC.test(name)) return 'cash';
+      if ((RX_CASH.test(name) || RX_BANKN.test(name) || chain(c).some(p => /^(ال)?(بنك|بنوك|مصارف|نقد|نقدية|خزائن|خزينة|الخزينة)|bank|cash/i.test(p.name) && !/ذمم|عملاء|مدين/.test(p.name))) && !RX_ACC.test(name) && !/مدين|ذمم|عملاء|receiv|قرض|loan/i.test(name)) return 'cash';
       if (RX_ACC.test(name)) return 'accdep';
       if (RX_FIX.test(name)) return 'invest';
       return 'wc_a';
@@ -26,12 +38,13 @@
   }
   function build() {
     const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { return null; } if (!L || !L.length) return null;
-    const from = ST.from, to = ST.to, inP = d => (!from || d >= from) && (!to || d <= to);
-    const R = { from, to, ni: 0, rev: 0, exp: 0, accdep: 0, depExp: 0, wc: {}, inv: {}, fin: {}, cashO: 0, cashC: 0, cashMv: 0, cashAcc: {}, other: 0, n: 0, noCash: false };
+    PARS = null; const from = ST.from, to = ST.to, inP = d => (!from || d >= from) && (!to || d <= to);
+    const R = { from, to, ni: 0, rev: 0, exp: 0, accdep: 0, depExp: 0, wc: {}, inv: {}, fin: {}, cashO: 0, cashC: 0, cashMv: 0, cashAcc: {}, maybe: {}, other: 0, n: 0, noCash: false };
     const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
     L.forEach(l => {
       const dr = +l.dr || 0, cr = +l.cr || 0, code = String(l.code || ''), nm = String(l.acct || ''), b = bucket(code, nm), key = code + ' - ' + nm;
       if (b === 'cash') { if (from && l.date < from) R.cashO += dr - cr; if (!to || l.date <= to) R.cashC += dr - cr; if (inP(l.date)) { R.cashMv += dr - cr; add(R.cashAcc, key, dr - cr); } return; }
+      if (code.charAt(0) === '1' && (b === 'wc_a' || b === 'invest') && (RX_LIKE.test(nm) || RXB.test(nm) || chain(code).some(p => RX_LIKE.test(p.name))) && !/ذمم|عملاء|مدين|receiv|مخزون/i.test(nm)) { const m = R.maybe[key] = R.maybe[key] || { mv: 0, bal: 0, par: (chain(code).slice(-1)[0] || {}).name || '' }; if (!to || l.date <= to) m.bal += dr - cr; if (inP(l.date)) m.mv += dr - cr; }
       if (!inP(l.date)) return; R.n++;
       if (b === 'pl') { const v = cr - dr; R.ni += v; if (code.charAt(0) === '4') R.rev += v; else { R.exp -= v; if (/إهلاك|اهلاك|استهلاك|depreciation|amortization/i.test(nm)) R.depExp -= v; } }
       else if (b === 'accdep') R.accdep += cr - dr;
@@ -73,6 +86,20 @@
     out.push(row(T('رصيد النقد آخر الفترة (محسوب)', 'Closing cash (computed)'), r2(R.cashO + R.calc), 1));
     return out;
   }
+  // group the cash accounts: banks / cash & treasuries / others, each with its own total; bank-like names under a platform parent still count as banks
+  function cashRows(R) {
+    const G = { b: [], c: [], o: [] }; sorted(R.cashAcc).forEach(x => { const nm = x[0].split(' - ').slice(1).join(' - '), code = x[0].split(' - ')[0], ch = chain(code), par = (ch.slice(-1)[0] || {}).name || ''; const isB = RXB.test(nm) || ch.some(p => /بنك|بنوك|bank/i.test(p.name)); const isC = !isB && /نقد|صندوق|خزين|خزنة|cash|treasury|petty/i.test(nm); (isB ? G.b : isC ? G.c : G.o).push([x[0] + (par && /منصة|محفظة|wallet|فاي|pay/i.test(par) ? '  (تحت: ' + par + ')' : ''), x[1]]); });
+    const out = [], sum = a => r2(a.reduce((t, x) => t + x[1], 0)); const lab = [[G.b, T('إجمالي البنوك', 'Total banks')], [G.c, T('إجمالي النقدية والخزائن', 'Total cash and treasuries')], [G.o, T('إجمالي حسابات نقدية أخرى (مضافة يدويًا / منصات)', 'Total other cash-equivalent accounts')]];
+    lab.forEach(g => { if (!g[0].length) return; g[0].forEach(x => out.push({ c: [esc(x[0]), fmt(x[1])] })); out.push(row(g[1], sum(g[0]), 1)); });
+    return out;
+  }
+  // warning + editor for bank-like accounts that are not counted as cash
+  function maybeBox(R) {
+    const k = Object.keys(R.maybe || {}); let h = '<div style="border:1px solid #fb923c;background:#fff7ed;border-radius:8px;padding:10px;margin:8px 0;font-size:13px;line-height:1.9"><b>' + T('حسابات شبه بنكية (بنك / منصة / محفظة) ', 'Bank-like accounts ') + '</b>';
+    if (k.length) { h += '<div style="color:#9a3412">⚠️ ' + T('الحسابات دي شكلها بنك أو منصة دفع لكنها مش محسوبة ضمن النقدية/إجمالي البنوك. لو هي فلوس فعلية اضغط «احسبه نقدية»:', 'These look like bank/platform accounts but are not counted as cash:') + '</div><table style="border-collapse:collapse;width:100%">' + k.map(x => '<tr><td style="border:1px solid #ddd;padding:3px 6px">' + esc(x) + (R.maybe[x].par ? ' <small>(تحت: ' + esc(R.maybe[x].par) + ')</small>' : '') + '</td><td style="border:1px solid #ddd;padding:3px 6px">' + fmt(r2(R.maybe[x].bal)) + '</td><td class="no-print" style="border:1px solid #ddd;padding:3px 6px"><button class="btn" data-cx="' + esc(x.split(' - ')[0]) + '">' + T('احسبه نقدية', 'Count as cash') + '</button></td></tr>').join('') + '</table>'; }
+    else h += '<div style="color:#166534">✅ ' + T('مفيش حساب شبه بنكي خارج النقدية.', 'No bank-like account is outside cash.') + '</div>';
+    const U = ux(); h += '<div class="no-print" style="margin-top:6px">' + T('قائمة حسابات النقدية الإضافية (اسم أو كود، واحد في كل سطر؛ الكود يشمل اللي تحته):', 'Extra cash-equivalent accounts (name or code per line):') + '<br><textarea id="cf-ux" rows="3" style="width:100%" dir="rtl">' + esc(U.join('\n')) + '</textarea><button class="btn" id="cf-uxs">' + T('حفظ القائمة', 'Save list') + '</button></div></div>'; return h;
+  }
   function html() {
     const R = build();
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('قائمة التدفقات النقدية (الطريقة غير المباشرة)', 'Cash flow statement (indirect method)') + '</h1>';
@@ -83,12 +110,12 @@
     const ok = Math.abs(R.diff) < 0.5;
     h += '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;line-height:1.9;font-size:13px;background:' + (ok ? '#e6f4ea' : '#fff3e0') + ';border:1px solid ' + (ok ? '#34a853' : '#ff9800') + '">' + (ok ? '✅ ' + T('القائمة متطابقة مع حركة حسابات النقدية والبنوك في الدفتر: التغير ' + fmt(R.cashMv) + '.', 'Reconciles to the cash accounts movement: ' + fmt(R.cashMv)) : '⚠️ ' + T('فيه فرق ' + fmt(R.diff) + ' بين القائمة (' + fmt(R.calc) + ') وحركة النقدية في الدفتر (' + fmt(R.cashMv) + '). غالبًا بسبب قيود غير متوازنة أو بنود في الفترة من غير الطرف المقابل في الملف المحمّل، أو قيود إقفال سنة.', 'Difference vs ledger: ' + fmt(R.diff))) + '</div>';
     h += sec(T('القائمة', 'Statement'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], rows(R)));
-    h += sec(T('تسوية مع الدفتر', 'Reconciliation to the ledger'), tbl([T('حساب النقدية / البنك', 'Cash / bank account'), T('حركة الفترة', 'Period movement')], sorted(R.cashAcc).map(x => ({ c: [esc(x[0]), fmt(x[1])] })).concat([row(T('إجمالي حركة النقدية في الدفتر', 'Total cash movement'), R.cashMv, 1), row(T('رصيد النقد أول الفترة', 'Opening cash'), R.cashO), row(T('رصيد النقد آخر الفترة (من الدفتر)', 'Closing cash (ledger)'), R.cashC, 1), row(T('الفرق بين القائمة والدفتر', 'Difference'), R.diff)])));
+    h += sec(T('تسوية مع الدفتر', 'Reconciliation to the ledger'), tbl([T('حساب النقدية / البنك', 'Cash / bank account'), T('حركة الفترة', 'Period movement')], cashRows(R).concat([row(T('إجمالي حركة النقدية في الدفتر', 'Total cash movement'), R.cashMv, 1), row(T('رصيد النقد أول الفترة', 'Opening cash'), R.cashO), row(T('رصيد النقد آخر الفترة (من الدفتر)', 'Closing cash (ledger)'), R.cashC, 1), row(T('الفرق بين القائمة والدفتر', 'Difference'), R.diff)])));
     h += '<div style="font-size:12px;color:#444;line-height:1.8;margin-top:8px"><b>' + T('طريقة التصنيف: ', 'Method: ') + '</b>' + T('النقدية = أصول (كود 1) اسمها نقد/صندوق/خزينة/بنك. الأصول الثابتة = أصول اسمها معدات/سيارات/أثاث/مباني... وتغيرها استثماري. القروض وحقوق الملكية (كود 2 قرض، كود 3) تمويلي. باقي الأصول والالتزامات (عملاء، موردين، مخزون، مقدم، مستحق) تغيرها ضمن التشغيل. الإهلاك مأخوذ من حركة حسابات «مجمع الإهلاك». أرقام الفترة من القيود المحمّلة فقط. راجع التصنيف قبل الاعتماد، ولو حساب اتصنف غلط قولّي اسمه.', 'Classification is by account code and name; review before relying on it.') + '</div>';
     return h + '<div style="font-size:11px;color:#555;margin-top:10px">' + esc('إعداد: أحمد المغازي ومحمد اللواتي') + (CO() ? '<br>' + esc('الشركة: ' + CO()) : '') + '</div></div>';
   }
   const printNow = h => { const r = document.getElementById('printroot'); r.innerHTML = h; const t0 = document.title; document.title = T('تقرير', 'Report'); document.body.classList.add('printing'); const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(() => window.print(), 150); };
-  function view() { return '<div class="card"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><label>' + T('من', 'From') + ' <input type="date" id="cf-from" value="' + esc(ST.from) + '"></label><label>' + T('إلى', 'To') + ' <input type="date" id="cf-to" value="' + esc(ST.to) + '"></label><button class="btn" id="cf-pdf">🖨 PDF / ' + T('طباعة', 'Print') + '</button> <button class="btn" id="cf-xl">⬇ Excel</button></div></div><div class="card" id="cf-body">' + html() + '</div>'; }
+  function view() { return '<div class="card"><div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><label>' + T('من', 'From') + ' <input type="date" id="cf-from" value="' + esc(ST.from) + '"></label><label>' + T('إلى', 'To') + ' <input type="date" id="cf-to" value="' + esc(ST.to) + '"></label><button class="btn" id="cf-pdf">🖨 PDF / ' + T('طباعة', 'Print') + '</button> <button class="btn" id="cf-xl">⬇ Excel</button></div></div>' + (function () { const R = build(); return R ? '<div class="card">' + maybeBox(R) + '</div>' : ''; })() + '<div class="card" id="cf-body">' + html() + '</div>'; }
   function xl() {
     const R = build(); const wb = XLSX.utils.book_new(); const a = [['قائمة التدفقات النقدية (الطريقة غير المباشرة)'], ['الفترة', (R && R.from) || '', (R && R.to) || '']];
     if (R) { a.push([], ['البند', 'المبلغ']); rows(R).forEach(r => a.push([String(r.c[0]).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&'), r.c[1] === '' ? '' : (r.c[1] === '-' ? 0 : null)])); }
@@ -108,7 +135,9 @@
     if ($('cf-to')) $('cf-to').onchange = e => { ST.to = e.target.value; rr(); };
     if ($('cf-pdf')) $('cf-pdf').onclick = () => printNow(html());
     if ($('cf-xl')) $('cf-xl').onclick = xl;
+    document.querySelectorAll('[data-cx]').forEach(b => b.onclick = () => { const U = ux(); U.push(b.dataset.cx); uxSave(U); rr(); });
+    if ($('cf-uxs')) $('cf-uxs').onclick = () => { uxSave(String($('cf-ux').value).split(/\n+/).map(x => x.trim()).filter(Boolean)); rr(); };
   }
-  window.__CF = { build, html, bucket };
+  window.__CF = { build, html, bucket, cashRows };
   E.tabs.push(['cfs', '💵 التدفقات النقدية']); E.views.cfs = view; E.binds.cfs = bind;
 })();
