@@ -153,6 +153,7 @@
     catch (e) { Q.log.push(T('المتصفح ما قدرش يتصل بقيود مباشرة (غالبًا منع CORS أو المفتاح غلط): ' + e.message + '. استخدم ملف الاستيراد بدل الإرسال المباشر.', 'Browser could not reach Qoyod (CORS?): ' + e.message)); }
   }
   async function post(item) {
+    throw new Error('sending disabled');
     const r = await fetch(Q.base + '/journal_entries', { method: 'POST', headers: { 'API-KEY': Q.key, 'Accept': 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(item.p) });
     let t = ''; try { t = (await r.text()).slice(0, 200); } catch (e) { } return { ok: r.ok, st: r.status, t };
   }
@@ -256,7 +257,7 @@
     h += mapReview(P);
     h += '<div class="row" style="gap:8px;margin-top:8px"><button class="btn" id="qy-json">' + T('٢. تنزيل كل القيود الجاهزة JSON (تشغيل جاف، بدون إرسال)', '2. Download JSON (dry run)') + '</button><button class="btn" id="qy-csv">' + T('٣. تنزيل ملف استيراد CSV (البديل الأضمن)', '3. Import CSV') + '</button></div>';
     const left = P.ready.filter(x => sent().indexOf(x.ek) < 0).length;
-    h += '<div style="margin-top:10px;border:2px solid #be123c;border-radius:8px;padding:10px"><b>' + T('الإرسال الفعلي إلى قيود', 'Actual send') + '</b><br>' + T('اكتب كلمة: أوافق (بالظبط) علشان تفعّل الأزرار:', 'Type the confirmation word:') + ' <input id="qy-ok" style="width:120px" value="' + esc(Q.ok || '') + '"> <button class="btn" id="qy-one"' + (Q.ok === 'أوافق' && left ? '' : ' disabled') + '>' + T('٤. أرسل قيد واحد تجريبي', '4. Send ONE test entry') + '</button> <button class="btn" id="qy-all"' + (Q.ok === 'أوافق' && Q.tested && left ? '' : ' disabled') + '>' + T('٥. أرسل الباقي (' + left + ')', '5. Send the rest') + '</button><div style="font-size:12px;color:#555">' + T('زر الباقي بيشتغل بعد نجاح القيد التجريبي، ويقف عند أول خطأ، ومش بيعيد قيد اتبعت قبل كده في نفس الجلسة.', 'Stops at first error; skips entries already sent in this session.') + '</div></div>';
+    h += '<div id="qy-locked" style="margin-top:10px;border:2px solid #be123c;border-radius:8px;padding:10px;background:#fef2f2"><b>🔒 ' + T('الإرسال المباشر إلى قيود موقوف', 'Direct sending to Qoyod is disabled') + '</b><div style="font-size:13px;line-height:1.9">' + T('قيود مفيهاش بيئة تجريبية: كل الطلبات بتتنفذ على الحسابات الحقيقية، ومفيش في التوثيق قيد مسودة أو إلغاء أو منع تكرار. علشان كده الإرسال مقفول لحد ما نتأكد من الشركة الهدف وطريقة آمنة. استخدم «تنزيل JSON» و«تنزيل CSV» والمعاينة، ورفع الملف يدويًا في قيود.', 'Qoyod has no sandbox; requests hit live books, with no documented draft, delete or duplicate protection. Sending is locked. Use the JSON/CSV downloads and import manually.') + '</div></div>';
     return h + '</div>';
   }
   function bind() {
