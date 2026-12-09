@@ -1384,4 +1384,44 @@
     document.addEventListener('toggle', () => { setTimeout(save, 50); }, true);
     window.addEventListener('beforeunload', () => { restoring = false; save(); });
   })();
+
+  // ===== share for review: one self-contained read-only HTML file, chosen sections only =====
+  const SHR = { sec: { partners: 1, settle: 0, cf: 0, full: 0, notes: 0, fu: 0 }, anon: false, extra: '' };
+  const SHR_SEC = [['partners', 'جاري الشركاء والكشف التوضيحي لكل شريك'], ['settle', 'تصفية الشركاء'], ['cf', 'قائمة التدفقات النقدية'], ['full', 'التقرير الشامل (ملخص لصاحب المال)'], ['notes', 'تقرير الملاحظات'], ['fu', 'المتابعة والملاحظات والمشاكل']];
+  function shrBuild(opt) {
+    const D = data(); if (!D) return { err: 'مفيش بيانات محمّلة.' }; opt = opt || SHR; const parts = [], tried = [];
+    const add = (k, f) => { if (!opt.sec[k]) return; try { const h = f(); if (h) parts.push(h); tried.push(k); } catch (e) { parts.push('<p>(تعذر تجهيز قسم: ' + esc(k) + ')</p>'); } };
+    add('partners', () => partnersOwner(D, true) + stmtSection(D)); add('settle', () => settleReport(D, false)); add('cf', () => (window.__CF ? window.__CF.html() : '')); add('full', () => ownerReport(D)); add('notes', () => notesReport(D)); add('fu', () => fuHtml(D));
+    if (!tried.length) return { err: 'اختار قسم واحد على الأقل.' };
+    let body = parts.join('<hr style="margin:18px 0;border:0;border-top:1px solid #cbd5e1">') + foot();
+    body = body.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<a [^>]*class="ddl"[^>]*>([\s\S]*?)<\/a>/g, '$1').replace(/<(button|select|textarea|iframe|form)\b[\s\S]*?<\/\1>/gi, '').replace(/<input\b[^>]*>/gi, '').replace(/\son[a-z]+="[^"]*"/gi, '').replace(/\son[a-z]+='[^']*'/gi, '').replace(/\shref="[^"]*"/gi, '').replace(/<link[^>]*>/gi, '');
+    let name = CO(), PDn = [];
+    if (opt.anon) {
+      try { partnerData(D).rows.forEach(x => PDn.push(x.p.name)); } catch (e) { }
+      const map = []; PDn.forEach((n, i) => { const lab = 'شريك ' + (i + 1); map.push([n, lab]); const core = n.replace(/^(جاري\s*(ال)?(شريك|شركاء|مالك)\s*[-:]?\s*)/, '').replace(/^[-\s]+/, '').trim(); if (core && core !== n && core.length > 2) map.push([core, lab]); });
+      String(opt.extra || '').split('\n').map(z => z.trim()).filter(z => z.length > 1).forEach((z, i) => map.push([z, 'جهة ' + (i + 1)]));
+      if (name) map.push([name, 'شركة (مخفية)']);
+      map.sort((a, b) => b[0].length - a[0].length).forEach(m => { body = body.split(m[0]).join(m[1]); const e1 = esc(m[0]); if (e1 !== m[0]) body = body.split(e1).join(m[1]); });
+    }
+    const bad = /github\.io|recon-hub|ahmed-finplan|githubusercontent|<script|\son[a-z]+=|https?:\/\//i; const bm = body.match(bad); if (bm) return { err: 'وقفت التصدير لأن فيه عنصر مش مسموح في الملف (' + bm[0] + ').' };
+    const css = 'body{font-family:Tahoma,Arial,sans-serif;margin:0;padding:12px;background:#fff;color:#111}table{border-collapse:collapse}h1,h2,h3,h4{color:#14285a}details summary{cursor:pointer}';
+    const html = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>تقرير للمراجعة</title><style>' + css + '</style></head><body><div style="background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px">نسخة للقراءة فقط من تقرير مالي. لقطة ثابتة بتاريخ ' + new Date().toISOString().slice(0, 10) + (opt.anon ? ' (الأسماء مخفية)' : '') + '. مش بتتحدّث، وفيها الأقسام المختارة بس.</div>' + body + '</body></html>';
+    return { html, sections: tried, anon: !!opt.anon };
+  }
+  window.__shrBuild = shrBuild; window.__SHR = SHR;
+  function viewShr() {
+    const D = data(); if (!D) return '<div class="card"><h3>📤 ' + T('مشاركة للمراجعة', 'Share for review') + '</h3><p>' + T('ارفع ملف قيود اليومية الأول.', 'Load the journal first.') + '</p></div>';
+    return '<div class="card"><h3>📤 ' + T('مشاركة للمراجعة (ملف للقراءة فقط)', 'Share for review (read-only file)') + '</h3>' + periodBar() + '<div style="font-size:13px;line-height:1.9;background:#ecfdf5;border:1px solid #6ee7b7;border-radius:8px;padding:8px 12px;margin:6px 0">' + T('الأداة بتجهز <b>ملف واحد HTML</b> فيه الأقسام اللي تختارها بس، بأرقام ثابتة، من غير أي سكربت ولا رابط للأداة ولا لبياناتك الباقية. بياناتك مش بتترفع على أي موقع. إنت اللي تبعت الملف.', 'One static HTML file with only the chosen sections.') + '</div><div style="margin:8px 0"><b>' + T('الأقسام:', 'Sections:') + '</b><br>' + SHR_SEC.map(z => '<label style="display:block;margin:3px 0"><input type="checkbox" class="shr-c" data-k="' + z[0] + '"' + (SHR.sec[z[0]] ? ' checked' : '') + '> ' + z[1] + '</label>').join('') + '</div><label style="display:block;margin:6px 0"><input type="checkbox" id="shr-anon"' + (SHR.anon ? ' checked' : '') + '> ' + T('إخفاء الأسماء (الشركاء واسم الشركة وأي أسماء تكتبها تحت)', 'Hide names') + '</label><textarea id="shr-extra" rows="3" style="width:100%;max-width:520px" placeholder="' + T('أسماء إضافية تتخفي (اسم في كل سطر): عملاء، موردين...', 'Extra names, one per line') + '">' + esc(SHR.extra) + '</textarea><div class="row" style="margin-top:8px"><button class="btn" id="shr-go">⬇ ' + T('تنزيل ملف المراجعة', 'Download review file') + '</button></div><div id="shr-msg" style="font-size:13px;margin:6px 0"></div><div style="font-size:12.5px;line-height:1.9;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:8px 12px;margin-top:8px"><b>' + T('إزاي تشاركه بأمان:', 'How to share safely:') + '</b><ol style="margin:4px 0;padding-inline-start:20px"><li>' + T('ابعته كملف مباشر (واتساب/إيميل) للشخص بنفسه، أو ارفعه على Google Drive الخاص بك وشاركه "عرض فقط" مع إيميل الشخص بالاسم (مش "أي حد معاه الرابط").', 'Send the file directly or via private Drive view-only.') + '</li><li>' + T('الملف فيه أرقامك الحقيقية. أي حد معاه الملف يقدر يشوفها ويبعتها لغيره. لو الأسماء مهمة فعّل إخفاء الأسماء، وده مش بيخفي الأرقام ولا أسماء ما كتبتهاش.', 'The file contains real numbers.') + '</li><li>' + T('ما تحطّش الملف على GitHub Pages ولا أي رابط عام. ده بيكشف البيانات لأي حد.', 'Never put it on a public link.') + '</li></ol></div></div>';
+  }
+  function bindShr() {
+    document.querySelectorAll('.shr-c').forEach(c => c.onchange = () => { SHR.sec[c.dataset.k] = c.checked ? 1 : 0; });
+    const a = document.getElementById('shr-anon'); if (a) a.onchange = () => { SHR.anon = a.checked; };
+    const x = document.getElementById('shr-extra'); if (x) x.oninput = () => { SHR.extra = x.value; };
+    const g = document.getElementById('shr-go'); if (g) g.onclick = () => {
+      const m = document.getElementById('shr-msg'), r = shrBuild(SHR); if (r.err) { if (m) m.innerHTML = '<span style="color:#be123c">' + esc(r.err) + '</span>'; return; }
+      const b = new Blob([r.html], { type: 'text/html;charset=utf-8' }), u = URL.createObjectURL(b), l = document.createElement('a'); l.href = u; l.download = 'review-snapshot.html'; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000);
+      if (m) m.innerHTML = '<span style="color:#0b6e4f">✔ ' + T('اتنزل الملف: ' + r.sections.length + ' قسم' + (r.anon ? '، الأسماء مخفية' : '') + '. افتحه بنفسك وراجعه قبل ما تبعته.', 'Downloaded.') + '</span>';
+    };
+  }
+  E.tabs.push(['shr', '📤 مشاركة للمراجعة']); E.views.shr = viewShr; E.binds.shr = bindShr;
 })();
