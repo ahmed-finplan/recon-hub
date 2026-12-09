@@ -13,6 +13,7 @@
   // classify one account into a cash-flow bucket
   function bucket(code, name) {
     const c = String(code || ''), f = c.charAt(0);
+    if ((f === '1' || f === '2') && /جاري\s*(ال)?(شريك|شركاء|مالك)|حساب\s*(ال)?(شريك|شركاء)|مسحوبات|partner.{0,12}(current|drawing)|drawings?/i.test(name)) return 'fin_e';
     if (f === '1') {
       if (RX_CASH.test(name) && !RX_ACC.test(name) && !/مدين|ذمم|عملاء|receiv/i.test(name)) return 'cash';
       if (RX_ACC.test(name)) return 'accdep';
