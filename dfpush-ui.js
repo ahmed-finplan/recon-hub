@@ -3,15 +3,15 @@
   'use strict';
   const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
   const r2 = v => Math.round(v * 100) / 100;
-  const D = { sub: '', key: '', cats: [], accts: [], read: false, msg: '', busy: false, cre: {}, log: [], pick: {}, done: (function () { try { return JSON.parse(localStorage.getItem('rh_dfp_done') || '{}'); } catch (e) { return {}; } })(), tested: false };
+  const D = { sub: '', key: '', ssub: '', skey: '', src: null, ai: false, aiMsg: '', sug: {}, cats: [], accts: [], read: false, msg: '', busy: false, cre: {}, log: [], pick: {}, done: (function () { try { return JSON.parse(localStorage.getItem('rh_dfp_done') || '{}'); } catch (e) { return {}; } })(), tested: false };
   window.__DFT = { list: [] };
   const box = (b, c) => '<div style="margin:8px 0;padding:9px 12px;border-radius:8px;line-height:1.9;font-size:13px;background:' + c + '">' + b + '</div>';
-  const base = () => 'https://' + String(D.sub).replace(/^https?:\/\//, '').split('.')[0].replace(/[^a-z0-9-]/gi, '') + '.daftara.com/api2';
+  const baseOf = sub => 'https://' + String(sub).replace(/^https?:\/\//, '').split('.')[0].replace(/[^a-z0-9-]/gi, '') + '.daftara.com/api2';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
-  async function api(method, path, body) {
-    const h = { apikey: D.key, Accept: 'application/json' }; if (body) h['Content-Type'] = 'application/json';
+  async function api(method, path, body, co) {
+    co = co || { sub: D.sub, key: D.key }; const h = { apikey: co.key, Accept: 'application/json' }; if (body) h['Content-Type'] = 'application/json';
     for (let i = 0; i < 4; i++) {
-      let r; try { r = await fetch(base() + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined, redirect: 'manual' }); } catch (e) { if (i === 3) return { st: 0, js: { raw: String(e.message) } }; await sleep(2000 * (i + 1)); continue; }
+      let r; try { r = await fetch(baseOf(co.sub) + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined, redirect: 'manual' }); } catch (e) { if (i === 3) return { st: 0, js: { raw: String(e.message) } }; await sleep(2000 * (i + 1)); continue; }
       if (r.status === 429 || r.status >= 500) { if (i === 3) return { st: r.status, js: {} }; await sleep(4000 * (i + 1)); continue; }
       if (r.type === 'opaqueredirect') return { st: 302, js: {} };
       let js = {}; try { js = await r.json(); } catch (e) { }
@@ -19,7 +19,7 @@
     }
     return { st: 0, js: {} };
   }
-  async function readAll(path) { const out = []; let pg = 1; for (;;) { const x = await api('GET', path + (path.indexOf('?') < 0 ? '?' : '&') + 'limit=100&page=' + pg); if (x.st !== 200) return { err: x.st + ' ' + JSON.stringify(x.js).slice(0, 160) }; (x.js.data || []).forEach(i => out.push(i)); const pc = (x.js.pagination && x.js.pagination.page_count) || 1; if (pg >= pc) break; pg++; await sleep(300); } return { out }; }
+  async function readAll(path, co, prog) { const out = []; let pg = 1; for (;;) { const x = await api('GET', path + (path.indexOf('?') < 0 ? '?' : '&') + 'limit=100&page=' + pg, null, co); if (x.st !== 200) return { err: x.st + ' ' + JSON.stringify(x.js).slice(0, 160) }; (x.js.data || []).forEach(i => out.push(i)); const pc = (x.js.pagination && x.js.pagination.page_count) || 1; if (prog) prog(pg, pc); if (pg >= pc) break; pg++; await sleep(300); } return { out }; }
   async function readChart() {
     D.busy = true; D.msg = T('بقرأ الشجرة (قراءة فقط)...', 'Reading...'); rr();
     const c = await readAll('/journal_cats.json'); if (c.err) { D.busy = false; D.msg = T('فشلت قراءة المجلدات: ' + c.err + ' (401/403 = المفتاح غلط أو من غير صلاحية Manage Journal Accounts)', 'Failed: ' + c.err); rr(); return false; }
@@ -28,6 +28,48 @@
     D.accts = a.out.map(i => i.JournalAccount || i).map(x => ({ id: x.id, code: String(x.code), name: x.name, cat: x.journal_cat_id, type: x.type }));
     window.__DFT.list = D.accts.map(x => ({ code: x.code, name: x.name })); D.read = true; window.__MIG.tgt = -3;
     D.busy = false; D.msg = T('اتقرأت الشجرة: ' + D.cats.length + ' مجلد و' + D.accts.length + ' حساب.', 'Read ' + D.cats.length + ' categories, ' + D.accts.length + ' accounts.'); rr(); return true;
+  }
+
+  const SRCH = ['التاريخ', 'رقم القيد', 'بيان القيد', 'معرف الحساب', 'الحساب', 'كود الحساب', 'مدين', 'دائن', 'بيان السطر', 'مركز التكلفة', 'نسبة مركز التكلفة', 'نوع المصدر', 'رقم المصدر'];
+  async function readSource() {
+    const co = { sub: D.ssub, key: D.skey }; D.msg = T('بقرأ حسابات الشركة القديمة...', 'Reading source...'); rr();
+    const a = await readAll('/journal_accounts.json', co); if (a.err) return T('الشركة القديمة: فشلت قراءة الحسابات (' + a.err + ')', 'Source accounts failed');
+    const am = {}; a.out.map(i => i.JournalAccount || i).forEach(x => { am[x.id] = { code: String(x.code), name: x.name }; });
+    const j = await readAll('/journals.json?sort=date&direction=asc', co, (p, c) => { D.msg = T('بقرأ قيود الشركة القديمة... صفحة ' + p + ' من ' + c, 'Reading journals'); rr(); }); if (j.err) return T('الشركة القديمة: فشلت قراءة القيود (' + j.err + ')', 'Source journals failed');
+    const rows = [], seen = {}; let nd = 0, nj = 0, na = 0, nbad = 0;
+    j.out.map(i => i.Journal || i).forEach(x => {
+      if (+x.draft === 1) { nd++; return; } const lines = x.JournalTransaction || []; if (!lines.length) return;
+      let no = String(x.number || x.id); if (seen[no]) no = no + '-' + x.id; seen[no] = 1; nj++; if (+x.is_automatic === 1) na++;
+      lines.forEach(l => { const ac = am[l.journal_account_id]; if (!ac) { nbad++; return; } rows.push([String(x.date).slice(0, 10), no, x.description || '', String(l.journal_account_id), ac.name, ac.code, String(+l.debit || 0), String(+l.credit || 0), l.description || '', '', '', '', String(x.id)]); });
+    });
+    const S = window.__H.S; S.ds = (S.ds || []).filter(d => d.name !== 'daftra-api-journals'); S.ds.push({ name: 'daftra-api-journals', headers: SRCH, rows });
+    D.src = { acc: Object.keys(am).length, nj, nd, na, nbad, lines: rows.length }; return '';
+  }
+  function parseJ(t) { const m = String(t || '').match(/\[[\s\S]*\]/); if (!m) return null; try { const a = JSON.parse(m[0]); return Array.isArray(a) ? a : null; } catch (e) { return null; } }
+  async function runAI(B) {
+    const X = window.__QAIX; if (!X || !X.gk()) { D.aiMsg = T('الصق مفتاح Gemini في شريط 🔑 فوق الأول.', 'Enter the Gemini key first.'); rr(); return; }
+    const nw = B.accts.filter(a => a.sel === 'NEW'); if (!nw.length) { D.aiMsg = T('مفيش حسابات محتاجة اقتراح.', 'Nothing to suggest.'); rr(); return; }
+    D.busy = true; D.aiMsg = T('الذكاء بيقرأ الأسماء...', 'Running...'); rr();
+    try {
+      const model = await X.model(); if (!model) throw new Error('no model');
+      const tg = D.accts.map(t => t.code + ' | ' + t.name).join('\n'), fl = D.cats.map(c => c.code + ' | ' + c.name).join('\n'), sug = {};
+      for (let i = 0; i < nw.length; i += 40) {
+        const part = nw.slice(i, i + 40), src = part.map(a => a.code + ' | ' + a.name + ' | ' + a.cls).join('\n');
+        const txt = 'You are an accountant. For each SOURCE account decide: (1) "to": the code of an equivalent existing TARGET account (same meaning; Arabic/English variants allowed) or null; (2) if null, "parent": the code of the best TARGET FOLDER to create it under, or null. Use only codes that appear in the lists. Answer JSON only: [{"from":"<source code>","to":"<code or null>","parent":"<folder code or null>"}]\n\nSOURCE (code | name | class):\n' + src + '\n\nTARGET ACCOUNTS (code | name):\n' + tg + '\n\nTARGET FOLDERS (code | name):\n' + fl;
+        const r = await fetch(X.GB + '/models/' + model + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': X.gk(), 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: txt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }) });
+        if (!r.ok) throw new Error('HTTP ' + r.status + (r.status === 429 ? ' (حد الاستخدام المجاني، جرّب بعد دقيقة)' : ''));
+        const jj = await r.json(), tx = (((jj.candidates || [])[0] || {}).content || {}).parts, arr = parseJ((tx || []).map(p => p.text || '').join('')); if (!arr) throw new Error('رد غير مقروء');
+        arr.forEach(o => { if (o && o.from != null) sug[String(o.from)] = { to: o.to == null ? null : String(o.to), parent: o.parent == null ? null : String(o.parent) }; });
+        if (i + 40 < nw.length) await sleep(4500);
+      }
+      // local validation: AI is untrusted
+      const tcode = {}; D.accts.forEach(t => { tcode[t.code] = t; }); const fcode = {}; D.cats.forEach(c => { fcode[c.code] = c; }); let rej = 0; const ok = {};
+      nw.forEach(a => { const o = sug[a.code]; if (!o) return; const exp = bType(a);
+        if (o.to) { const t = tcode[o.to]; if (t && (t.type === undefined || t.type === null || +t.type === exp)) ok[a.code] = { to: o.to, name: t.name }; else rej++; }
+        else if (o.parent) { const f = fcode[o.parent]; if (f) ok[a.code] = { parent: f.id, pname: f.code + ' ' + f.name }; else rej++; } });
+      D.sug = ok; D.aiMsg = T('الذكاء (' + model + ') قدّم ' + Object.keys(ok).length + ' اقتراح صالح' + (rej ? ' ورفضت الأداة ' + rej + ' اقتراح (كود مش موجود أو نوع مدين/دائن مختلف)' : '') + '. راجعهم قبل القبول.', 'AI done');
+    } catch (e) { D.aiMsg = T('فشل الذكاء: ' + e.message, 'AI failed: ' + e.message); }
+    D.busy = false; rr();
   }
   const used = () => { const u = {}; D.cats.forEach(c => { u[c.code] = 1; }); D.accts.forEach(c => { u[c.code] = 1; }); Object.keys(D.cre).forEach(k => { u[D.cre[k].code] = 1; }); return u; };
   const bType = a => { const f = String(a.code).charAt(0); return (f === '1' || /[5-9]/.test(f)) ? 1 : (f === '2' || f === '3' || f === '4') ? 0 : (a.dr >= a.cr ? 1 : 0); };
@@ -77,17 +119,21 @@
   const csvq = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
   function dl(name, text, mime) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: mime })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
   function view() {
-    let h = '<div class="card"><h3>' + T('نقل مباشر: دفترة إلى دفترة', 'Direct transfer: Daftra to Daftra') + '</h3>';
-    h += box(T('الخطوات: ١) اكتب اسم الشركة الجديدة والمفتاح وافتح «قراءة الشجرة» (قراءة فقط) ← ٢) راجع الربط والحسابات اللي هتتنشأ ← ٣) اكتب «نعم» عشان تنشأ الحسابات الناقصة ← ٤) قيد تجريبي واحد ← ٥) باقي القيود. كل القيود بتتسجل <b>مسودة</b> ومفيش إصدار تلقائي. المفتاح بيفضل في الصفحة بس وبيضيع لما تقفلها.', 'Steps...'), '#eff6ff');
-    h += box('<b>' + T('مهم: ', 'Note: ') + '</b>' + T('مفتاح الـ API لازم يكون من الشركة <b>الجديدة</b> وبصلاحية <b>Manage Journal Accounts</b> (علشان يقرأ الحسابات وينشئ الناقص)، وأي مستخدم له صلاحية القيود. لو ظهر 401 أو 403 يبقى المفتاح غلط أو الصلاحية/الباقة ناقصة.', 'Key must be for the NEW company with Manage Journal Accounts.'), '#fff3e0');
-    h += '<div class="row" style="gap:8px;align-items:end"><label>' + T('اسم شركة دفترة (اللي قبل .daftara.com)', 'Daftra subdomain') + '<input id="df-sub" dir="ltr" value="' + esc(D.sub) + '" style="min-width:200px"></label><label>' + T('مفتاح API', 'API key') + '<input id="df-key" type="password" autocomplete="off" dir="ltr" value="' + esc(D.key) + '" style="min-width:260px"></label><button class="btn" id="df-read"' + (D.busy ? ' disabled' : '') + '>' + T('١. قراءة شجرة الهدف (قراءة فقط)', '1. Read target chart') + '</button></div>';
+    let h = '<div class="card"><h3>' + T('نقل مباشر من شركة دفترة لشركة دفترة', 'Direct Daftra to Daftra transfer') + '</h3>';
+    h += box('<b>' + T('بسيط: ', 'Simple: ') + '</b>' + T('اكتب اسم الشركة القديمة ومفتاحها، واسم الشركة الجديدة ومفتاحها، وبعدين دوس «ابدأ». الأداة بتقرا الشركتين لوحدها (من غير ملفات)، وتقترحلك الربط، وانت بتراجع وتوافق، وبعدها بتنقل القيود كمسودات.', 'Enter both companies and press Start.'), '#eff6ff');
+    h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px">' +
+      '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px"><b>' + T('١. الشركة القديمة (اللي هنقل منها)', '1. Old company') + '</b><label style="display:block">' + T('اسم الشركة (قبل .daftara.com)', 'Subdomain') + '<input id="df-ssub" dir="ltr" value="' + esc(D.ssub) + '" style="width:100%"></label><label style="display:block">' + T('مفتاح API', 'API key') + '<input id="df-skey" type="password" autocomplete="off" dir="ltr" value="' + esc(D.skey) + '" style="width:100%"></label></div>' +
+      '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px"><b>' + T('٢. الشركة الجديدة (اللي هننقل ليها)', '2. New company') + '</b><label style="display:block">' + T('اسم الشركة (قبل .daftara.com)', 'Subdomain') + '<input id="df-sub" dir="ltr" value="' + esc(D.sub) + '" style="width:100%"></label><label style="display:block">' + T('مفتاح API', 'API key') + '<input id="df-key" type="password" autocomplete="off" dir="ltr" value="' + esc(D.key) + '" style="width:100%"></label></div></div>';
+    h += '<div style="font-size:12px;color:#92400e;margin:6px 0">' + T('مفتاح الشركة الجديدة لازم يكون بصلاحية <b>Manage Journal Accounts</b> (علشان تتنشأ الحسابات الناقصة). المفاتيح بتفضل في الصفحة بس وبتضيع لما تقفلها. مفيش حاجة بتتكتب في الشركة القديمة أبدًا (قراءة فقط).', 'New key needs Manage Journal Accounts.') + '</div>';
+    h += '<button class="btn" id="df-read" style="background:#0b6e4f;color:#fff;font-size:15px"' + (D.busy ? ' disabled' : '') + '>' + T('▶ ابدأ (قراءة الشركتين فقط، مفيش كتابة)', 'Start (read only)') + '</button>';
     if (D.msg) h += box(esc(D.msg), '#f1f5f9');
+    if (D.src) h += box(T('الشركة القديمة: ' + D.src.acc + ' حساب، و' + D.src.nj + ' قيد (' + D.src.lines + ' سطر)' + (D.src.nd ? '، وقيود مسودة اتخطت: ' + D.src.nd : '') + (D.src.na ? '، منها قيود تلقائية من الفواتير والمدفوعات: ' + D.src.na : '') + (D.src.nbad ? '، سطور بحساب مجهول اتخطت: ' + D.src.nbad : '') + '.', 'Source read.'), '#ecfdf5');
     const B = window.__MIGB && window.__MIGB(), P = window.__QPLAN && window.__QPLAN();
-    if (!B) return h + box(T('حمّل ملف القيود (دفتر اليومية) من الشركة القديمة الأول.', 'Load the journal file first.'), '#fee2e2') + '</div>';
-    if (!D.read) return h + box(T('بعد قراءة الشجرة هتظهر مراجعة الربط.', 'After reading the chart the mapping review appears.'), '#f1f5f9') + '</div>';
+    if (!B) return h + box(T('دوس «ابدأ». (لو عندك ملفات دفتر يومية محمّلة قبل كده، تقدر تسيب خانات الشركة القديمة فاضية.)', 'Press Start.'), '#f1f5f9') + '</div>';
+    if (!D.read) return h + box(T('اكتب بيانات الشركة الجديدة ودوس «ابدأ» علشان تظهر المراجعة.', 'Enter the new company.'), '#f1f5f9') + '</div>';
     const link = B.accts.filter(a => a.sel !== 'NEW' && a.sel !== 'SKIP'), nw = B.accts.filter(a => a.sel === 'NEW');
     h += '<div style="font-size:13px;line-height:1.9">' + T('حسابات المصدر: ', 'Source accounts: ') + '<b>' + B.accts.length + '</b> | ' + T('اتربطت بحساب موجود: ', 'mapped: ') + '<b style="color:#15803d">' + link.length + '</b> | ' + T('محتاجة إنشاء: ', 'to create: ') + '<b style="color:#b45309">' + nw.length + '</b> | ' + T('اتنشأت: ', 'created: ') + '<b>' + Object.keys(D.cre).length + '</b></div>';
-    h += box(T('الربط بيتم بالقواعد (نفس الاسم أو تشابه عالي). عشان تعدّل ربط أي حساب أو تستعين بالذكاء الاصطناعي (أسماء فقط، من غير أرقام)، افتح تبويب «ترحيل بين البرامج» ثم «إرسال القيود» ← قسم الاختياري ← اقتراح الذكاء. الدليل الهدف بقى هو الشجرة اللي اتقرأت من دفترة.', 'Rules map by name; edit in the migration tab.'), '#f8fafc');
+    h += '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px;margin:8px 0;font-size:13px"><b>' + T('اقتراح الذكاء الاصطناعي (اختياري)', 'AI suggestions (optional)') + '</b><div style="color:#92400e;font-size:12px">' + T('مقفول افتراضيًا. بيبعت لـ Google Gemini (المجاني) أسماء الحسابات وتصنيفها بس، من غير أي أرقام أو مبالغ، والنسخة المجانية ممكن Google تستخدم اللي بيتبعت فيها. الربط بالقواعد (نفس الاسم أو متشابه) شغال في كل الأحوال، والذكاء بيقترح بس للحسابات اللي القواعد ما لقيتلهاش مقابل، وانت اللي بتقبل.', 'Names only.') + '</div><label><input type="checkbox" id="df-ai"' + (D.ai ? ' checked' : '') + '> ' + T('شغّل الذكاء الاصطناعي', 'Enable AI') + '</label> ' + (D.ai ? '<button class="btn" id="df-airun"' + (D.busy ? ' disabled' : '') + '>' + T('اقترح للحسابات الناقصة (' + nw.length + ')', 'Suggest') + '</button>' : '') + (D.aiMsg ? '<div>' + esc(D.aiMsg) + '</div>' : '') + (Object.keys(D.sug).length ? '<div style="max-height:220px;overflow:auto"><table style="width:100%;font-size:12px;border-collapse:collapse">' + B.accts.filter(x => D.sug[x.code]).map(x => { const o = D.sug[x.code]; return '<tr><td>' + esc(x.code + ' ' + x.name) + '</td><td>' + (o.to ? T('= حساب موجود ', '= existing ') + esc(o.to + ' ' + o.name) : T('ينشأ تحت ', 'create under ') + esc(o.pname)) + '</td><td><button class="btn" data-dfa="' + esc(x.code) + '">' + T('اقبل', 'Accept') + '</button></td></tr>'; }).join('') + '</table><button class="btn" id="df-aiall" style="margin-top:4px">' + T('اقبل كل الاقتراحات', 'Accept all') + '</button></div>' : '') + '</div>';
     if (link.some(a => a.conf === 'mid')) h += '<details><summary style="cursor:pointer">' + T('ربط بتشابه فقط، راجعه (' + link.filter(a => a.conf === 'mid').length + ')', 'Similar-name matches') + '</summary><div style="max-height:220px;overflow:auto;font-size:12px">' + link.filter(a => a.conf === 'mid').map(a => esc(a.code + ' ' + a.name) + ' ← ' + esc(a.sel) + ' (' + esc(a.why) + ')').join('<br>') + '</div></details>';
     const pl = createPlan(B);
     if (pl.length) {
@@ -107,9 +153,13 @@
   }
   function bind() {
     const $ = id => document.getElementById(id);
-    if ($('df-sub')) $('df-sub').onchange = e => { D.sub = e.target.value.trim(); };
-    if ($('df-key')) $('df-key').onchange = e => { D.key = e.target.value.trim(); };
-    if ($('df-read')) $('df-read').onclick = () => { D.sub = $('df-sub').value.trim(); D.key = $('df-key').value.trim(); if (!D.sub || !D.key) { D.msg = T('اكتب اسم الشركة والمفتاح.', 'Enter both.'); rr(); return; } readChart(); };
+    [['df-sub', 'sub'], ['df-key', 'key'], ['df-ssub', 'ssub'], ['df-skey', 'skey']].forEach(x => { if ($(x[0])) $(x[0]).onchange = e => { D[x[1]] = e.target.value.trim(); }; });
+    if ($('df-read')) $('df-read').onclick = async () => { ['sub', 'key', 'ssub', 'skey'].forEach(k => { const el = $('df-' + k); if (el) D[k] = el.value.trim(); }); if (!D.sub || !D.key) { D.msg = T('اكتب اسم الشركة الجديدة ومفتاحها.', 'Enter the new company.'); rr(); return; } D.busy = true; D.src = null; if (D.ssub && D.skey) { const e = await readSource(); if (e) { D.busy = false; D.msg = e; rr(); return; } } else if (D.ssub || D.skey) { D.busy = false; D.msg = T('اكتب اسم الشركة القديمة ومفتاحها مع بعض، أو سيبهم فاضيين لو هتستخدم ملفات.', 'Both or none.'); rr(); return; } rr(); await sleep(400); readChart(); };
+    if ($('df-ai')) $('df-ai').onchange = e => { D.ai = e.target.checked; rr(); };
+    if ($('df-airun')) $('df-airun').onclick = () => { const B = window.__MIGB(); if (B) runAI(B); };
+    const acc1 = c => { const o = D.sug[c]; if (!o) return; if (o.to) { window.__MIG.ov[c] = o.to; } else if (o.parent) { D.pick[c] = String(o.parent); } delete D.sug[c]; };
+    document.querySelectorAll('[data-dfa]').forEach(b => b.onclick = () => { acc1(b.dataset.dfa); rr(); });
+    if ($('df-aiall')) $('df-aiall').onclick = () => { Object.keys(D.sug).forEach(acc1); rr(); };
     document.querySelectorAll('[data-dfp]').forEach(s => s.onchange = () => { D.pick[s.dataset.dfp] = s.value; rr(); });
     if ($('df-create')) $('df-create').onclick = () => { const B = window.__MIGB(); if (!$('df-yes') || $('df-yes').value.trim() !== 'نعم') { D.msg = T('اكتب كلمة «نعم» الأول عشان توافق على إنشاء الحسابات.', 'Type yes.'); rr(); return; } createAll(B); };
     if ($('df-one')) $('df-one').onclick = () => { const P = window.__QPLAN(); if (P) pushN(P, 1); };
