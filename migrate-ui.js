@@ -116,7 +116,7 @@
 (function () {
   'use strict';
   const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
-  const Q = { aiNum: false, ai: false, sug: {}, aiTxt: '', aiMsg: '', tbf: -1, key: '', acc: null, byCode: {}, log: [], tested: false, busy: false, base: 'https://www.qoyod.com/2.0' }; window.__QYD = Q;
+  const Q = { gk: (function () { try { return localStorage.getItem('rh_gk') || ''; } catch (e) { return ''; } })(), gBusy: false, gModel: '', aiNum: false, ai: false, sug: {}, aiTxt: '', aiMsg: '', tbf: -1, key: '', acc: null, byCode: {}, log: [], tested: false, busy: false, base: 'https://www.qoyod.com/2.0' }; Q.gks = !!Q.gk; window.__QYD = Q;
   const r2 = v => Math.round(v * 100) / 100;
   const sentKey = 'rh_qy_sent';
   const sent = () => { try { return JSON.parse(sessionStorage.getItem(sentKey) || '[]'); } catch (e) { return []; } };
@@ -172,11 +172,39 @@
     return 'You are an accountant. Map each source account to the best target account using names, account class and Arabic/English variants. Use only a code that exists in the target list, or null if none fits. Answer with JSON only: [{"from":"<source code>","to":"<target code or null>"}]\n\nSOURCE (code | name | class' + (Q.aiNum ? ' | debit | credit' : '') + '):\n' + src + '\n\nTARGET (code | name):\n' + tg;
   }
   function parseAi(txt) { const m = String(txt || '').match(/\[[\s\S]*\]/); if (!m) return null; try { const a = JSON.parse(m[0]); const o = {}; a.forEach(x => { if (x && x.from != null) o[String(x.from).trim()] = (x.to == null || x.to === '' ? null : String(x.to).trim()); }); return o; } catch (e) { return null; } }
+  const GB = 'https://generativelanguage.googleapis.com/v1beta';
+  async function gPickModel() {
+    const r = await fetch(GB + '/models?pageSize=200', { headers: { 'x-goog-api-key': Q.gk } }); if (!r.ok) throw new Error('models HTTP ' + r.status);
+    const j = await r.json(), ms = (j.models || []).filter(m => (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0).map(m => String(m.name).replace(/^models\//, ''));
+    const fl = ms.filter(n => /^gemini-[\d.]+-flash$/.test(n)).sort((a, b) => parseFloat(b.split('-')[1]) - parseFloat(a.split('-')[1]));
+    return fl[0] || ms.filter(n => /flash/.test(n) && !/lite|image|tts|live|thinking/.test(n))[0] || ms[0] || '';
+  }
+  async function runAI() {
+    if (Q.gBusy) return; const B = window.__MIGB(); if (!B || !B.T0 || !B.T0.list) { Q.aiMsg = T('اختار دليل الهدف (اسحب حسابات قيود) الأول.', 'Choose the target chart first.'); window.__render(); return; }
+    if (!Q.gk) { Q.aiMsg = T('الصق مفتاح Gemini الأول.', 'Enter the Gemini key.'); window.__render(); return; }
+    Q.gBusy = true; Q.aiMsg = T('بشغّل الذكاء الاصطناعي...', 'Running...'); window.__render();
+    try {
+      Q.gModel = await gPickModel(); if (!Q.gModel) throw new Error('no model');
+      const tg = B.T0.list.map(t => t.code + ' | ' + t.name).join('\n'), sug = {}; const A = B.accts.filter(a => a.sel !== 'SKIP'); let done = 0;
+      for (let i = 0; i < A.length; i += 50) {
+        const part = A.slice(i, i + 50), src = part.map(a => a.code + ' | ' + a.name + ' | ' + a.cls + (Q.aiNum ? ' | Dr ' + a.dr + ' | Cr ' + a.cr : '')).join('\n');
+        const txt = 'You are an accountant. Map each source account to the best target account using names, account class and Arabic/English variants. Use only a code that exists in the target list, or null if none fits. Answer with JSON only: [{"from":"<source code>","to":"<target code or null>"}]\n\nSOURCE (code | name | class' + (Q.aiNum ? ' | debit | credit' : '') + '):\n' + src + '\n\nTARGET (code | name):\n' + tg;
+        const r = await fetch(GB + '/models/' + Q.gModel + ':generateContent', { method: 'POST', headers: { 'x-goog-api-key': Q.gk, 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: txt }] }], generationConfig: { temperature: 0, responseMimeType: 'application/json' } }) });
+        if (!r.ok) { throw new Error('HTTP ' + r.status + (r.status === 429 ? ' (حد الاستخدام المجاني، جرّب بعد دقيقة)' : '')); }
+        const j = await r.json(), tx = (((j.candidates || [])[0] || {}).content || {}).parts; const o = parseAi((tx || []).map(p => p.text || '').join('')); if (!o) throw new Error('رد غير مقروء'); Object.keys(o).forEach(k => { sug[k] = o[k]; }); done += part.length;
+        if (i + 50 < A.length) await new Promise(r => setTimeout(r, 4500));
+      }
+      Q.sug = sug; Q.aiMsg = T('الذكاء (' + Q.gModel + ') قرا ' + done + ' حساب وقدّم ' + Object.keys(sug).length + ' اقتراح.', 'AI processed accounts.');
+    } catch (e) { Q.aiMsg = T('فشل تشغيل الذكاء الاصطناعي: ' + e.message + '. (لو المتصفح منع الاتصال أو المفتاح غلط هتظهر هنا.)', 'AI failed: ' + e.message); }
+    Q.gBusy = false; window.__render();
+  }
+  function finalCsv(B) { const tl = {}; (B.T0 && B.T0.list || []).forEach(t => { tl[t.code] = t.name; }); const rows = [['كود دفترة', 'اسم دفترة', 'الربط بالقواعد', 'اقتراح الذكاء', 'الحالة']]; B.accts.forEach(a => { if (a.sel === 'SKIP') return; const ru = a.sel === 'NEW' ? '' : a.sel, ai = Q.sug[a.code] || ''; const st = !ru && !ai ? 'بدون مقابل' : !Object.prototype.hasOwnProperty.call(Q.sug, a.code) ? 'قواعد فقط' : ai && !tl[ai] ? 'كود الذكاء مش موجود' : ai === ru ? 'اتفاق' : 'اختلاف'; rows.push([a.code, a.name, ru ? ru + ' ' + (tl[ru] || '') : '', ai ? ai + ' ' + (tl[ai] || '') : '', st]); }); rows.push([], ['إعداد: أحمد المغازي ومحمد اللواتي']); if (window.__RHCO && __RHCO.name && __RHCO.name()) rows.push(['الشركة: ' + __RHCO.name()]); return rows.map(r => r.map(csvq).join(',')).join('\r\n'); }
   function aiBox(B) {
     let h = '<div style="margin-top:10px;border:1px solid #cbd5e1;border-radius:8px;padding:8px"><label><input type="checkbox" id="qy-ai"' + (Q.ai ? ' checked' : '') + '> <b>' + T('اقتراحات الذكاء الاصطناعي للربط (مقفول افتراضيًا)', 'AI mapping suggestions (off by default)') + '</b></label>';
     if (!Q.ai) return h + '</div>';
     const tl = (B.T0 && B.T0.list) || []; const tcode = {}; tl.forEach(t => { tcode[t.code] = t.name; });
     h += box(T('الأداة نفسها ما بتبعتش حاجة لأي موقع. بتجهّز طلب وإنت اللي تنسخه وتلصقه عند الذكاء الاصطناعي اللي تختاره، وبعدين تلصق الرد (JSON) هنا. مطابقة الميزان بتتم محليًا. الافتراضي: كود واسم ونوع الحساب بس.', 'The tool sends nothing. It prepares a request you copy to your chosen AI, then paste the JSON answer back. Default: names/types only.'), '#eff6ff') + '<label style="display:block;margin:6px 0"><input type="checkbox" id="qy-ain"' + (Q.aiNum ? ' checked' : '') + '> ' + T('ضمّن الأرقام (المدين والدائن لكل حساب) في الطلب. تنبيه: لما تفعّلها، الأرقام دي هتروح للمزوّد اللي إنت تلصق عنده الطلب.', 'Include debit/credit numbers in the request. When ON, those numbers go to whichever AI provider you paste the request into.') + '</label>';
+    h += '<div style="border:1px solid #93c5fd;border-radius:8px;padding:8px;margin:6px 0"><b>' + T('تشغيل تلقائي بـ Google Gemini (مجاني)', 'Automatic run with Google Gemini (free)') + '</b><br><label>' + T('مفتاح Gemini API', 'Gemini API key') + ' <input type="password" id="qy-gk" autocomplete="off" style="min-width:260px" value="' + esc(Q.gk) + '"></label> <label><input type="checkbox" id="qy-gks"' + (Q.gks ? ' checked' : '') + '> ' + T('احفظ المفتاح في المتصفح ده', 'remember in this browser') + '</label><div style="font-size:12px;color:#9a3412;line-height:1.8">' + T('تنبيه: لما تضغط التشغيل، بيانات الربط (أسماء الحسابات وأنواعها' + (Q.aiNum ? ' وأرقامها' : '') + ') بتتبعت لشركة جوجل. جوجل بتذكر إن محتوى الطبقة المجانية ممكن يُستخدم لتحسين منتجاتها. المفتاح بيتحفظ في متصفحك بس.', 'Data goes to Google when you press run. Free tier content may be used by Google.') + '</div><button class="btn primary" id="qy-run"' + (Q.gBusy ? ' disabled' : '') + '>' + T('▶ شغّل القواعد + الذكاء الاصطناعي', 'Run rules + AI') + '</button> <button class="btn" id="qy-bulk">' + T('طبّق كل اقتراحات الذكاء المختلفة', 'Apply all differing AI suggestions') + '</button> <button class="btn" id="qy-rep">' + T('⬇ تقرير الربط النهائي (CSV)', 'Final mapping report') + '</button></div>';
     h += '<div class="row" style="gap:8px"><button class="btn" id="qy-aip">' + T('اعرض الطلب (أسماء وأنواع بس)', 'Show request') + '</button></div>';
     if (Q.aiTxt) h += '<textarea readonly rows="6" style="width:100%;direction:ltr;font-size:11px">' + esc(Q.aiTxt) + '</textarea>';
     h += '<textarea id="qy-air" rows="4" style="width:100%;direction:ltr;font-size:11px" placeholder="[{&quot;from&quot;:&quot;1101&quot;,&quot;to&quot;:&quot;1101&quot;}]"></textarea><button class="btn" id="qy-aia">' + T('طبّق المقارنة', 'Compare') + '</button>';
@@ -233,6 +261,11 @@
     const $ = id => document.getElementById(id), rr = () => { if (window.__render) window.__render(); };
     if ($('qy-ai')) $('qy-ai').onchange = e => { Q.ai = e.target.checked; rr(); };
     if ($('qy-ain')) $('qy-ain').onchange = e => { Q.aiNum = e.target.checked; Q.aiTxt = ''; rr(); };
+    if ($('qy-gk')) $('qy-gk').onchange = e => { Q.gk = e.target.value.trim(); try { if (Q.gks) localStorage.setItem('rh_gk', Q.gk); } catch (er) { } };
+    if ($('qy-gks')) $('qy-gks').onchange = e => { Q.gks = e.target.checked; try { if (Q.gks) localStorage.setItem('rh_gk', Q.gk); else localStorage.removeItem('rh_gk'); } catch (er) { } };
+    if ($('qy-run')) $('qy-run').onclick = () => { Q.gk = ($('qy-gk').value || '').trim(); runAI(); };
+    if ($('qy-bulk')) $('qy-bulk').onclick = () => { const B = window.__MIGB(); if (!B) return; const tl = {}; (B.T0 && B.T0.list || []).forEach(t => { tl[t.code] = 1; }); let n = 0; B.accts.forEach(a => { const ai = Q.sug[a.code]; if (ai && tl[ai] && ai !== (a.sel === 'NEW' ? null : a.sel) && a.sel !== 'SKIP') { window.__MIG.ov[a.code] = ai; n++; } }); Q.aiMsg = T('اتطبّق ' + n + ' اقتراح للذكاء.', n + ' applied.'); rr(); };
+    if ($('qy-rep')) $('qy-rep').onclick = () => { const B = window.__MIGB(); if (B) dl('mapping-report.csv', finalCsv(B), 'text/csv'); };
     if ($('qy-aip')) $('qy-aip').onclick = () => { const B = window.__MIGB(); if (B) { Q.aiTxt = aiPrompt(B); rr(); } };
     if ($('qy-aia')) $('qy-aia').onclick = () => { const o = parseAi($('qy-air').value); if (!o) { Q.aiMsg = T('ما قدرتش أقرا الرد. لازم يكون JSON فيه from و to.', 'Could not parse JSON.'); } else { Q.sug = o; Q.aiMsg = T('اتقرا ' + Object.keys(o).length + ' اقتراح.', Object.keys(o).length + ' suggestions read.'); } rr(); };
     document.querySelectorAll('[data-ai]').forEach(b => b.onclick = () => { const c = b.dataset.ai; if (Q.sug[c]) window.__MIG.ov[c] = Q.sug[c]; rr(); });
