@@ -116,7 +116,7 @@
 (function () {
   'use strict';
   const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
-  const Q = { gk: (function () { try { return localStorage.getItem('rh_gk') || ''; } catch (e) { return ''; } })(), gBusy: false, gModel: '', aiNum: false, ai: false, sug: {}, aiTxt: '', aiMsg: '', tbf: -1, key: '', acc: null, byCode: {}, log: [], tested: false, busy: false, base: 'https://www.qoyod.com/2.0' }; Q.gks = !!Q.gk; window.__QYD = Q;
+  const Q = { gk: (function () { try { return localStorage.getItem('rh_gk') || ''; } catch (e) { return ''; } })(), gBusy: false, gModel: '', aiNum: false, ai: false, sug: {}, aiTxt: '', aiMsg: '', tbf: -1, key: '', acc: null, byCode: {}, log: [], tested: false, busy: false, base: 'https://www.qoyod.com/2.0' }; Q.gks = !!Q.gk; Q.rnd = { on: false, acct: '', max: 0.05 }; window.__QYD = Q;
   const r2 = v => Math.round(v * 100) / 100;
   const sentKey = 'rh_qy_sent';
   const sent = () => { try { return JSON.parse(sessionStorage.getItem(sentKey) || '[]'); } catch (e) { return []; } };
@@ -139,12 +139,13 @@
         const cm = (l.ds ? String(l.ds) : '').slice(0, 120);
         if (d) { dr.push({ account_id: id, amount: d, comment: cm }); sd += d; } if (c) { cr.push({ account_id: id, amount: c, comment: cm }); sc += c; }
       });
+      let rnd = null; { const df0 = r2(sd - sc), R0 = Q.rnd; if (R0 && R0.on && R0.acct && !why.length && Math.abs(df0) > 0.0001 && Math.abs(df0) <= R0.max + 1e-9) { const ra = map[R0.acct]; const tgt = (ra && ra !== 'NEW' && ra !== 'SKIP') ? String(ra) : (ra === undefined ? String(R0.acct) : ''); const rid = tgt ? (Object.keys(Q.byCode).length ? Q.byCode[tgt] : tgt) : null; if (rid) { const amt = Math.abs(df0), cmr = 'تسوية فرق تقريب'; if (df0 > 0) { cr.push({ account_id: rid, amount: amt, comment: cmr }); sc += amt; } else { dr.push({ account_id: rid, amount: amt, comment: cmr }); sd += amt; } rnd = { acct: tgt, side: df0 > 0 ? 'cr' : 'dr', amt }; } } }
       if (Math.abs(sd - sc) > 0.005) why.push(T('القيد مش متوازن بعد الربط (فرق ' + fmt(r2(sd - sc)) + ')', 'unbalanced'));
       if (!dr.length || !cr.length) why.push(T('القيد من غير طرف مدين أو دائن', 'one side empty'));
       const p = { journal_entry: { description: (T('قيد ', 'Entry ') + e.no + (e.ds ? ' - ' + e.ds : '')).slice(0, 250), date: e.date, debit_amounts: dr, credit_amounts: cr } };
-      if (why.length) blocked.push({ ek: k, no: e.no, date: e.date, why: Array.from(new Set(why)) }); else { ready.push({ ek: k, no: e.no, p, d: r2(sd) }); tDr += sd; tCr += sc; }
+      if (why.length) blocked.push({ ek: k, no: e.no, date: e.date, why: Array.from(new Set(why)) }); else { ready.push({ ek: k, no: e.no, date: e.date, p, d: r2(sd), rnd }); tDr += sd; tCr += sc; }
     });
-    return { B, ready, blocked, total: order.length, tDr: r2(tDr), tCr: r2(tCr) };
+    const rn = ready.filter(x => x.rnd); return { B, ready, blocked, rn: rn.length, rnAmt: r2(rn.reduce((t, x) => t + x.rnd.amt, 0)), total: order.length, tDr: r2(tDr), tCr: r2(tCr) };
   }
   const items = j => Array.isArray(j) ? j : (j && (j.accounts || j.data || j.items)) || [];
   async function pullAccounts() {
@@ -159,6 +160,20 @@
   }
   function dl(name, text, mime) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: mime })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
   const csvq = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  // Daftra journal-import file (Accounting > Journal Entries > Import). Only fully mapped, balanced entries; the rest are listed separately.
+  function daftraFile(P) {
+    const map = {}; P.B.accts.forEach(a => { map[a.code] = a; }); const okEk = {}; P.ready.forEach(x => { okEk[x.ek] = 1; });
+    const codeOf = {}, used = {}; let seq = 0; const rows = [['Journal Code', 'Journal Date', 'Currency', 'Journal Description', 'Account Name', 'Transaction Description', 'Debit', 'Credit']];
+    let nE = 0, nL = 0, tD = 0, tC = 0; const tl = {}; (P.B.T0 && P.B.T0.list || []).forEach(t => { tl[String(t.code)] = 1; }); const missing = {};
+    P.B.L.forEach(l => { if (!P.B.inP(l.date) || !okEk[l.ek]) return; const a = map[l.code]; if (!a || a.sel === 'SKIP' || a.sel === 'NEW') return; const d = r2(+l.dr || 0), c = r2(+l.cr || 0); if (!d && !c) return;
+      if (!codeOf[l.ek]) { let cd = String(l.no || '').trim(); if (!cd || used[cd]) cd = (cd || 'JRN') + '-' + (++seq); used[cd] = 1; codeOf[l.ek] = cd; nE++; }
+      const m = String(l.date || '').match(/^(\d{4})-(\d{2})-(\d{2})/), dt = m ? m[3] + '/' + m[2] + '/' + m[1] : l.date;
+      const tc = String(a.sel); if (P.B.T0 && P.B.T0.list && !tl[tc]) missing[tc] = (missing[tc] || 0) + 1;
+      rows.push([codeOf[l.ek], dt, '', (P.ready.find(x => x.ek === l.ek) || {}).p ? P.ready.find(x => x.ek === l.ek).p.journal_entry.description : '', tc, l.ds || '', d || '', c || '']); nL++; tD += d; tC += c; });
+    P.ready.forEach(x => { if (!x.rnd || !codeOf[x.ek]) return; const m = String(x.date || '').match(/^(\\d{4})-(\\d{2})-(\\d{2})/), dt = m ? m[3] + '/' + m[2] + '/' + m[1] : x.date; rows.push([codeOf[x.ek], dt, '', x.p.journal_entry.description, x.rnd.acct, 'تسوية فرق تقريب', x.rnd.side === 'dr' ? x.rnd.amt : '', x.rnd.side === 'cr' ? x.rnd.amt : '']); nL++; if (x.rnd.side === 'dr') tD += x.rnd.amt; else tC += x.rnd.amt; });
+    const ex = [['رقم القيد', 'التاريخ', 'السبب']]; P.blocked.forEach(b => ex.push([b.no, b.date, b.why.join(' | ')]));
+    return { rows, ex, nE, nL, tD: r2(tD), tC: r2(tC), missing };
+  }
   function csv(P) { const rows = [['رقم القيد', 'التاريخ', 'البيان', 'كود الحساب (الهدف)', 'اسم الحساب', 'مدين', 'دائن']]; const map = {}; P.B.accts.forEach(a => { map[a.code] = a; }); P.B.L.forEach(l => { if (!P.B.inP(l.date)) return; const a = map[l.code]; if (!a || a.sel === 'SKIP') return; const tc = a.sel === 'NEW' ? a.code : a.sel; rows.push([l.no, l.date, l.ds || '', tc, a.name, r2(+l.dr || 0) || '', r2(+l.cr || 0) || '']); }); return rows.map(r => r.map(csvq).join(',')).join('\r\n'); }
   const nz = v => { const x = parseFloat(String(v == null ? '' : v).replace(/,/g, '').replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632))); return isNaN(x) ? 0 : x; };
   // read a Qoyod trial balance file (any loaded file with code + debit/credit or balance) -> {code: net debit}
@@ -255,7 +270,9 @@
     if (P.blocked.length) h += '<details><summary style="cursor:pointer">' + T('القيود المتوقفة وأسبابها (' + P.blocked.length + ')', 'Blocked entries') + '</summary><div style="max-height:260px;overflow:auto;font-size:12px">' + P.blocked.slice(0, 200).map(b => esc(String(b.no)) + ' | ' + esc(b.date) + ' | ' + b.why.map(esc).join('؛ ')).join('<br>') + '</div></details>';
     if (P.ready.length) h += '<details><summary style="cursor:pointer">' + T('معاينة أول قيد جاهز (بالشكل اللي هيتبعت)', 'Preview first ready payload') + '</summary><pre dir="ltr" style="font-size:11px;background:#f8fafc;padding:8px;overflow:auto">' + esc(JSON.stringify(P.ready[0].p, null, 2)) + '</pre></details>';
     h += mapReview(P);
-    h += '<div class="row" style="gap:8px;margin-top:8px"><button class="btn" id="qy-csv">' + T('تنزيل ملف استيراد CSV (الطريق المعتمد)', '3. Import CSV') + '</button></div>';
+    { const cand = P.B.accts.filter(a => /تقريب|rounding/i.test(a.name)); if (!Q.rnd.acct && cand.length) Q.rnd.acct = cand[0].code;
+      h += '<div style="margin-top:10px;border:1px solid #cbd5e1;border-radius:8px;padding:8px;font-size:13px"><label><input type="checkbox" id="qy-rn"' + (Q.rnd.on ? ' checked' : '') + '> <b>' + T('ضمّ فروق التقريب الصغيرة', 'Add small rounding differences') + '</b></label> ' + T('(الفرق لكل قيد أقل من ', '(per-entry difference up to ') + '<input id="qy-rm" value="' + Q.rnd.max + '" style="width:50px" dir="ltr"> ' + T('ريال) على حساب:', 'SAR) to account:') + ' <select id="qy-ra"><option value="">' + T('— اختار الحساب —', '— choose —') + '</option>' + P.B.accts.filter(a => /^[5-9]/.test(String(a.code)) || /تقريب|rounding/i.test(a.name)).map(a => '<option value="' + esc(a.code) + '"' + (Q.rnd.acct === a.code ? ' selected' : '') + '>' + esc(a.code + ' - ' + a.name) + '</option>').join('') + '</select><div style="font-size:12px;color:#444;line-height:1.8">' + T('بيضيف للقيد سطر واحد بنفس قيمة الفرق بالظبط (مش رقم من عندنا) ومكتوب عليه «تسوية فرق تقريب». مقفول افتراضيًا، والقيود اللي فرقها أكبر من الحد تفضل متوقفة. ' , 'Adds one line equal to the exact difference, labelled as a rounding adjustment. Off by default.') + (Q.rnd.on ? '<b>' + T('اتضاف على ' + P.rn + ' قيد بإجمالي ' + fmt(P.rnAmt) + ' ريال.', P.rn + ' entries adjusted, total ' + fmt(P.rnAmt)) + '</b>' : '') + '</div></div>'; }
+    h += '<div class="row" style="gap:8px;margin-top:8px"><button class="btn" id="qy-df" style="background:#0b6e4f;color:#fff">' + T('تنزيل ملف استيراد دفترة (CSV) للاستيراد كمسودة', 'Download Daftra import file (CSV)') + '</button> <button class="btn" id="qy-dfx">' + T('القيود المستبعدة وأسبابها (CSV)', 'Excluded entries (CSV)') + '</button> <button class="btn" id="qy-csv">' + T('تنزيل ملف استيراد CSV (الطريق المعتمد)', '3. Import CSV') + '</button></div>';
     const left = P.ready.filter(x => sent().indexOf(x.ek) < 0).length;
     h += '<div id="qy-locked" style="margin-top:10px;border:2px solid #be123c;border-radius:8px;padding:10px;background:#fef2f2"><b>🔒 ' + T('الإرسال المباشر إلى قيود موقوف', 'Direct sending to Qoyod is disabled') + '</b><div style="font-size:13px;line-height:1.9">' + T('قيود مفيهاش بيئة تجريبية: كل الطلبات بتتنفذ على الحسابات الحقيقية، ومفيش في التوثيق قيد مسودة أو إلغاء أو منع تكرار. علشان كده الإرسال مقفول لحد ما نتأكد من الشركة الهدف وطريقة آمنة. استخدم «تنزيل JSON» و«تنزيل CSV» والمعاينة، ورفع الملف يدويًا في قيود.', 'Qoyod has no sandbox; requests hit live books, with no documented draft, delete or duplicate protection. Sending is locked. Use the JSON/CSV downloads and import manually.') + '</div></div>';
     return h + '</div>';
@@ -277,6 +294,11 @@
     if ($('qy-acc')) $('qy-acc').onclick = async () => { Q.key = ($('qy-key').value || '').trim(); if (!Q.key) { Q.log = [T('اكتب مفتاح الـ API الأول.', 'Enter the API key.')]; rr(); return; } Q.log = [T('بقرأ حسابات قيود...', 'Reading...')]; rr(); await pullAccounts(); rr(); };
     if ($('qy-ok')) $('qy-ok').oninput = e => { const v = e.target.value.trim(); const was = Q.ok === 'أوافق'; Q.ok = v; if ((v === 'أوافق') !== was) { rr(); const n = $('qy-ok'); if (n) { n.focus(); n.setSelectionRange(v.length, v.length); } } };
     if ($('qy-json')) $('qy-json').onclick = () => { const P = plan(); if (P) dl('journal-entries-dryrun.json', JSON.stringify(P.ready.map(x => x.p), null, 1), 'application/json'); };
+    if ($('qy-rn')) $('qy-rn').onchange = e => { Q.rnd.on = e.target.checked; rr(); };
+    if ($('qy-ra')) $('qy-ra').onchange = e => { Q.rnd.acct = e.target.value; rr(); };
+    if ($('qy-rm')) $('qy-rm').onchange = e => { const v = parseFloat(String(e.target.value).replace(/,/g, '')); Q.rnd.max = isNaN(v) || v < 0 ? 0.05 : Math.min(v, 1); rr(); };
+    if ($('qy-df')) $('qy-df').onclick = () => { const P = plan(); if (!P) return; const F = daftraFile(P); dl('daftra-journal-import.csv', F.rows.map(r => r.map(csvq).join(',')).join('\r\n'), 'text/csv'); Q.log = [T('اتجهّز ملف دفترة: ' + F.nE + ' قيد، ' + F.nL + ' سطر، مدين ' + fmt(F.tD) + ' = دائن ' + fmt(F.tC) + (Object.keys(F.missing).length ? ' | تنبيه: ' + Object.keys(F.missing).length + ' كود مش موجود في دليل الهدف: ' + Object.keys(F.missing).slice(0, 15).join('، ') : '') + '. استورده في دفترة كمسودة وراجعه قبل الإصدار.', 'Daftra file ready')]; rr(); };
+    if ($('qy-dfx')) $('qy-dfx').onclick = () => { const P = plan(); if (!P) return; const F = daftraFile(P); dl('excluded-entries.csv', F.ex.map(r => r.map(csvq).join(',')).join('\r\n'), 'text/csv'); };
     if ($('qy-csv')) $('qy-csv').onclick = () => { const P = plan(); if (P) dl('journal-import.csv', csv(P), 'text/csv'); };
     const run = async all => {
       if (Q.ok !== 'أوافق' || Q.busy) return; const P = plan(); if (!P) return; const todo = P.ready.filter(x => sent().indexOf(x.ek) < 0); if (!todo.length) return; Q.busy = true; Q.log = [];
