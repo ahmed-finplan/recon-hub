@@ -1364,4 +1364,24 @@
   }
   window.__FU = { data: () => { const D = data(); return D && fuData(D); }, html: () => { const D = data(); return D && fuHtml(D); } };
   E.tabs.push(['fu', '📌 المتابعة والملاحظات والمشاكل']); E.views.fu = viewFu; E.binds.fu = bindFu;
+
+  // keep the same tab / sub-view / open sections / scroll after a refresh (per browser tab; data persistence unchanged)
+  (function () {
+    const K = 'rh_nav', S0 = () => window.__S; let userNav = false, restoring = true;
+    const save = () => { if (restoring) return; try { const S = S0(); if (!S) return; sessionStorage.setItem(K, JSON.stringify({ tab: S.tab, acct: window.__ACCT && window.__ACCT.sub, fv: FULLV.v, sp: SP.v, open: [].slice.call(document.querySelectorAll('#view details[id]')).filter(d => d.open).map(d => d.id), y: window.scrollY || 0 })); } catch (e) { } };
+    const apply = () => {
+      let n = null; try { n = JSON.parse(sessionStorage.getItem(K) || 'null'); } catch (e) { } const S = S0(); if (!n || !S || !n.tab) return false;
+      if (n.fv) FULLV.v = n.fv; if (n.sp) SP.v = n.sp; if (n.acct && window.__ACCT) window.__ACCT.sub = n.acct; S.tab = n.tab; window.__render();
+      setTimeout(() => { (n.open || []).forEach(id => { const d = document.getElementById(id); if (d) d.open = true; }); window.scrollTo(0, n.y || 0); }, 400); return true;
+    };
+    document.addEventListener('DOMContentLoaded', () => {
+      const tabs = document.getElementById('tabs'); if (tabs) tabs.addEventListener('click', () => { userNav = true; }, true);
+      setTimeout(() => { apply(); setTimeout(() => { restoring = false; save(); }, 900); }, 600);
+      setTimeout(() => { if (!userNav) { const n0 = S0() && S0().tab; let n = null; try { n = JSON.parse(sessionStorage.getItem(K) || 'null'); } catch (e) { } if (n && n.tab && n0 !== n.tab) { restoring = true; apply(); setTimeout(() => { restoring = false; }, 900); } } }, 2500);
+    });
+    const o = window.__render; if (o) window.__render = function () { const r = o.apply(this, arguments); setTimeout(save, 100); return r; };
+    window.addEventListener('scroll', () => { clearTimeout(window.__rhsv); window.__rhsv = setTimeout(save, 250); }, { passive: true });
+    document.addEventListener('toggle', () => { setTimeout(save, 50); }, true);
+    window.addEventListener('beforeunload', () => { restoring = false; save(); });
+  })();
 })();
