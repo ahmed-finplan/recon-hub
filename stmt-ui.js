@@ -17,7 +17,7 @@
     return { acc, parents, cust: pick(/^(ال)?عملاء$/, /عملاء|مدينون|ذمم\s*مدين|receivable|customer/i, '1'), sup: pick(/^(ال)?موردون$/, /موردون|دائنون|ذمم\s*دائن|payable|supplier/i, '2') };
   }
   function ensurePrefix() { const c = coaInfo(); ST.coa = c; if (c) { if (!ST.pcSet && c.cust) ST.pc = c.cust; if (!ST.psSet && c.sup) ST.ps = c.sup; } }
-  function jds() { return (H().S.ds || []).find(d => ['التاريخ', 'كود الحساب', 'مدين', 'دائن'].every(h => d.headers.includes(h)) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد'))); }
+  function jds() { const ds0 = H().S.ds || []; if (window.__DFSRC) { const A = ds0.find(d => d.name === 'daftra-api-journals'); if (A) return A; return null; } return ds0.find(d => ['التاريخ', 'كود الحساب', 'مدين', 'دائن'].every(h => d.headers.includes(h)) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد'))); }
   const ARD = x => String(x == null ? '' : x).replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632)).replace(/[\u06F0-\u06F9]/g, c => String(c.charCodeAt(0) - 1776)).replace(/\u066B/g, '.').replace(/[\u066C\u060C]/g, ',');
   // amount -> integer halalas, once at import (100, "100", 99.99999999 all give 10000)
   const cents = x => { if (typeof x === 'number') return isFinite(x) ? Math.round(x * 100 + (x < 0 ? -1e-7 : 1e-7)) : 0; let t = ARD(x).trim(), neg = /^\(.*\)$/.test(t) || /-\s*$/.test(t); t = t.replace(/[^0-9.\-]/g, ''); const v = parseFloat(t); return isFinite(v) ? Math.round((neg && v > 0 ? -v : v) * 100 + (v < 0 ? -1e-7 : 1e-7)) : 0; };
