@@ -20,7 +20,7 @@
       let r; const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 60000);
       try { r = await fetch(baseOf(co.sub) + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined, redirect: 'manual', signal: ac.signal }); } catch (e) { clearTimeout(tm); if (isW || i === 3) return { st: 0, js: { raw: String(e.message) }, amb: isW }; await sleep(2000 * (i + 1)); continue; }
       clearTimeout(tm);
-      if (r.status === 429 || r.status >= 500) { if (isW) return { st: r.status, js: {}, amb: true }; if (i === 3) return { st: r.status, js: {} }; await sleep(4000 * (i + 1)); continue; }
+      if (r.status === 429 || r.status >= 500) { if (isW) return { st: r.status, js: {}, amb: true, rl: r.status === 429 }; if (i === 3) return { st: r.status, js: {} }; await sleep(4000 * (i + 1)); continue; }
       if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400)) return { st: 302, js: {} };
       let js = null; try { js = await r.json(); } catch (e) { js = null; }
       if (isW && js === null) return { st: r.status, js: {}, amb: true };
@@ -81,9 +81,9 @@
     D.busy = false; rr();
   }
   const used = () => { const u = {}; D.cats.forEach(c => { u[c.code] = 1; }); D.accts.forEach(c => { u[c.code] = 1; }); Object.keys(D.cre).forEach(k => { u[D.cre[k].code] = 1; }); return u; };
-  const bType = a => { const f = String(a.code).charAt(0); return (f === '1' || /[5-9]/.test(f)) ? 1 : (f === '2' || f === '3' || f === '4') ? 0 : (a.dr >= a.cr ? 1 : 0); };
-  const NAT = [['accdep', /مجمع|اهلاك|إهلاك|استهلاك|accumulated|depreciation/i], ['fixed', /اثاث|أثاث|معدات|اجهزة|أجهزة|سيارات|مركبات|مباني|مبانى|عقار|اراضي|أراضي|كمبيوتر|حاسب|ثلاج|تلفزيون|تكييف|furniture|equipment|vehicle|building|computer|fixed asset|اصول ثابتة|أصول ثابتة|laptop|fridge|refrigerator|\bTV\b/i], ['cash', /نقد|بنك|صندوق|خزينة|bank|cash/i], ['recv', /عملاء|مدينون|ذمم مدينة|receivable|customers/i], ['pay', /موردين|دائنون|ذمم دائنة|payable|suppliers/i], ['vat', /ضريب|vat|tax/i], ['equity', /رأس المال|راس المال|جاري الشركاء|الشركاء|equity|capital|أرباح محتجزة/i], ['rev', /ايراد|إيراد|مبيعات|revenue|sales|income/i], ['exp', /مصروف|مصاريف|تكلفة|expense|cost/i], ['inv', /مخزون|inventory|stock/i]];
-  const natOf = nm => { const t = String(nm || ''); for (const x of NAT) if (x[1].test(t)) return x[0]; return ''; };
+  const bType = a => { const nm = String(a.name || ''); if (/مردودات المشتريات|مردود مشتريات|خصم مكتسب|خصومات مكتسبة|purchase return|discount received|مجمع|accumulated/i.test(nm)) return 0; if (/مردودات المبيعات|مردود مبيعات|خصم مسموح|خصومات مسموح|sales return|discount allowed/i.test(nm)) return 1; const f = String(a.code).charAt(0); return (f === '1' || /[5-9]/.test(f)) ? 1 : (f === '2' || f === '3' || f === '4') ? 0 : (a.dr >= a.cr ? 1 : 0); };
+  const NAT = [['accdep', /مجمع|اهلاك|إهلاك|استهلاك|accumulated|depreciation/i], ['fixed', /اثاث|أثاث|معدات|اجهزة|أجهزة|سيارات|مركبات|مباني|مبانى|عقار|اراضي|أراضي|كمبيوتر|حاسب|ثلاج|تلفزيون|تكييف|furniture|equipment|vehicle|building|computer|fixed asset|اصول ثابتة|أصول ثابتة|laptop|fridge|refrigerator|\bTV\b/i], ['cash', /نقد|بنك|صندوق|خزينة|bank|cash/i], ['recv', /عملاء|مدينون|ذمم مدينة|receivable|customers/i], ['pay', /موردين|دائنون|ذمم دائنة|payable|suppliers|مستحق|مستحقات|accrued/i], ['vat', /ضريب|vat|tax/i], ['equity', /رأس المال|راس المال|جاري الشركاء|الشركاء|equity|capital|أرباح محتجزة/i], ['rev', /ايراد|إيراد|مبيعات|revenue|sales|income/i], ['exp', /مصروف|مصاريف|تكلفة|expense|cost/i], ['inv', /مخزون|inventory|stock/i]];
+  const natOf = nm => { const t = String(nm || ''); if (/مستحق|accrued/i.test(t) && /ايراد|إيراد|revenue|income/i.test(t)) return 'recv'; for (const x of NAT) if (x[1].test(t)) return x[0]; return ''; };
   function createPlan(B) {
     const u = used(), out = [];
     B.accts.filter(a => a.sel === 'NEW').forEach(a => {
@@ -102,6 +102,7 @@
     });
     return out;
   }
+  const RLW = () => (window.__RLWAIT != null ? window.__RLWAIT : 65000);
   const nrm = s => String(s == null ? '' : s).trim().replace(/\s+/g, ' ');
   const wkey = (date, desc, td) => String(date).slice(0, 10) + '|' + nrm(desc) + '|' + r2(td).toFixed(2);
   const lkey = ls => ls.map(l => String(l.a) + ':' + r2(+l.d || 0).toFixed(2) + ':' + r2(+l.k || 0).toFixed(2)).sort().join(';');
@@ -110,7 +111,7 @@
   const guard = () => { if (!srcOnlyApi()) { D.msg = T('وقفت: القيود اللي في الطابور مش كلها من الشركة القديمة المقروءة بالمفتاح. مفيش كتابة. دوس «ابدأ» تاني.', 'Stopped: queue is not purely the API-read source.'); rr(); return false; } if (!D.tst) { D.msg = T('الرفع المباشر في مرحلة التجربة: علّم على «الشركة الجديدة دي شركة تجريبية» الأول.', 'Tick: test company only.'); rr(); return false; } if (!D.read || D.readPK !== PK()) { D.msg = T('بيانات الشركتين اتغيرت من آخر قراءة. دوس «ابدأ» تاني قبل أي كتابة.', 'Press Start again.'); rr(); return false; } return true; };
   const reread = async () => { const ok = await readChart(); D.busy = true; return ok; };
   async function createAll(B) {
-    if (!guard()) return; D.busy = true; if (!await reread()) { D.busy = false; return; }
+    if (!guard()) return; D.busy = true; D.rlLeft = 3; if (!await reread()) { D.busy = false; return; }
     const pl = createPlan(B).filter(x => x.cat); let ok = 0, bad = 0, stop = false;
     for (const x of pl) {
       if (stop) break; if (D.cre[x.src]) continue; D.msg = T('بنشئ ' + x.code + ' ' + x.name + '...', 'Creating...'); rr();
@@ -119,14 +120,19 @@
       if (ex) { if (nrm(ex.name) === nrm(x.name)) { D.cre[x.src] = { code: x.code, id: ex.id, name: x.name, reused: 1 }; ok++; L('تم', T('موجود أصلًا بنفس الاسم، ما اتكرّرش', 'already exists, reused')); } else { bad++; L('فشل', T('الكود موجود باسم تاني (' + ex.name + ')، ما اتنشأش', 'code taken by another name')); } continue; }
       const body = { JournalAccount: { journal_cat_id: x.cat, code: x.code, name: x.name, type: x.type } };
       let r = await api('POST', '/journal_accounts.json', body), done = false;
-      for (let t = 0; t < 2 && !done; t++) {
+      for (let t = 0; t < 4 && !done; t++) {
         if (r.st >= 200 && r.st < 300 && r.js && r.js.id) { D.cre[x.src] = { code: x.code, id: r.js.id, name: x.name }; D.accts.push({ id: r.js.id, code: x.code, name: x.name, cat: x.cat, type: x.type }); ok++; L('تم', ''); done = true; break; }
         if (!r.amb) { bad++; L('فشل', r.st + ' ' + JSON.stringify(r.js).slice(0, 150)); done = true; break; }
         // ambiguous: look at the target before deciding anything
-        if (!await reread()) { bad++; stop = true; L('فشل', T('رد ضايع وما قدرتش أراجع الشركة الجديدة، وقفت', 'lost answer, cannot verify')); done = true; break; }
+        if (!await reread()) { bad++; stop = true; L('فشل', T('رد ضاع وما قدرتش أراجع الشركة الجديدة، وقفت', 'lost answer, cannot verify')); done = true; break; }
         const f = D.accts.find(a => a.code === x.code);
         if (f && nrm(f.name) === nrm(x.name)) { D.cre[x.src] = { code: x.code, id: f.id, name: x.name, reused: 1 }; ok++; L('تم', T('الرد ضاع لكن الحساب اتسجل فعلًا، اتأكدت من الشجرة، ما اتكرّرش', 'answer lost; account verified in target')); done = true; break; }
         if (f || D.cats.some(c => c.code === x.code)) { bad++; stop = true; L('فشل', T('الكود ظهر بشكل غير متوقع، وقفت', 'unexpected code state')); done = true; break; }
+        // verified absent. Only a 429 (too many requests = not processed) may be retried, after a wait and a second check
+        if (r.rl && D.rlLeft > 0) { D.rlLeft--; D.msg = T('دفترة طلبت إبطاء (429). هستنى ' + Math.round(RLW() / 1000) + ' ثانية وأتأكد تاني قبل ما أكمل...', 'Rate limited; waiting'); rr(); L('انتظار', T('429: انتظار ' + Math.round(RLW() / 1000) + ' ثانية ثم مراجعة قبل إعادة المحاولة', '429 wait')); await sleep(RLW()); if (!await reread()) { bad++; stop = true; L('فشل', T('بعد الانتظار ما قدرتش أراجع الشجرة، وقفت', 'cannot verify after wait')); done = true; break; }
+          const f2 = D.accts.find(a => a.code === x.code); if (f2 && nrm(f2.name) === nrm(x.name)) { D.cre[x.src] = { code: x.code, id: f2.id, name: x.name, reused: 1 }; ok++; L('تم', T('اتسجل فعلًا، ما اتكرّرش', 'verified')); done = true; break; }
+          if (f2 || D.cats.some(c => c.code === x.code)) { bad++; stop = true; L('فشل', T('الكود ظهر بشكل غير متوقع، وقفت', 'unexpected')); done = true; break; }
+          r = await api('POST', '/journal_accounts.json', body); continue; }
         bad++; stop = true; L('فشل', T('الرد ضاع والحساب مش موجود. وقفت ومش هعيد الإرسال لوحدي', 'lost answer; stopped')); done = true;
       }
       await sleep(600);
@@ -161,6 +167,9 @@
     const kn = known[e.fk] || [], nw = (ti.ix[e.fk] || []).filter(id => kn.indexOf(id) < 0);
     if (nw.length === 1) { D.done[e.ek] = { no: e.no, id: nw[0], reconciled: 1 }; saveDone(); known[e.fk] = kn.concat(nw); LG(e, 'تم', nw[0], T('الرد ضاع لكن القيد اتسجل فعلًا، اتأكدت من الشركة الجديدة (نفس التاريخ والبيان وكل الأسطر)، ما اتكرّرش', 'answer lost; journal verified in target')); return 'ok'; }
     if (nw.length > 1) { LG(e, 'فشل', '', T('لقيت أكتر من قيد جديد بنفس البيانات، وقفت. راجع يدويًا', 'multiple matches')); return 'stop'; }
+    if (r.rl && D.rlLeft > 0) { D.rlLeft--; LG(e, 'انتظار', '', T('429: انتظار ثم مراجعة قبل إعادة المحاولة', '429 wait')); await sleep(RLW()); const t2 = await targetIndex(); if (t2.err || t2.nolines) { LG(e, 'فشل', '', T('بعد الانتظار ما قدرتش أراجع، وقفت', 'cannot verify')); return 'stop'; }
+      const n2 = (t2.ix[e.fk] || []).filter(id => kn.indexOf(id) < 0); if (n2.length === 1) { D.done[e.ek] = { no: e.no, id: n2[0], reconciled: 1 }; saveDone(); known[e.fk] = kn.concat(n2); LG(e, 'تم', n2[0], T('اتسجل فعلًا، ما اتكرّرش', 'verified')); return 'ok'; } if (n2.length > 1) { LG(e, 'فشل', '', T('أكتر من قيد، وقفت', 'multiple')); return 'stop'; }
+      return await pushOne(e, known); }
     LG(e, 'فشل', '', T('الرد ضاع والقيد مش موجود في الشركة الجديدة. وقفت ومش هعيد الإرسال لوحدي، قرر إنت', 'lost answer, not found; stopped, no auto-resend')); return 'stop';
   }
   async function tieOut(P) {
@@ -172,7 +181,7 @@
     D.tie = box(T('مراجعة التطابق: المفروض ' + es.length + ' قيد بإجمالي مدين ' + r2(exp).toLocaleString('en-US') + '. اتأكد في الشركة الجديدة: ' + found + ' قيد بإجمالي ' + r2(sum).toLocaleString('en-US') + '. لسه ما اترفعش: ' + miss + (bad.length ? '. قيود مش مطابقة أو مش موجودة: ' + bad.join('، ') : '') + (un ? '. ' + un + ' قيد دفترة ما رجعتش أسطره فمش متأكد من تفاصيلهم' : '') + (ok ? '. مطابق ✔' : '. مش مطابق، راجع قبل ما تكمل.'), 'Tie-out'), ok ? '#ecfdf5' : '#fef3c7');
   }
   async function pushN(P, n) {
-    if (!guard()) return; D.busy = true; D.tie = ''; D.msg = T('بقرا القيود الموجودة في الشركة الجديدة قبل الرفع (علشان ما يتكررش قيد)...', 'Reading target journals...'); rr();
+    if (!guard()) return; D.busy = true; D.rlLeft = 3; D.tie = ''; D.msg = T('بقرا القيود الموجودة في الشركة الجديدة قبل الرفع (علشان ما يتكررش قيد)...', 'Reading target journals...'); rr();
     const ti = await targetIndex(); if (ti.err) { D.busy = false; D.msg = T('ما قدرتش أقرا قيود الشركة الجديدة (' + ti.err + '). مفيش رفع.', 'Cannot read target journals; nothing pushed.'); rr(); return; }
     const known = {}; Object.keys(ti.ix).forEach(k => { known[k] = ti.ix[k].slice(); }); const avail = {}; Object.keys(ti.ix).forEach(k => { avail[k] = ti.ix[k].slice(); });
     let es = entries(P).filter(e => !D.done[e.ek] && !e.miss.length), skip = 0, rev = 0, near = 0;
