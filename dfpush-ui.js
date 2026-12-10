@@ -45,14 +45,14 @@
     const a = await readAll('/journal_accounts.json', co); if (a.err) return T('الشركة القديمة: فشلت قراءة الحسابات (' + a.err + ')', 'Source accounts failed');
     const am = {}; a.out.map(i => i.JournalAccount || i).forEach(x => { am[x.id] = { code: String(x.code), name: x.name }; });
     const j = await readAll('/journals.json?sort=date&direction=asc', co, (p, c) => { D.msg = T('بقرأ قيود الشركة القديمة... صفحة ' + p + ' من ' + c, 'Reading journals'); rr(); }); if (j.err) return T('الشركة القديمة: فشلت قراءة القيود (' + j.err + ')', 'Source journals failed');
-    D.skipList = []; const rows = [], seen = {}; let nd = 0, nj = 0, na = 0, nbad = 0;
+    window.__DFSRC = false; D.skipList = []; const rows = [], seen = {}; let nd = 0, nj = 0, na = 0, nbad = 0;
     j.out.map(i => i.Journal || i).forEach(x => {
       if (+x.draft === 1) { nd++; D.skipList.push([x.number || x.id, String(x.date).slice(0, 10), x.description || '', 'مسودة في الشركة القديمة']); return; } if (+x.is_automatic === 1 && !D.incAuto) { na++; D.skipList.push([x.number || x.id, String(x.date).slice(0, 10), x.description || '', 'قيد تلقائي من فاتورة أو دفعة']); return; } const lines = x.JournalTransaction || []; if (!lines.length) return;
       let no = String(x.number || x.id); if (seen[no]) no = no + '-' + x.id; seen[no] = 1; nj++;
       lines.forEach(l => { const ac = am[l.journal_account_id]; if (!ac) { nbad++; return; } rows.push([String(x.date).slice(0, 10), no, x.description || '', String(l.journal_account_id), ac.name, ac.code, String(+l.debit || 0), String(+l.credit || 0), l.description || '', '', '', '', String(x.id)]); });
     });
     const S = window.__H.S; S.ds = (S.ds || []).filter(d => d.name !== 'daftra-api-journals'); S.ds.push({ name: 'daftra-api-journals', headers: SRCH, rows });
-    D.src = { acc: Object.keys(am).length, nj, nd, na, nbad, lines: rows.length }; return '';
+    D.src = { acc: Object.keys(am).length, nj, nd, na, nbad, lines: rows.length }; window.__DFSRC = true; return '';
   }
   function parseJ(t) { const m = String(t || '').match(/\[[\s\S]*\]/); if (!m) return null; try { const a = JSON.parse(m[0]); return Array.isArray(a) ? a : null; } catch (e) { return null; } }
   async function runAI(B) {
@@ -82,15 +82,21 @@
   }
   const used = () => { const u = {}; D.cats.forEach(c => { u[c.code] = 1; }); D.accts.forEach(c => { u[c.code] = 1; }); Object.keys(D.cre).forEach(k => { u[D.cre[k].code] = 1; }); return u; };
   const bType = a => { const f = String(a.code).charAt(0); return (f === '1' || /[5-9]/.test(f)) ? 1 : (f === '2' || f === '3' || f === '4') ? 0 : (a.dr >= a.cr ? 1 : 0); };
+  const NAT = [['accdep', /مجمع|اهلاك|إهلاك|استهلاك|accumulated|depreciation/i], ['fixed', /اثاث|أثاث|معدات|اجهزة|أجهزة|سيارات|مركبات|مباني|مبانى|عقار|اراضي|أراضي|كمبيوتر|حاسب|ثلاج|تلفزيون|تكييف|furniture|equipment|vehicle|building|computer|fixed asset|اصول ثابتة|أصول ثابتة|laptop|fridge|refrigerator|\bTV\b/i], ['cash', /نقد|بنك|صندوق|خزينة|bank|cash/i], ['recv', /عملاء|مدينون|ذمم مدينة|receivable|customers/i], ['pay', /موردين|دائنون|ذمم دائنة|payable|suppliers/i], ['vat', /ضريب|vat|tax/i], ['equity', /رأس المال|راس المال|جاري الشركاء|الشركاء|equity|capital|أرباح محتجزة/i], ['rev', /ايراد|إيراد|مبيعات|revenue|sales|income/i], ['exp', /مصروف|مصاريف|تكلفة|expense|cost/i], ['inv', /مخزون|inventory|stock/i]];
+  const natOf = nm => { const t = String(nm || ''); for (const x of NAT) if (x[1].test(t)) return x[0]; return ''; };
   function createPlan(B) {
     const u = used(), out = [];
     B.accts.filter(a => a.sel === 'NEW').forEach(a => {
       let code = /^\d+$/.test(String(a.code)) ? String(a.code) : ''; const orig = code;
       if (!code || u[code]) { let n = code ? parseInt(code, 10) : parseInt(String(a.code).replace(/\D/g, '') || '9000', 10); do { n++; } while (u[String(n)] && n < 10 ** 12); code = String(n); }
       u[code] = 1;
-      // parent: nearest existing target account or folder by code prefix
-      let par = null, best = 0; D.accts.forEach(x => { let k = 0; while (k < x.code.length && k < String(a.code).length && x.code[k] === String(a.code)[k]) k++; if (k > best && k >= 1) { best = k; par = x.cat; } });
-      D.cats.forEach(x => { if (String(a.code).indexOf(x.code) === 0 && x.code.length >= best) { best = x.code.length; par = x.id; } });
+      // parent folder by NATURE (name/type), code prefix only breaks ties; never an accumulated-depreciation folder for a normal asset
+      const an = natOf(a.name), cn = id => { const c = D.cats.find(z => z.id === id); return c ? natOf(c.name) : ''; };
+      const okF = (fid, fname) => { const fn = fname !== undefined ? natOf(fname) : cn(fid); if (an === 'accdep') return fn === 'accdep'; if (fn === 'accdep') return false; if (an && fn && an !== fn) return false; return true; };
+      let par = null, best = 0;
+      D.accts.forEach(x => { if (!okF(x.cat)) return; let k = 0; while (k < x.code.length && k < String(a.code).length && x.code[k] === String(a.code)[k]) k++; if (k > best && k >= 1) { best = k; par = x.cat; } });
+      D.cats.forEach(x => { if (!okF(x.id, x.name)) return; if (String(a.code).indexOf(x.code) === 0 && x.code.length >= best) { best = x.code.length; par = x.id; } });
+      if (par && an !== 'accdep' && !an && cn(par) === '' && false) par = par;
       const ch = D.pick[a.code]; if (ch) par = +ch;
       out.push({ src: a.code, name: a.name, code, shifted: orig !== code, cat: par, type: bType(a) });
     });
@@ -100,7 +106,8 @@
   const wkey = (date, desc, td) => String(date).slice(0, 10) + '|' + nrm(desc) + '|' + r2(td).toFixed(2);
   const lkey = ls => ls.map(l => String(l.a) + ':' + r2(+l.d || 0).toFixed(2) + ':' + r2(+l.k || 0).toFixed(2)).sort().join(';');
   const fkey = (date, desc, ls) => wkey(date, desc, ls.reduce((t, l) => t + (+l.d || 0), 0)) + '|' + lkey(ls);
-  const guard = () => { if (!D.tst) { D.msg = T('الرفع المباشر في مرحلة التجربة: علّم على «الشركة الجديدة دي شركة تجريبية» الأول.', 'Tick: test company only.'); rr(); return false; } if (!D.read || D.readPK !== PK()) { D.msg = T('بيانات الشركتين اتغيرت من آخر قراءة. دوس «ابدأ» تاني قبل أي كتابة.', 'Press Start again.'); rr(); return false; } return true; };
+  const srcOnlyApi = () => { if (!(D.ssub && D.skey)) return true; if (!window.__DFSRC) return false; try { const L = window.__STMT.lines() || []; return L.length > 0 && L.every(l => String(l.id).indexOf('daftra-api-journals#') === 0); } catch (e) { return false; } };
+  const guard = () => { if (!srcOnlyApi()) { D.msg = T('وقفت: القيود اللي في الطابور مش كلها من الشركة القديمة المقروءة بالمفتاح. مفيش كتابة. دوس «ابدأ» تاني.', 'Stopped: queue is not purely the API-read source.'); rr(); return false; } if (!D.tst) { D.msg = T('الرفع المباشر في مرحلة التجربة: علّم على «الشركة الجديدة دي شركة تجريبية» الأول.', 'Tick: test company only.'); rr(); return false; } if (!D.read || D.readPK !== PK()) { D.msg = T('بيانات الشركتين اتغيرت من آخر قراءة. دوس «ابدأ» تاني قبل أي كتابة.', 'Press Start again.'); rr(); return false; } return true; };
   const reread = async () => { const ok = await readChart(); D.busy = true; return ok; };
   async function createAll(B) {
     if (!guard()) return; D.busy = true; if (!await reread()) { D.busy = false; return; }
@@ -208,8 +215,9 @@
       h += '<div class="row" style="gap:8px;margin-top:6px"><input id="df-yes" placeholder="' + T('اكتب: نعم', 'type: yes') + '" style="width:110px"><button class="btn" id="df-create" style="background:#b45309;color:#fff"' + (D.busy ? ' disabled' : '') + '>' + T('٣. إنشاء الحسابات الناقصة في دفترة', '3. Create accounts') + '</button></div>';
     } else h += box(T('مفيش حسابات ناقصة.', 'Nothing to create.'), '#ecfdf5');
     if (P) {
+      const blk = { unm: 0, unb: 0, oth: 0 }; P.blocked.forEach(b => { const w = b.why.join(' '); if (/NEW|مقابل|مستبعد|مش موجود/.test(w)) blk.unm++; else if (/مش متوازن/.test(w)) blk.unb++; else blk.oth++; });
       const es = entries(P), left = es.filter(e => !D.done[e.ek]), miss = es.filter(e => e.miss.length);
-      h += '<h4>' + T('٤. رفع القيود كمسودات', '4. Push journals as drafts') + '</h4><div style="font-size:13px;line-height:1.9">' + T('قيود جاهزة: ', 'ready: ') + '<b>' + es.length + '</b> | ' + T('اترفعت: ', 'pushed: ') + '<b style="color:#15803d">' + (es.length - left.length) + '</b> | ' + T('متبقي: ', 'left: ') + '<b>' + left.length + '</b> | ' + T('ناقصها حساب في دفترة: ', 'missing account: ') + '<b style="color:#be123c">' + miss.length + '</b> | ' + T('قيود مستبعدة (غير متوازنة): ', 'excluded: ') + '<b>' + P.blocked.length + '</b></div>';
+      h += '<h4>' + T('٤. رفع القيود كمسودات', '4. Push journals as drafts') + '</h4><div style="font-size:13px;line-height:1.9">' + T('قيود جاهزة: ', 'ready: ') + '<b>' + es.length + '</b> | ' + T('اترفعت: ', 'pushed: ') + '<b style="color:#15803d">' + (es.length - left.length) + '</b> | ' + T('متبقي: ', 'left: ') + '<b>' + left.length + '</b> | ' + T('ناقصها حساب في دفترة: ', 'missing account: ') + '<b style="color:#be123c">' + miss.length + '</b> | ' + T('قيود مش جاهزة: ', 'not ready: ') + '<b>' + P.blocked.length + '</b> (' + T('منها ناقصها حساب لسه هيتنشأ أو مش مربوط: ', 'unmapped: ') + blk.unm + T('، غير متوازنة فعلًا: ', ', unbalanced: ') + blk.unb + T('، أسباب تانية: ', ', other: ') + blk.oth + ')</div>';
       h += '<div class="row" style="gap:8px;margin-top:6px"><button class="btn" id="df-one"' + (D.busy || !left.length ? ' disabled' : '') + '>' + T('قيد تجريبي واحد (مسودة)', 'Push ONE test draft') + '</button><input id="df-yes2" placeholder="' + T('اكتب: نعم', 'type: yes') + '" style="width:110px"><button class="btn" id="df-all" style="background:#0b6e4f;color:#fff"' + (D.busy || D.testPK !== PK() ? ' disabled' : '') + '>' + T('رفع كل المتبقي (' + left.length + ')', 'Push all remaining') + '</button></div>';
       if (D.testPK !== PK()) h += '<div style="font-size:12px;color:#92400e">' + T('زر «رفع الكل» مقفول لحد ما قيد تجريبي ينجح في الجلسة دي للشركتين دول، وتراجعه في دفترة.', 'Locked until the test entry succeeds.') + '</div>';
     }
@@ -222,7 +230,7 @@
     const $ = id => document.getElementById(id);
     [['df-sub', 'sub'], ['df-key', 'key'], ['df-ssub', 'ssub'], ['df-skey', 'skey']].forEach(x => { if ($(x[0])) $(x[0]).onchange = e => { D[x[1]] = e.target.value.trim(); }; });
     if ($('df-tst')) $('df-tst').onchange = () => { D.tst = $('df-tst').checked; };
-    if ($('df-read')) $('df-read').onclick = async () => { ['sub', 'key', 'ssub', 'skey'].forEach(k => { const el = $('df-' + k); if (el) D[k] = el.value.trim(); }); if (!D.sub || !D.key) { D.msg = T('اكتب اسم الشركة الجديدة ومفتاحها.', 'Enter the new company.'); rr(); return; } D.busy = true; D.src = null; D.testPK = ''; D.cre = {}; D.read = false; D.log = []; if (D.ssub && D.skey) { const e = await readSource(); if (e) { D.busy = false; D.msg = e; rr(); return; } } else if (D.ssub || D.skey) { D.busy = false; D.msg = T('اكتب اسم الشركة القديمة ومفتاحها مع بعض، أو سيبهم فاضيين لو هتستخدم ملفات.', 'Both or none.'); rr(); return; } rr(); await sleep(400); if (await readChart()) { D.done = loadDone(); rr(); } };
+    if ($('df-read')) $('df-read').onclick = async () => { ['sub', 'key', 'ssub', 'skey'].forEach(k => { const el = $('df-' + k); if (el) D[k] = el.value.trim(); }); if (!D.sub || !D.key) { D.msg = T('اكتب اسم الشركة الجديدة ومفتاحها.', 'Enter the new company.'); rr(); return; } D.busy = true; D.src = null; window.__DFSRC = false; D.testPK = ''; D.cre = {}; D.read = false; D.log = []; if (D.ssub && D.skey) { const e = await readSource(); if (e) { D.busy = false; D.msg = e; rr(); return; } } else if (D.ssub || D.skey) { D.busy = false; D.msg = T('اكتب اسم الشركة القديمة ومفتاحها مع بعض، أو سيبهم فاضيين لو هتستخدم ملفات.', 'Both or none.'); rr(); return; } rr(); await sleep(400); if (await readChart()) { D.done = loadDone(); rr(); } };
     if ($('df-ai')) $('df-ai').onchange = e => { D.ai = e.target.checked; rr(); };
     if ($('df-airun')) $('df-airun').onclick = () => { const B = window.__MIGB(); if (B) runAI(B); };
     const acc1 = c => { const o = D.sug[c]; if (!o) return; if (o.to) { window.__MIG.ov[c] = o.to; } else if (o.parent) { D.pick[c] = String(o.parent); } delete D.sug[c]; };
