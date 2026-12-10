@@ -97,8 +97,10 @@
     return out;
   }
   const nrm = s => String(s == null ? '' : s).trim().replace(/\s+/g, ' ');
-  const jkey = (date, desc, td) => String(date).slice(0, 10) + '|' + nrm(desc) + '|' + r2(td).toFixed(2);
-  const guard = () => { if (!D.read || D.readPK !== PK()) { D.msg = T('بيانات الشركتين اتغيرت من آخر قراءة. دوس «ابدأ» تاني قبل أي كتابة.', 'Press Start again.'); rr(); return false; } return true; };
+  const wkey = (date, desc, td) => String(date).slice(0, 10) + '|' + nrm(desc) + '|' + r2(td).toFixed(2);
+  const lkey = ls => ls.map(l => String(l.a) + ':' + r2(+l.d || 0).toFixed(2) + ':' + r2(+l.k || 0).toFixed(2)).sort().join(';');
+  const fkey = (date, desc, ls) => wkey(date, desc, ls.reduce((t, l) => t + (+l.d || 0), 0)) + '|' + lkey(ls);
+  const guard = () => { if (!D.tst) { D.msg = T('الرفع المباشر في مرحلة التجربة: علّم على «الشركة الجديدة دي شركة تجريبية» الأول.', 'Tick: test company only.'); rr(); return false; } if (!D.read || D.readPK !== PK()) { D.msg = T('بيانات الشركتين اتغيرت من آخر قراءة. دوس «ابدأ» تاني قبل أي كتابة.', 'Press Start again.'); rr(); return false; } return true; };
   const reread = async () => { const ok = await readChart(); D.busy = true; return ok; };
   async function createAll(B) {
     if (!guard()) return; D.busy = true; if (!await reread()) { D.busy = false; return; }
@@ -129,35 +131,54 @@
     const idOf = {}; D.accts.forEach(a => { idOf[a.code] = a.id; });
     return P.ready.map(x => { const j = x.p.journal_entry; const ls = j.debit_amounts.map(l => ({ c: l.account_id, d: l.amount, k: 0, ds: l.comment })).concat(j.credit_amounts.map(l => ({ c: l.account_id, d: 0, k: l.amount, ds: l.comment })));
       const miss = ls.filter(l => !idOf[String(l.c)]).map(l => l.c);
-      return { ek: x.ek, no: x.no, date: j.date, desc: j.description, key: jkey(j.date, j.description, ls.reduce((t, l) => t + l.d, 0)), lines: ls, miss, body: { Journal: { date: j.date, description: j.description, draft: 1 }, JournalTransaction: ls.map(l => ({ journal_account_id: idOf[String(l.c)], currency_debit: l.d, currency_credit: l.k, description: l.ds || '' })) } }; });
+      return { ek: x.ek, no: x.no, date: j.date, desc: j.description, fk: fkey(j.date, j.description, ls.map(l => ({ a: idOf[String(l.c)], d: l.d, k: l.k }))), wk: wkey(j.date, j.description, ls.reduce((t, l) => t + l.d, 0)), td: ls.reduce((t, l) => t + l.d, 0), lines: ls, miss, body: { Journal: { date: j.date, description: j.description, draft: 1 }, JournalTransaction: ls.map(l => ({ journal_account_id: idOf[String(l.c)], currency_debit: l.d, currency_credit: l.k, description: l.ds || '' })) } }; });
   }
   async function targetIndex() {
     const t = await readAll('/journals.json?sort=date&direction=asc', { sub: D.sub, key: D.key }); if (t.err) return { err: t.err };
-    const ix = {}; t.out.forEach(i => { const x = i.Journal || i; const tl = x.JournalTransaction || (i.JournalTransaction) || []; const td = tl.length ? tl.reduce((t, l) => t + (+l.currency_debit || +l.debit || 0), 0) : (+x.total_debit || 0); const k = jkey(x.date, x.description, td); (ix[k] = ix[k] || []).push(x.id); }); return { ix };
+    const ix = {}, wk = {}, byId = {}; let nolines = 0;
+    t.out.forEach(i => { const x = i.Journal || i; const tl = x.JournalTransaction || i.JournalTransaction || [];
+      const ls = tl.map(l => ({ a: l.journal_account_id, d: +l.currency_debit || +l.debit || 0, k: +l.currency_credit || +l.credit || 0 }));
+      const td = ls.length ? ls.reduce((a, l) => a + l.d, 0) : (+x.total_debit || 0); const w = wkey(x.date, x.description, td); wk[w] = (wk[w] || 0) + 1;
+      if (!ls.length) { nolines++; byId[x.id] = { td, fk: '' }; return; }
+      const f = fkey(x.date, x.description, ls); (ix[f] = ix[f] || []).push(x.id); byId[x.id] = { td, fk: f }; });
+    return { ix, wk, byId, nolines };
   }
   const LG = (e, st, id, n) => D.log.push([T('قيد (مسودة)', 'journal (draft)'), e.no, st, id || '', n || '']);
   // returns 'ok' | 'fail' | 'stop'
-  async function pushOne(e) {
+  async function pushOne(e, known) {
     const body = e.body; let r = await api('POST', '/journals.json', body);
-    for (let t = 0; t < 2; t++) {
-      if (r.st >= 200 && r.st < 300 && r.js && r.js.id) { D.done[e.ek] = { no: e.no, id: r.js.id }; saveDone(); LG(e, 'تم', r.js.id); return 'ok'; }
-      if (!r.amb) { LG(e, 'فشل', '', r.st + ' ' + JSON.stringify(r.js).slice(0, 200)); return 'fail'; }
-      const ti = await targetIndex(); if (ti.err) { LG(e, 'فشل', '', T('الرد ضاع وما قدرتش أراجع الشركة الجديدة، وقفت. راجع يدويًا قبل أي إعادة', 'lost answer; cannot verify')); return 'stop'; }
-      const m = ti.ix[e.key] || [];
-      if (m.length === 1) { D.done[e.ek] = { no: e.no, id: m[0], reconciled: 1 }; saveDone(); LG(e, 'تم', m[0], T('الرد ضاع لكن القيد اتسجل فعلًا، اتأكدت من الشركة الجديدة، ما اتكرّرش', 'answer lost; journal verified in target')); return 'ok'; }
-      if (m.length > 1) { LG(e, 'فشل', '', T('لقيت أكتر من قيد بنفس البيانات، وقفت. راجع يدويًا', 'multiple matches')); return 'stop'; }
-      LG(e, 'فشل', '', T('الرد ضاع والقيد مش موجود في الشركة الجديدة. وقفت ومش هعيد الإرسال لوحدي، قرر إنت', 'lost answer, not found; stopped, no auto-resend')); return 'stop';
-    }
-    return 'stop';
+    if (r.st >= 200 && r.st < 300 && r.js && r.js.id) { D.done[e.ek] = { no: e.no, id: r.js.id }; saveDone(); known[e.fk] = (known[e.fk] || []).concat([r.js.id]); LG(e, 'تم', r.js.id); return 'ok'; }
+    if (!r.amb) { LG(e, 'فشل', '', r.st + ' ' + JSON.stringify(r.js).slice(0, 200)); return 'fail'; }
+    const ti = await targetIndex(); if (ti.err) { LG(e, 'فشل', '', T('الرد ضاع وما قدرتش أراجع الشركة الجديدة، وقفت. راجع يدويًا قبل أي إعادة', 'lost answer; cannot verify')); return 'stop'; }
+    if (ti.nolines) { LG(e, 'فشل', '', T('الرد ضاع، ودفترة مش راجعة تفاصيل أسطر القيود فمش قادر أتأكد بدقة. وقفت، راجع يدويًا', 'lost answer; target does not return lines, cannot verify')); return 'stop'; }
+    const kn = known[e.fk] || [], nw = (ti.ix[e.fk] || []).filter(id => kn.indexOf(id) < 0);
+    if (nw.length === 1) { D.done[e.ek] = { no: e.no, id: nw[0], reconciled: 1 }; saveDone(); known[e.fk] = kn.concat(nw); LG(e, 'تم', nw[0], T('الرد ضاع لكن القيد اتسجل فعلًا، اتأكدت من الشركة الجديدة (نفس التاريخ والبيان وكل الأسطر)، ما اتكرّرش', 'answer lost; journal verified in target')); return 'ok'; }
+    if (nw.length > 1) { LG(e, 'فشل', '', T('لقيت أكتر من قيد جديد بنفس البيانات، وقفت. راجع يدويًا', 'multiple matches')); return 'stop'; }
+    LG(e, 'فشل', '', T('الرد ضاع والقيد مش موجود في الشركة الجديدة. وقفت ومش هعيد الإرسال لوحدي، قرر إنت', 'lost answer, not found; stopped, no auto-resend')); return 'stop';
+  }
+  async function tieOut(P) {
+    const ti = await targetIndex(); const es = entries(P).filter(e => !e.miss.length);
+    const exp = es.reduce((t, e) => t + e.td, 0), ds = es.filter(e => D.done[e.ek]);
+    if (ti.err) { D.tie = box(T('تعذّرت مراجعة الشركة الجديدة (' + ti.err + ')، راجع يدويًا.', 'Tie-out failed'), '#fee2e2'); return; }
+    let found = 0, sum = 0, bad = [], un = 0; ds.forEach(e => { const b = ti.byId[D.done[e.ek].id]; if (!b) { bad.push(e.no); return; } if (!b.fk) { un++; found++; sum += b.td; return; } if (b.fk !== e.fk) { bad.push(e.no); return; } found++; sum += b.td; });
+    const miss = es.length - ds.length, ok = !bad.length && !miss && !un && Math.abs(sum - exp) < 0.005 && found === es.length;
+    D.tie = box(T('مراجعة التطابق: المفروض ' + es.length + ' قيد بإجمالي مدين ' + r2(exp).toLocaleString('en-US') + '. اتأكد في الشركة الجديدة: ' + found + ' قيد بإجمالي ' + r2(sum).toLocaleString('en-US') + '. لسه ما اترفعش: ' + miss + (bad.length ? '. قيود مش مطابقة أو مش موجودة: ' + bad.join('، ') : '') + (un ? '. ' + un + ' قيد دفترة ما رجعتش أسطره فمش متأكد من تفاصيلهم' : '') + (ok ? '. مطابق ✔' : '. مش مطابق، راجع قبل ما تكمل.'), 'Tie-out'), ok ? '#ecfdf5' : '#fef3c7');
   }
   async function pushN(P, n) {
-    if (!guard()) return; D.busy = true; D.msg = T('بقرا القيود الموجودة في الشركة الجديدة قبل الرفع (علشان ما يتكررش قيد)...', 'Reading target journals...'); rr();
+    if (!guard()) return; D.busy = true; D.tie = ''; D.msg = T('بقرا القيود الموجودة في الشركة الجديدة قبل الرفع (علشان ما يتكررش قيد)...', 'Reading target journals...'); rr();
     const ti = await targetIndex(); if (ti.err) { D.busy = false; D.msg = T('ما قدرتش أقرا قيود الشركة الجديدة (' + ti.err + '). مفيش رفع.', 'Cannot read target journals; nothing pushed.'); rr(); return; }
-    let es = entries(P).filter(e => !D.done[e.ek] && !e.miss.length), skip = 0;
-    es = es.filter(e => { const m = ti.ix[e.key]; if (m && m.length) { D.done[e.ek] = { no: e.no, id: m[0], existing: 1 }; LG(e, 'تم', m[0], T('موجود أصلًا في الشركة الجديدة (نفس التاريخ والبيان والإجمالي)، اتخطى', 'already in target, skipped')); skip++; return false; } return true; }); saveDone();
-    const todo = n ? es.slice(0, n) : es; let ok = 0, bad = 0, stop = false;
-    for (const e of todo) { D.msg = T('بنرفع قيد ' + e.no + ' (' + (ok + bad + 1) + ' من ' + todo.length + ')', 'Pushing'); rr(); const r = await pushOne(e); if (r === 'ok') ok++; else { bad++; if (r === 'stop' || n === 1 || bad >= 5) break; } await sleep(600); }
-    D.busy = false; if (n === 1 && ok === 1) D.testPK = PK(); D.msg = T('خلص: نجح ' + ok + '، فشل ' + bad + (skip ? '، متخطى لأنه موجود أصلًا: ' + skip : '') + '. كلهم مسودات، راجعهم في دفترة قبل الإصدار.', 'Done'); rr();
+    const known = {}; Object.keys(ti.ix).forEach(k => { known[k] = ti.ix[k].slice(); }); const avail = {}; Object.keys(ti.ix).forEach(k => { avail[k] = ti.ix[k].slice(); });
+    let es = entries(P).filter(e => !D.done[e.ek] && !e.miss.length), skip = 0, rev = 0, near = 0;
+    es = es.filter(e => {
+      const m = avail[e.fk];
+      if (m && m.length) { const id = m.shift(); D.done[e.ek] = { no: e.no, id, existing: 1 }; LG(e, 'تم', id, T('موجود أصلًا في الشركة الجديدة (نفس التاريخ والبيان وكل الأسطر بالحسابات والمبالغ)، اتخطى', 'already in target, skipped')); skip++; return false; }
+      if (ti.nolines && ti.wk[e.wk]) { LG(e, 'مراجعة', '', T('فيه قيد بنفس التاريخ والبيان والإجمالي في الشركة الجديدة ودفترة مش راجعة أسطره، مش هتخطاه ولا هرفعه. راجعه إنت', 'needs review')); rev++; return false; }
+      if (ti.wk[e.wk]) { near++; LG(e, 'ملاحظة', '', T('فيه قيد بنفس التاريخ والبيان والإجمالي لكن بأسطر تانية، فاتعامل كقيد مختلف واترفع. راجع', 'same key, different lines: treated as distinct')); }
+      return true; }); saveDone();
+    const todo = n ? es.slice(0, n) : es; let ok = 0, bad = 0;
+    for (const e of todo) { D.msg = T('بنرفع قيد ' + e.no + ' (' + (ok + bad + 1) + ' من ' + todo.length + ')', 'Pushing'); rr(); const r = await pushOne(e, known); if (r === 'ok') ok++; else { bad++; if (r === 'stop' || n === 1 || bad >= 5) break; } await sleep(600); }
+    if (n === 1 && ok === 1) D.testPK = PK(); await tieOut(P); D.busy = false;
+    D.msg = T('خلص: نجح ' + ok + '، فشل ' + bad + (skip ? '، متخطى لأنه موجود أصلًا: ' + skip : '') + (rev ? '، محتاج مراجعتك: ' + rev : '') + (near ? '، شبيه بقيد موجود لكن أسطره مختلفة: ' + near : '') + '. كلهم مسودات، راجعهم في دفترة قبل الإصدار.', 'Done'); rr();
   }
   const rr = () => { if (window.__render) window.__render(); };
   const csvq = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
@@ -169,6 +190,7 @@
       '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px"><b>' + T('١. الشركة القديمة (اللي هنقل منها)', '1. Old company') + '</b><label style="display:block">' + T('اسم الشركة (قبل .daftara.com)', 'Subdomain') + '<input id="df-ssub" dir="ltr" value="' + esc(D.ssub) + '" style="width:100%"></label><label style="display:block">' + T('مفتاح API', 'API key') + '<input id="df-skey" type="password" autocomplete="off" dir="ltr" value="' + esc(D.skey) + '" style="width:100%"></label></div>' +
       '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px"><b>' + T('٢. الشركة الجديدة (اللي هننقل ليها)', '2. New company') + '</b><label style="display:block">' + T('اسم الشركة (قبل .daftara.com)', 'Subdomain') + '<input id="df-sub" dir="ltr" value="' + esc(D.sub) + '" style="width:100%"></label><label style="display:block">' + T('مفتاح API', 'API key') + '<input id="df-key" type="password" autocomplete="off" dir="ltr" value="' + esc(D.key) + '" style="width:100%"></label></div></div>';
     h += '<div style="font-size:12px;color:#92400e;margin:6px 0">' + T('مفتاح الشركة الجديدة لازم يكون بصلاحية <b>Manage Journal Accounts</b> (علشان تتنشأ الحسابات الناقصة). المفاتيح بتفضل في الصفحة بس وبتضيع لما تقفلها. مفيش حاجة بتتكتب في الشركة القديمة أبدًا (قراءة فقط).', 'New key needs Manage Journal Accounts.') + '</div>';
+    h += box(T('⚠ مرحلة التجربة: الرفع المباشر اتجرّب على بيئة تجريبية (mock) بس، ولسه ما اتجرّبش على دفترة حقيقية. جرّب على شركة تجريبية الأول، وما تشغّلوش على شركة حقيقية لحد ما نقولك.', 'Test phase: use a test company only.'), '#fef3c7') + '<label style="display:block;margin:6px 0;font-size:13px"><input type="checkbox" id="df-tst"' + (D.tst ? ' checked' : '') + '> ' + T('الشركة الجديدة دي شركة تجريبية', 'The new company is a TEST company') + '</label>';
     h += '<button class="btn" id="df-read" style="background:#0b6e4f;color:#fff;font-size:15px"' + (D.busy ? ' disabled' : '') + '>' + T('▶ ابدأ (قراءة الشركتين فقط، مفيش كتابة)', 'Start (read only)') + '</button>';
     if (D.msg) h += box(esc(D.msg), '#f1f5f9');
     if (D.src) h += box(T('الشركة القديمة: ' + D.src.acc + ' حساب، و' + D.src.nj + ' قيد (' + D.src.lines + ' سطر)' + (D.src.nd ? '، وقيود مسودة اتخطت: ' + D.src.nd : '') + (D.src.na ? '، منها قيود تلقائية من الفواتير والمدفوعات: ' + D.src.na : '') + (D.src.nbad ? '، سطور بحساب مجهول اتخطت: ' + D.src.nbad : '') + '.', 'Source read.'), '#ecfdf5');
@@ -191,6 +213,7 @@
       h += '<div class="row" style="gap:8px;margin-top:6px"><button class="btn" id="df-one"' + (D.busy || !left.length ? ' disabled' : '') + '>' + T('قيد تجريبي واحد (مسودة)', 'Push ONE test draft') + '</button><input id="df-yes2" placeholder="' + T('اكتب: نعم', 'type: yes') + '" style="width:110px"><button class="btn" id="df-all" style="background:#0b6e4f;color:#fff"' + (D.busy || D.testPK !== PK() ? ' disabled' : '') + '>' + T('رفع كل المتبقي (' + left.length + ')', 'Push all remaining') + '</button></div>';
       if (D.testPK !== PK()) h += '<div style="font-size:12px;color:#92400e">' + T('زر «رفع الكل» مقفول لحد ما قيد تجريبي ينجح في الجلسة دي للشركتين دول، وتراجعه في دفترة.', 'Locked until the test entry succeeds.') + '</div>';
     }
+    if (D.tie) h += D.tie;
     if (D.log.length) { h += '<h4>' + T('سجل العمليات', 'Log') + '</h4><div style="max-height:220px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">' + D.log.slice(-60).map(r => '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td><td style="color:' + (r[2] === 'تم' ? '#15803d' : '#be123c') + '">' + esc(r[2]) + '</td><td>' + esc(r[3]) + '</td><td>' + esc(r[4]) + '</td></tr>').join('') + '</table></div>'; }
     h += '<div class="row" style="gap:8px;margin-top:8px"><button class="btn" id="df-log">' + T('تنزيل سجل النتائج (CSV)', 'Download results') + '</button><button class="btn" id="df-state">' + T('تنزيل ملف الحالة (للاستئناف)', 'Download state file') + '</button></div>';
     return h + '</div>';
@@ -198,6 +221,7 @@
   function bind() {
     const $ = id => document.getElementById(id);
     [['df-sub', 'sub'], ['df-key', 'key'], ['df-ssub', 'ssub'], ['df-skey', 'skey']].forEach(x => { if ($(x[0])) $(x[0]).onchange = e => { D[x[1]] = e.target.value.trim(); }; });
+    if ($('df-tst')) $('df-tst').onchange = () => { D.tst = $('df-tst').checked; };
     if ($('df-read')) $('df-read').onclick = async () => { ['sub', 'key', 'ssub', 'skey'].forEach(k => { const el = $('df-' + k); if (el) D[k] = el.value.trim(); }); if (!D.sub || !D.key) { D.msg = T('اكتب اسم الشركة الجديدة ومفتاحها.', 'Enter the new company.'); rr(); return; } D.busy = true; D.src = null; D.testPK = ''; D.cre = {}; D.read = false; D.log = []; if (D.ssub && D.skey) { const e = await readSource(); if (e) { D.busy = false; D.msg = e; rr(); return; } } else if (D.ssub || D.skey) { D.busy = false; D.msg = T('اكتب اسم الشركة القديمة ومفتاحها مع بعض، أو سيبهم فاضيين لو هتستخدم ملفات.', 'Both or none.'); rr(); return; } rr(); await sleep(400); if (await readChart()) { D.done = loadDone(); rr(); } };
     if ($('df-ai')) $('df-ai').onchange = e => { D.ai = e.target.checked; rr(); };
     if ($('df-airun')) $('df-airun').onclick = () => { const B = window.__MIGB(); if (B) runAI(B); };
