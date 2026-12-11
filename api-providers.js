@@ -24,16 +24,32 @@
     { id: 'wafeq', ar: 'Wafeq / وافق', en: 'Wafeq', statusAr: 'مهيأ من الوثائق، يحتاج اختبار حساب حقيقي', statusEn: 'Prepared from docs, needs a real-account test', base: 'https://api.wafeq.com/v1' },
     { id: 'generic', ar: 'أي برنامج آخر (REST API عام)', en: 'Any other program (generic REST API)', statusAr: 'عام: عنوان أساسي + هيدر + مسارات قابلة للتعديل', statusEn: 'Generic: base URL + header + editable paths', base: 'https://api.example.com/v1' }
   ];
-  const TABLES = [
-    { id: 'journals', ar: 'قيود اليومية (سطر لكل حساب)', en: 'Journal lines' },
-    { id: 'tb', ar: 'ميزان مراجعة محسوب من القيود (سنين سابقة + تراكمي)', en: 'Trial balance computed from journals' },
-    { id: 'coa', ar: 'دليل الحسابات', en: 'Chart of accounts' },
-    { id: 'clients', ar: 'العملاء', en: 'Clients' },
-    { id: 'suppliers', ar: 'الموردين', en: 'Suppliers' },
-    { id: 'invoices', ar: 'الفواتير', en: 'Invoices' },
-    { id: 'payments', ar: 'المدفوعات والتحصيلات', en: 'Payments / receipts' },
-    { id: 'products', ar: 'المنتجات والأصناف', en: 'Products / items' }
-  ];
+  const REPORTS = [
+    ['journals','قيود اليومية','Journal lines'],['tb','ميزان المراجعة (سنين سابقة + تراكمي)','Trial balance (previous years + cumulative)'],
+    ['bsr','قائمة المركز المالي / الميزانية','Balance sheet'],['isr','قائمة الدخل','Income statement'],['cashflow','قائمة التدفقات النقدية','Cash flow statement'],
+    ['coa','دليل الحسابات','Chart of accounts'],['clients','العملاء','Clients'],['suppliers','الموردين','Suppliers'],
+    ['clistmt','كشف حساب عميل','Client statements'],['supstmt','كشف حساب مورد','Supplier statements'],['accstmt','كشف حساب عام / شريك','Account / partner statements'],
+    ['invoices','فواتير المبيعات','Sales invoices'],['payments','المدفوعات والتحصيلات','Payments / receipts'],['products','المنتجات والأصناف','Products / items'],
+    ['stock','المخزون وحركاته','Stock and movements'],['stores','المخازن','Stores / warehouses'],['costcenters','مراكز التكلفة','Cost centers'],
+    ['contracts','العقود والمشاريع','Contracts / projects'],['employees','الموظفين','Employees'],['payroll','الرواتب ومسيراتها','Payroll'],
+    ['assets','الأصول الثابتة','Fixed assets'],['tax','الضرائب / VAT','Tax / VAT'],['treasuries','الخزائن والبنوك','Treasuries / banks'],
+    ['expenses','المصروفات وفواتير الشراء','Expenses / purchase bills'],['incomes','الإيرادات','Incomes'],['purchase_orders','أوامر الشراء','Purchase orders']
+  ].map(x => ({ id: x[0], ar: x[1], en: x[2] }));
+  const TABLES = REPORTS;
+  /* Pull-coverage catalogue: what the tool tries per program and how.
+     kind: direct = API endpoint/model, computed = built from pulled journals/
+     invoices (labelled as computed, never presented as a program report),
+     attempt = endpoint tried, failure logged, unavailable = no known API. */
+  const COV = {
+    daftra: { journals:'direct /reports/journal_transactions', tb:'direct /reports/trial_balance_nets per year', bsr:'direct /reports/balance_sheet per year', isr:'direct /reports/income_statement per year', cashflow:'attempt /reports/cash_flow', coa:'direct', clients:'direct', suppliers:'direct', clistmt:'attempt', supstmt:'attempt', accstmt:'attempt', invoices:'direct', payments:'direct', products:'direct', stock:'direct', stores:'direct', costcenters:'direct list + tagged journal lines', contracts:'attempt /contracts.json', employees:'direct /staff.json', payroll:'unavailable (no payroll API known; upload CSV)', assets:'attempt /fixed_assets.json', tax:'attempt /taxes.json + VAT from invoices', treasuries:'direct', expenses:'direct', incomes:'direct', purchase_orders:'direct' },
+    qoyod: { journals:'direct /journal_entries', tb:'computed from journals per year', bsr:'computed from journals', isr:'computed from journals', cashflow:'computed from cash/bank journal lines', coa:'direct /accounts', clients:'direct /customers', suppliers:'direct /vendors', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct /invoices', payments:'direct /invoice_payments + /receipts', products:'direct /products', stock:'direct /inventories', stores:'unavailable (no warehouse resource known)', costcenters:'unavailable (no cost-center resource known)', contracts:'attempt /quotes', employees:'unavailable', payroll:'unavailable', assets:'unavailable', tax:'attempt /taxes + VAT from invoices', treasuries:'attempt /treasuries', expenses:'direct /simple_bills', incomes:'computed from invoices', purchase_orders:'attempt /purchase_orders' },
+    odoo: { journals:'direct account.move.line', tb:'computed from journals per year', bsr:'computed from journals', isr:'computed from journals', cashflow:'computed from cash/bank journal lines', coa:'direct account.account', clients:'direct res.partner', suppliers:'direct res.partner', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct account.move', payments:'direct account.payment', products:'direct product.product', stock:'direct stock.quant', stores:'direct stock.warehouse', costcenters:'direct account.analytic.account', contracts:'direct project.project', employees:'direct hr.employee', payroll:'attempt hr.payslip', assets:'attempt account.asset', tax:'direct account.tax', treasuries:'direct account.journal', expenses:'attempt hr.expense + vendor bills in journals', incomes:'computed from invoices', purchase_orders:'direct purchase.order' },
+    zoho: { journals:'direct /journals', tb:'computed from journals per year', bsr:'computed from journals', isr:'computed from journals', cashflow:'computed from cash/bank journal lines', coa:'direct /chartofaccounts', clients:'direct /contacts', suppliers:'direct /contacts', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct /invoices', payments:'direct /customerpayments', products:'direct /items', stock:'attempt /inventoryadjustments + item quantities', stores:'attempt /warehouses', costcenters:'unavailable (use projects/tags)', contracts:'direct /projects', employees:'attempt /employees', payroll:'unavailable (Zoho Payroll is a separate product)', assets:'attempt /fixedassets', tax:'direct /taxes', treasuries:'direct /bankaccounts', expenses:'direct /bills + /expenses', incomes:'computed from invoices', purchase_orders:'direct /purchaseorders' },
+    wafeq: { journals:'direct /journals/', tb:'computed from journals per year', bsr:'attempt /reports/balance-sheet/ then computed', isr:'attempt /reports/income-statement/ then computed', cashflow:'attempt /reports/cash-flow/ then computed', coa:'direct /accounts/', clients:'direct /contacts/', suppliers:'direct /contacts/', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct /invoices/', payments:'direct /payments/', products:'direct /items/', stock:'attempt /inventory/', stores:'attempt /warehouses/', costcenters:'attempt /cost-centers/', contracts:'attempt /projects/', employees:'attempt /employees/', payroll:'unavailable', assets:'attempt /fixed-assets/', tax:'attempt /tax-rates/ + VAT from invoices', treasuries:'attempt /bank-accounts/', expenses:'direct /bills/', incomes:'computed from invoices', purchase_orders:'attempt /purchase-orders/' },
+    generic: {}
+  };
+  REPORTS.forEach(r => { COV.generic[r.id] = ['tb','bsr','isr','cashflow','clistmt','supstmt','accstmt'].includes(r.id) ? 'computed from pulled data (or set a custom path)' : 'direct custom path /' + r.id; });
+  function coverageFor(prog) { return REPORTS.map(r => { const src = (COV[prog] || COV.generic)[r.id] || 'unavailable'; return Object.assign({}, r, { source: src, kind: src.split(' ')[0] }); }); }
   const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
   function flat(o, pre, out) { out = out || {}; for (const k in o) { const v = o[k], key = pre ? pre + '.' + k : k; if (isObj(v)) flat(v, key, out); else if (Array.isArray(v)) out[key] = v.length && isObj(v[0]) ? JSON.stringify(v) : v.join('; '); else out[key] = v; } return out; }
   function items(j) {
@@ -118,14 +134,14 @@
     return h;
   }
   const PATHS = {
-    qoyod: { coa: '/accounts', clients: '/customers', suppliers: '/vendors', invoices: '/invoices', payments: '/invoice_payments', products: '/products', journals: '/journal_entries' },
-    zoho: { coa: '/chartofaccounts', clients: '/contacts?contact_type=customer', suppliers: '/contacts?contact_type=vendor', invoices: '/invoices', payments: '/customerpayments', products: '/items', journals: '/journals' },
-    wafeq: { coa: '/accounts/', clients: '/contacts/', suppliers: '/contacts/', invoices: '/invoices/', payments: '/payments/', products: '/items/', journals: '/journals/' },
-    generic: { coa: '/accounts', clients: '/customers', suppliers: '/suppliers', invoices: '/invoices', payments: '/payments', products: '/products', journals: '/journal-entries' }
+    qoyod: { coa: '/accounts', clients: '/customers', suppliers: '/vendors', invoices: '/invoices', payments: '/invoice_payments', products: '/products', journals: '/journal_entries', stock: '/inventories', expenses: '/simple_bills', contracts: '/quotes', tax: '/taxes', treasuries: '/treasuries', purchase_orders: '/purchase_orders' },
+    zoho: { coa: '/chartofaccounts', clients: '/contacts?contact_type=customer', suppliers: '/contacts?contact_type=vendor', invoices: '/invoices', payments: '/customerpayments', products: '/items', journals: '/journals', expenses: '/bills', contracts: '/projects', tax: '/taxes', treasuries: '/bankaccounts', purchase_orders: '/purchaseorders', stock: '/inventoryadjustments', stores: '/warehouses', employees: '/employees', assets: '/fixedassets' },
+    wafeq: { coa: '/accounts/', clients: '/contacts/', suppliers: '/contacts/', invoices: '/invoices/', payments: '/payments/', products: '/items/', journals: '/journals/', expenses: '/bills/', bsr: '/reports/balance-sheet/', isr: '/reports/income-statement/', cashflow: '/reports/cash-flow/', stock: '/inventory/', stores: '/warehouses/', costcenters: '/cost-centers/', contracts: '/projects/', employees: '/employees/', assets: '/fixed-assets/', tax: '/tax-rates/', treasuries: '/bank-accounts/', purchase_orders: '/purchase-orders/' },
+    generic: { coa: '/accounts', clients: '/customers', suppliers: '/suppliers', invoices: '/invoices', payments: '/payments', products: '/products', journals: '/journal-entries', stock: '/stock', stores: '/warehouses', costcenters: '/cost-centers', contracts: '/contracts', employees: '/employees', payroll: '/payroll', assets: '/fixed-assets', tax: '/taxes', treasuries: '/bank-accounts', expenses: '/expenses', incomes: '/incomes', purchase_orders: '/purchase-orders', bsr: '/reports/balance-sheet', isr: '/reports/income-statement', cashflow: '/reports/cash-flow', clistmt: '/reports/client-statements', supstmt: '/reports/supplier-statements', accstmt: '/reports/account-statements' }
   };
   function pathsFor(cfg) {
     const p = Object.assign({}, PATHS[cfg.prog] || PATHS.generic);
-    if (cfg.prog === 'generic' && cfg.paths) String(cfg.paths).split(/[,;\n]+/).forEach(s => { const m = s.split('='); if (m.length >= 2 && p[m[0].trim()] !== undefined) p[m[0].trim()] = m.slice(1).join('=').trim(); });
+    if (cfg.prog === 'generic' && cfg.paths) String(cfg.paths).split(/[,;\n]+/).forEach(s => { const m = s.split('='); if (m.length >= 2) p[m[0].trim()] = m.slice(1).join('=').trim(); });
     return p;
   }
   async function getJson(url, cfg, fetchFn) {
@@ -180,6 +196,17 @@
       invoices: ['account.move', [['move_type', 'in', ['out_invoice', 'out_refund']]], ['name', 'invoice_date', 'partner_id', 'amount_total', 'amount_residual', 'payment_state', 'state']],
       payments: ['account.payment', [], ['date', 'amount', 'partner_id', 'payment_type', 'state']],
       products: ['product.product', [], ['default_code', 'name', 'list_price', 'standard_price']],
+      stock: ['stock.quant', [], ['product_id', 'location_id', 'quantity', 'value']],
+      stores: ['stock.warehouse', [], ['name', 'code']],
+      costcenters: ['account.analytic.account', [], ['name', 'code']],
+      contracts: ['project.project', [], ['name', 'partner_id', 'date_start', 'date']],
+      employees: ['hr.employee', [], ['name', 'job_title', 'department_id']],
+      payroll: ['hr.payslip', [], ['employee_id', 'date_from', 'date_to', 'net_wage', 'state']],
+      assets: ['account.asset', [], ['name', 'original_value', 'book_value', 'acquisition_date', 'state']],
+      tax: ['account.tax', [], ['name', 'amount', 'amount_type', 'type_tax_use']],
+      treasuries: ['account.journal', [], ['name', 'code', 'type']],
+      expenses: ['hr.expense', [], ['name', 'employee_id', 'date', 'total_amount', 'state']],
+      purchase_orders: ['purchase.order', [], ['name', 'partner_id', 'date_order', 'amount_total', 'state']],
       journals: ['account.move.line', [['parent_state', '=', 'posted']], ['date', 'move_id', 'account_id', 'name', 'debit', 'credit', 'partner_id', 'analytic_distribution']] };
     const m = models[id]; if (!m) return [];
     const all = []; let offset = 0;
@@ -202,32 +229,83 @@
     const rows = await pullRestTable(cfg, 'clients', fetchFn);
     return { ok: true, rows: rows.length };
   }
-  async function pullAll(cfg, sel, years, intake, log, fetchFn) {
-    let uid = null, okAny = false, jrows = null;
+  /* Computed statements from pulled journal lines (labelled computed). */
+  function computedReports(jrows, invRows, expRows) {
+    const tb = buildTB(jrows || [], null), out = {};
+    const cls = r => String(r['الكود'] || '').trim().charAt(0);
+    const bal = r => num(r['ختامي مدين']) - num(r['ختامي دائن']);
+    const sec = (title, rows, sign) => rows.map(r => ({ 'القسم': title, 'الاسم': r['الاسم'], 'الكود': r['الكود'], 'القيمة': sign * bal(r), 'المصدر': 'محسوب من القيود المسحوبة' }));
+    const A = tb.filter(r => cls(r) === '1'), L = tb.filter(r => cls(r) === '2'), E = tb.filter(r => cls(r) === '3'), R = tb.filter(r => cls(r) === '4'), X = tb.filter(r => '56789'.includes(cls(r)));
+    const sum = (rows, sign) => rows.reduce((a, r) => a + sign * bal(r), 0);
+    const net = sum(R, -1) - sum(X, 1);
+    out.bsr = sec('الأصول', A, 1).concat(sec('الالتزامات', L, -1), sec('حقوق الملكية', E, -1), [{ 'القسم': 'حقوق الملكية', 'الاسم': 'نتيجة الفترة (محسوبة)', 'الكود': '', 'القيمة': net, 'المصدر': 'محسوب من القيود المسحوبة' }, { 'القسم': 'الإجمالي', 'الاسم': 'إجمالي الأصول', 'الكود': '', 'القيمة': sum(A, 1), 'المصدر': 'محسوب' }, { 'القسم': 'الإجمالي', 'الاسم': 'إجمالي الالتزامات وحقوق الملكية ونتيجة الفترة', 'الكود': '', 'القيمة': sum(L, -1) + sum(E, -1) + net, 'المصدر': 'محسوب' }]);
+    out.isr = sec('الإيرادات', R, -1).concat(sec('المصروفات', X, 1), [{ 'القسم': 'النتيجة', 'الاسم': 'صافي الربح / (الخسارة)', 'الكود': '', 'القيمة': net, 'المصدر': 'محسوب من القيود المسحوبة' }]);
+    const cash = (jrows || []).filter(r => /بنك|خزينة|نقد|صندوق|bank|cash/i.test(r['الحساب'] || ''));
+    const byM = {}; cash.forEach(r => { const m = String(r['التاريخ'] || '').slice(0, 7); if (m) byM[m] = (byM[m] || 0) + num(r['مدين']) - num(r['دائن']); });
+    out.cashflow = Object.keys(byM).sort().map(m => ({ 'الشهر': m, 'صافي حركة البنك/الخزينة': byM[m], 'المصدر': 'محسوب من سطور البنك والخزينة في القيود (ليس تقرير البرنامج)' }));
+    const grp = (rows, nameK) => { const g = {}; (rows || []).forEach(r => { const n = String(r[nameK] || r['الاسم'] || 'غير محدد'); const a = g[n] = g[n] || { 'الاسم': n, 'عدد المستندات': 0, 'الإجمالي': 0, 'المدفوع': 0, 'المتبقي': 0, 'المصدر': 'محسوب من الفواتير/المستندات المسحوبة' }; a['عدد المستندات']++; a['الإجمالي'] += num(r['الإجمالي']); a['المدفوع'] += num(r['المدفوع']); a['المتبقي'] += num(r['المتبقي']) || (num(r['الإجمالي']) - num(r['المدفوع'])); }); return Object.values(g); };
+    out.clistmt = grp(invRows, 'العميل'); out.supstmt = grp(expRows, 'العميل');
+    out.accstmt = tb.map(r => ({ 'الحساب': r['الاسم'], 'الكود': r['الكود'], 'ختامي مدين': r['ختامي مدين'], 'ختامي دائن': r['ختامي دائن'], 'المصدر': 'محسوب من القيود المسحوبة' }));
+    out.incomes = out.isr.filter(r => r['القسم'] === 'الإيرادات');
+    return out;
+  }
+  async function pullAll(cfg, sel, years, intake, log, fetchFn, onStatus) {
+    const mark = (id, state, rows, msg) => { try { onStatus && onStatus(id, state, rows || 0, msg || ''); } catch (e) {} };
+    let uid = null, okAny = false, jrows = null; const pulled = {};
+    const cov = coverageFor(cfg.prog);
     if (cfg.prog === 'odoo') { const t = await test(cfg, fetchFn); uid = t.uid; log('✓ Odoo authenticate'); }
-    const order = ['coa', 'clients', 'suppliers', 'invoices', 'payments', 'products', 'journals'];
+    const computedIds = ['tb', 'bsr', 'isr', 'cashflow', 'clistmt', 'supstmt', 'accstmt'];
+    const order = ['coa', 'clients', 'suppliers', 'invoices', 'payments', 'products', 'stock', 'stores', 'costcenters', 'contracts', 'employees', 'payroll', 'assets', 'tax', 'treasuries', 'expenses', 'purchase_orders', 'journals'];
     for (const id of order) {
-      if (!sel[id] && !(id === 'journals' && sel.tb)) continue;
+      if (!sel[id] && !(id === 'journals' && (sel.tb || sel.bsr || sel.isr || sel.cashflow || sel.accstmt))) continue;
+      const c = cov.find(x => x.id === id);
+      if (c && c.kind === 'unavailable') { log('— ' + cfg.prog + ' ' + id + ': غير متاح في API هذا البرنامج (' + c.source + ')'); mark(id, 'unavailable', 0, c.source); continue; }
       try {
         const raw = cfg.prog === 'odoo' ? await pullOdooTable(cfg, id, fetchFn, uid) : await pullRestTable(cfg, id, fetchFn, log);
         const rows = id === 'journals' ? mapJournals(raw, cfg.prog) : mapSimple(id, raw);
-        if (id === 'journals') jrows = rows;
-        if (rows.length) { okAny = true; await intake([new File([toCsv(rows)], cfg.prog + '-' + id + '.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' ' + id + ': ' + rows.length); }
-        else log(cfg.prog + ' ' + id + ': empty');
-      } catch (e) { log(cfg.prog + ' ' + id + ': ' + String(e.message || e).slice(0, 140) + ' — CSV/script fallback available'); if (/Failed to fetch|NetworkError|net/i.test(String(e.message))) { const er = new Error('CORS'); er.cors = true; er.partial = okAny; throw er; } }
+        pulled[id] = rows; if (id === 'journals') jrows = rows;
+        if (rows.length) { okAny = true; await intake([new File([toCsv(rows)], cfg.prog + '-' + id + '.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' ' + id + ': ' + rows.length); mark(id, 'ok', rows.length, c ? c.source : ''); }
+        else { log(cfg.prog + ' ' + id + ': empty (لا بيانات)'); mark(id, 'empty', 0, c ? c.source : ''); }
+      } catch (e) {
+        const m = String(e.message || e);
+        if (/HTTP (403|404)/.test(m)) { log('— ' + cfg.prog + ' ' + id + ': غير متاح لهذا الحساب/المفتاح (' + m.slice(0, 60) + ') — البديل CSV'); mark(id, 'unavailable', 0, m.slice(0, 120)); }
+        else { log('✗ ' + cfg.prog + ' ' + id + ': فشل — ' + m.slice(0, 140) + ' — CSV/script fallback available'); mark(id, 'fail', 0, m.slice(0, 140)); }
+        if (/Failed to fetch|NetworkError|net/i.test(m)) { const er = new Error('CORS'); er.cors = true; er.partial = okAny; throw er; }
+      }
     }
     if (sel.tb && jrows && jrows.length) {
+      let n = 0;
       for (const yr of (years || []).concat([null])) {
         const rows = buildTB(jrows, yr);
-        if (rows.length) { okAny = true; await intake([new File([toCsv(rows)], cfg.prog + '-trial-balance' + (yr ? '-' + yr : '') + '.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' trial balance ' + (yr || 'cumulative') + ': ' + rows.length); }
+        if (rows.length) { okAny = true; n += rows.length; await intake([new File([toCsv(rows)], cfg.prog + '-trial-balance' + (yr ? '-' + yr : '') + '.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' trial balance ' + (yr || 'cumulative') + ': ' + rows.length); }
       }
-    } else if (sel.tb) log('Trial balance: no journal lines pulled, so it cannot be computed. Upload a trial-balance CSV.');
+      mark('tb', n ? 'computed' : 'empty', n, 'محسوب من القيود: ' + (years || []).join(', ') + ' + تراكمي');
+    } else if (sel.tb) { log('Trial balance: no journal lines pulled, so it cannot be computed. Upload a trial-balance CSV.'); mark('tb', 'fail', 0, 'لا قيود مسحوبة لحسابه'); }
+    /* Wafeq/generic financial reports: try endpoint first, computed fallback. */
+    for (const id of ['bsr', 'isr', 'cashflow']) {
+      if (!sel[id]) continue;
+      const c = cov.find(x => x.id === id);
+      if (((c && c.kind === 'attempt') || (cfg.prog === 'generic' && new RegExp('(^|[,;\\n])\\s*' + id + '\\s*=').test(cfg.paths || ''))) && cfg.prog !== 'odoo') {
+        try { const raw = await pullRestTable(cfg, id, fetchFn, log); const rows = mapSimple(id, raw);
+          if (rows.length) { okAny = true; pulled[id] = rows; await intake([new File([toCsv(rows)], cfg.prog + '-' + id + '.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' ' + id + ' report: ' + rows.length); mark(id, 'ok', rows.length, c.source); continue; }
+          log(cfg.prog + ' ' + id + ' report: empty, computing from journals');
+        } catch (e) { log('— ' + cfg.prog + ' ' + id + ' report: ' + String(e.message || e).slice(0, 80) + '، سأحسبه من القيود'); }
+      }
+    }
+    const comp = computedReports(jrows || [], pulled.invoices || [], pulled.expenses || []);
+    for (const id of computedIds.concat(['incomes'])) {
+      if (id === 'tb' || !sel[id] || pulled[id]) continue;
+      const rows = comp[id] || [];
+      if (rows.length) { okAny = true; await intake([new File([toCsv(rows)], cfg.prog + '-' + id + '-computed.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' ' + id + ': محسوب من المسحوب (' + rows.length + ' سطر)'); mark(id, 'computed', rows.length, 'محسوب داخل الأداة من القيود/الفواتير، ليس تقرير البرنامج نفسه'); }
+      else { log(cfg.prog + ' ' + id + ': لا بيانات لحسابه (اسحب القيود/الفواتير أولًا)'); mark(id, 'empty', 0, 'لا بيانات لحسابه'); }
+    }
+    if (sel.tax && !pulled.tax) { const tv = (pulled.invoices || []).reduce((a, r) => a + num(r['tax_amount'] ?? r['vat_amount'] ?? r['total_tax']), 0); if (tv) { await intake([new File([toCsv([{ 'إجمالي ضريبة الفواتير المسحوبة': tv, 'المصدر': 'محسوب من فواتير المبيعات' }])], cfg.prog + '-tax-computed.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' tax: محسوب من الفواتير ' + tv); mark('tax', 'computed', 1, 'VAT من الفواتير'); } }
     return okAny;
   }
   function script(cfg) {
     return 'import os, requests, csv, json\n# Run on YOUR PC only. Set the key in an environment variable, never share it.\nBASE = "' + cleanBase(cfg.base || '') + '"\nKEY = os.environ["ACCOUNTING_API_KEY"]\nHEADERS = {"Accept": "application/json", "' + (cfg.prog === 'qoyod' ? 'API-KEY' : cfg.prog === 'generic' ? (cfg.header || 'Authorization') : 'Authorization') + '": ' + (cfg.prog === 'wafeq' ? '"Api-Key " + KEY' : cfg.prog === 'zoho' ? '"Zoho-oauthtoken " + KEY' : 'KEY') + '}\nPATHS = ' + JSON.stringify(pathsFor(cfg)) + '\nfor name, path in PATHS.items():\n    rows, page = [], 1\n    while page <= 200:\n        sep = "&" if "?" in path else "?"\n        r = requests.get(BASE + path + sep + "page=" + str(page), headers=HEADERS, timeout=60)\n        r.raise_for_status(); j = r.json()\n        data = j if isinstance(j, list) else (j.get("data") or j.get("items") or j.get("results") or [])\n        if not data: break\n        rows += data; page += 1\n        if len(data) < 2: break\n    if rows:\n        flat = [{k: (v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False)) for k, v in x.items()} for x in rows]\n        with open("' + cfg.prog + '-%s.csv" % name, "w", newline="", encoding="utf-8-sig") as f:\n            w = csv.DictWriter(f, fieldnames=sorted({k for x in flat for k in x})); w.writeheader(); w.writerows(flat)\n    print(name, len(rows))\n';
   }
-  const api = { PROGS, TABLES, pathsFor, headersFor, mapJournals, buildTB, mapSimple, pullRestTable, pullOdooTable, odooCall, test, pullAll, script, items, flat };
+  const api = { PROGS, TABLES, REPORTS, COV, coverageFor, computedReports, pathsFor, headersFor, mapJournals, buildTB, mapSimple, pullRestTable, pullOdooTable, odooCall, test, pullAll, script, items, flat };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   window.__APIPROV = api;
 })();
