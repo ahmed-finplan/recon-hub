@@ -100,6 +100,10 @@
     h += '<div class="hint">السنين المعروضة: ' + D.years.join(' · ') + ' (الأخيرة حتى تاريخه). دوس على أي بند في مقارنة Daftra لتشوف قيوده.</div>';
     h += cmpTable('الميزانية سنة بسنة (أرصدة ختامية كل سنة)', D.bs, D.years);
     h += cmpTable('قائمة الدخل سنة بسنة (حركة كل سنة)', D.is, D.years);
+    { const g4=(D.is.find(x=>x.g==='4')||{}).totals||{}, g5=(D.is.find(x=>x.g==='5')||{}).totals||{}, g6=(D.is.find(x=>x.g==='6')||{}).totals||{};
+      const op={}, nt={}; D.years.forEach(y=>{ op[y]=(g4[y]||0)-(g5[y]||0); nt[y]=op[y]-(g6[y]||0); });
+      h += cmpTable('النتيجة سنة بسنة', [{g:'op',title:'الربح / (الخسارة) من التشغيل (إيرادات − مصروفات تشغيلية)',rows:[],totals:op},{g:'nt',title:'صافي الربح / (الخسارة) (بعد المصروفات الأخرى)',rows:[],totals:nt}], D.years);
+      if (D.years.every(y=>Math.abs(g6[y]||0)<0.005)) h += '<div class="hint">مفيش مصروفات أخرى في السنين المعروضة، فالربح/الخسارة من التشغيل = صافي الربح/الخسارة.</div>'; }
     return h;
   };
   E.binds.cmp2 = () => { bindGo(); document.querySelectorAll('[data-cmpn]').forEach(b => b.onclick = () => { window.__CMP.n = +b.dataset.cmpn; window.__render(); }); };

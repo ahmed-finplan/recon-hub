@@ -6,11 +6,53 @@
   const F = { from: '', to: '' }; try { const pd = localStorage.getItem('rh_period_default'); const y = new Date().getFullYear(); if (pd === 'year') { F.from = y + '-01-01'; F.to = y + '-12-31'; } else if (pd === 'lastyear') { F.from = (y - 1) + '-01-01'; F.to = (y - 1) + '-12-31'; } } catch (e) { }
   let TWO = true; // every report shows both prepared-by names
   const isExp = l => /^[56]/.test(l.code) || (!/^[1-4]/.test(l.code) && /مصروف|مصاريف|تكلفة|expense|cost/i.test(l.acct));
+  // Operating vs other: operating revenue 41x, operating expenses 5xx. Other = 42x-49x revenue,
+  // 6xx expenses, or accounts named أخرى/تمويل/فوائد/بيع أصول. Net = operating result + other net.
+  const isOtherRev = l => /^4/.test(l.code) && (/^4[2-9]/.test(l.code) || /أخرى|اخرى|تمويل|فوائد|بيع أصول|بيع اصول|other|finance|interest/i.test(l.acct || ''));
+  const isOtherExp = l => isExp(l) && (/^6/.test(l.code) || /أخرى|اخرى|تمويل|فوائد|بيع أصول|بيع اصول|other|finance|interest/i.test(l.acct || ''));
+  const opSplit = lines => { let oR=0,oE=0,xR=0,xE=0; (lines||[]).forEach(l=>{ const dr=(l.dr!==undefined?l.dr:(l.drc||0)/100), cr=(l.cr!==undefined?l.cr:(l.crc||0)/100);
+    if (/^4/.test(l.code)) { if (isOtherRev(l)) xR+=cr-dr; else oR+=cr-dr; }
+    else if (isExp(l)) { if (isOtherExp(l)) xE+=dr-cr; else oE+=dr-cr; } });
+    const r2=v=>Math.round(v*100)/100; return { opRev:r2(oR), opExp:r2(oE), opProfit:r2(oR-oE), otherRev:r2(xR), otherExp:r2(xE), otherNet:r2(xR-xE) }; };
   // capital purchase: net debit on an asset account (1xxx) that carries a cost center, excluding cash/bank/custody/partner/receivable/VAT/inventory-type accounts
   const isCap = l => !!l.cc && /^1/.test(l.code) && !isCust(l) && !isPartner(l) && !/بنك|مصرف|نقد|صندوق|خزين|عملاء|عميل|مدين|ذمم|ضريب|مخزون|bank|cash|treasury|receivable|vat|tax|inventory/i.test(l.acct);
   const isCust = l => /عهد|custody|petty/i.test(l.acct);
   const hasJari = s => /(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])/.test(String(s || '')); // whole word جاري/الجاري only: التجارية/تجاري must never match
   const isPartner = l => !isCust(l) && !(/^(2211|12041)/.test(String(l.code || '')) && !/جاري\s+(الشريك|الشركاء)/.test(l.acct || '')) && (/شريك|شركاء|partner|owner|مالك/i.test(l.acct) || /^1212/.test(String(l.code || '')) || (hasJari(l.acct) && /^(33|34)/.test(String(l.code || '')))); // name, chart code 1212, or جاري under partner equity codes // an account matching both (e.g. "عهدة الشريك") is a custody, counted once
+
+  // STRICT year-end closing verdict — the ONLY entries excluded from headline income.
+  // A mid-year entry merely NAMED قيد إقفال (e.g. COGS/inventory settlement 0249 on 2026-06-08,
+  // 409,936.20) is OPERATING and stays in expenses. Exclusion requires ALL of: year-end date,
+  // explicit closing text or zeroing pattern, equity/retained-earnings counter, revenue AND
+  // expense lines, no operating counter (cash/bank/inventory/supplier/customer), and the entry
+  // actually zeroes >=90% of its P&L accounts in scope. Uncertain => not excluded.
+  const closingVerdict = (es, plTotals) => {
+    const val = l => (l.drc !== undefined || l.crc !== undefined) ? ((l.drc || 0) - (l.crc || 0)) : (((l.dr || 0) - (l.cr || 0)) * 100);
+    const date = String((es[0] || {}).date || '');
+    const yearEnd = /-12-(?:2[8-9]|3[01])$/.test(date) || /-01-01$/.test(date);
+    const name = es.map(l => String(l.es || '')).join(' '), txt = es.map(l => String(l.es || '') + ' ' + String(l.ds || '')).join(' ');
+    const explicit = /(قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية\s+السنة|الحسابات)|إغلاق\s+(?:السنة|نهاية\s+السنة)|ترحيل\s+(?:الأرباح|الارباح|الخسائر)|closing\s+entry|year[- ]end\s+closing)/i.test(txt) || /^\s*(?:قيد\s+)?(?:ال)?(?:إقفال|اقفال)(?:\s|$|[-:])/.test(name);
+    const eqLines = es.filter(l => /^3/.test(l.code) || /أرباح\s+(?:مبقاة|محتجزة|مرحلة)|retained\s+earnings/i.test(l.acct || ''));
+    const eqAmt = eqLines.reduce((t, l) => t + Math.abs(val(l)), 0);
+    const pl = es.filter(l => /^4/.test(l.code) || isExp(l));
+    const hasRev = pl.some(l => /^4/.test(l.code)), hasExp = pl.some(l => isExp(l));
+    const opCounter = es.filter(l => /^[12]/.test(l.code) && Math.abs(val(l)) > 50);
+    const ac = {}; pl.forEach(x => { ac[x.code] = (ac[x.code] || 0) + val(x); });
+    const cs = Object.keys(ac).filter(c => Math.abs(ac[c]) >= 10000);
+    const zeroed = cs.length ? cs.filter(c => Math.abs((plTotals || {})[c] || 0) <= 500).length / cs.length : 0;
+    const reasons = [];
+    if (!yearEnd) reasons.push('تاريخه ' + date + ' مش نهاية سنة');
+    if (!eqAmt) reasons.push('مفيش طرف حقوق ملكية/أرباح مرحلة');
+    if (opCounter.length) reasons.push('طرفه المقابل تشغيلي (' + opCounter.map(l => l.code + ' ' + l.acct).join('، ') + ')');
+    if (!hasRev && !hasExp) reasons.push('مفيش حسابات دخل بيقفلها');
+    if (!cs.length || zeroed < 0.9) reasons.push('مش بيصفّر حسابات الدخل');
+    if (!explicit && cs.length < 3) reasons.push('مش مذكور إقفال ومش نمط تصفير كامل');
+    const oppositeSide = pl.every(l => /^4/.test(l.code) ? val(l) >= -50 : val(l) <= 50); // closing debits revenue / credits expenses
+    const close = yearEnd && eqAmt > 50 && (hasRev || hasExp) && !opCounter.length && cs.length >= 1 && oppositeSide && (explicit ? true : (zeroed >= 0.9 && cs.length >= 3 && hasRev && hasExp));
+    return { close, explicit, yearEnd, date, zeroed, accounts: cs.length,
+      reason: close ? 'إقفال نهاية سنة مؤكد: تاريخ ' + date + '، يصفّر الإيرادات والمصروفات ويرحّل لحقوق الملكية/الأرباح المرحلة، وبدون طرف تشغيلي'
+        : 'مش إقفال نهاية سنة (' + reasons.join('؛ ') + ') فهو تشغيلي ويدخل المصروفات' };
+  };
   const PH = () => { try { return localStorage.getItem('rh-photo') || ''; } catch (e) { return ''; } };
   const CO = () => { try { return (window.__RHCO && window.__RHCO.name && window.__RHCO.name()) || ''; } catch (e) { return ''; } };
   const foot = () => '<div style="margin-top:22px;border-top:2px solid #14285a;padding-top:12px;display:flex;align-items:center;gap:12px;page-break-inside:avoid">' + (PH() ? '<img src="' + PH() + '" style="width:70px;height:70px;border-radius:50%;object-fit:cover">' : '') + '<div>' + (CO() ? '<div style="font-size:13px;font-weight:700;color:#14285a;margin-bottom:6px">' + T('الشركة: ', 'Company: ') + esc(CO()) + '</div>' : '') + '<div style="font-size:11px;color:#555">' + T('إعداد', 'Prepared by') + '</div><div style="font-size:16px;font-weight:700;color:#14285a">' + (TWO ? T('أحمد المغازي ومحمد اللواتي', 'Ahmed El-Moghazy and Mohamed Al-Lawati') : T('أحمد المغازي', 'Ahmed El-Moghazy')) + '</div></div></div>';
@@ -36,20 +78,16 @@
     let L = L0.filter(l => inP(l.date)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.row - b.row);
     // Candidate year-end closing entries (pattern only, never confirmed here). Booked P&L stays exactly as recorded; an adjusted preview is shown beside it.
     const closing = [];
-    { const isPL = l => /^4/.test(l.code) || isExp(l), cn = {}, inPeriodEntries=new Map(); let gross = 0;
+    { const isPL = l => /^4/.test(l.code) || isExp(l), cn = {}, inPeriodEntries=new Map();
       for(const l of L){const k=jkey(l);if(!inPeriodEntries.has(k))inPeriodEntries.set(k,[]);inPeriodEntries.get(k).push(l);}
-      L.forEach(l => { if (isPL(l)) { cn[l.code] = (cn[l.code] || 0) + (l.drc || 0) - (l.crc || 0); gross += (l.drc || 0) + (l.crc || 0); } });
-      inPeriodEntries.forEach((es,k) => {
-        const pl = es.filter(isPL), ac = {}; let g = 0;
-        pl.forEach(x => { ac[x.code] = (ac[x.code] || 0) + (x.drc || 0) - (x.crc || 0); g += (x.drc || 0) + (x.crc || 0); });
-        const cs = Object.keys(ac).filter(c => Math.abs(ac[c]) >= 100);
-        if (cs.length < 3 || !es.some(x => /^3/.test(x.code)) || g * 2 < gross) return; // candidate closing must transfer to equity, not bank/cash operating summary
-        if (cs.filter(c => Math.abs(cn[c] || 0) <= 5).length / cs.length < 0.9) return;
-        closing.push({ key: k, no: es[0].no || '', date: es[0].date, gross: C100(g / 2), accounts: cs.length }); }); }
+      L.forEach(l => { if (isPL(l)) { const y=String(l.date).slice(0,4); cn[y]=cn[y]||{}; cn[y][l.code]=(cn[y][l.code]||0)+(l.drc||0)-(l.crc||0); } });
+      inPeriodEntries.forEach((es,k) => { const d0=String(es[0].date||''); const y=/ -01-01$/.test(' '+d0)?String(+d0.slice(0,4)-1):d0.slice(0,4); const v = closingVerdict(es, cn[y]||{}); if (!v.close) return;
+        const g = es.filter(isPL).reduce((t,x)=>t+(x.drc||0)+(x.crc||0),0);
+        closing.push({ key: k, no: es[0].no || '', date: es[0].date, gross: C100(g / 2), accounts: v.accounts, reason: v.reason }); }); }
     const opn = F.from ? L0.filter(l => l.date < F.from) : []; // opening = every custody/partner line before the period start, whatever its entry
     const D = { closing, total: 0, n: 0, byAcct: {}, byMonth: {}, byCC: {}, partners: {}, custodies: {}, big: [], from: '', to: '', warn: [], hidden, empty: !L.length };
     const ds = L.map(l => l.date).sort(); D.from = F.from || ds[0] || ''; D.to = F.to || ds[ds.length - 1] || '';
-    if (closing.length) D.warn.push(T('يوجد ' + closing.length + ' قيد مرشّح أن يكون إقفال نهاية سنة (' + closing.map(c => (c.no || 'بدون رقم') + ' بتاريخ ' + c.date).join('، ') + ') لأنه يصفّر حسابات الإيرادات والمصروفات. قائمة الدخل الرئيسية تعرض نتيجة التشغيل قبل الإقفال (بدون قيد الإقفال)، ومطابقة الإقفال منفصلة تحت قائمة الدخل. لم يتغير أي قيد.', closing.length + ' entry may be a year-end closing entry (' + closing.map(c => (c.no || 'no number') + ' dated ' + c.date).join(', ') + ') because it zeroes the income and expense accounts. The headline income statement shows the pre-closing operating result (excluding the closing entry); the closing reconciliation sits separately under it. No entry was changed.'));
+    if (closing.length) D.warn.push(T('يوجد ' + closing.length + ' قيد مرشّح أن يكون إقفال نهاية سنة (' + closing.map(c => (c.no || 'بدون رقم') + ' بتاريخ ' + c.date).join('، ') + ') — ' + closing.map(c=>c.reason).join('؛ ') + '. قائمة الدخل الرئيسية تعرض نتيجة التشغيل قبل الإقفال (بدون قيد الإقفال)، ومطابقة الإقفال منفصلة تحت قائمة الدخل. لم يتغير أي قيد.', closing.length + ' entry may be a year-end closing entry (' + closing.map(c => (c.no || 'no number') + ' dated ' + c.date).join(', ') + ') because it zeroes the income and expense accounts. The headline income statement shows the pre-closing operating result (excluding the closing entry); the closing reconciliation sits separately under it. No entry was changed.'));
     if (D.empty) D.warn.push(T('لا توجد قيود داخل الفترة المختارة. المعروض الأرصدة الافتتاحية فقط.', 'No entries inside the selected period. Only opening balances are shown.'));
     if (META.blankNo) D.warn.push(T(META.blankNo + ' سطر بلا رقم قيد: لا يمكن ربطه بباقي أسطر قيده، ويُعامل كل سطر كقيد مستقل (قد يؤثر على تقدير العهد والشركاء والتكرارات).', META.blankNo + ' lines have no entry number: they cannot be tied to their entry and each is treated as its own entry (this can affect the custody/partner estimate and repeat checks).'));
     if (META.noCur) D.warn.push(T('الملف لا يحتوي عمود العملة: تُفترض عملة واحدة لكل الأسطر، فإن كانت هناك عملات متعددة فالمجاميع غير موثوقة.', 'The file has no currency column: one currency is assumed for all lines. If several currencies exist, totals are not reliable.'));
@@ -67,14 +105,16 @@
       const closeNameRe = /^\s*(?:قيد\s+)?(?:ال)?(?:إقفال|اقفال)(?:\s|$|[-:])|^\s*(?:closing(?:\s+entry)?|year[- ]end\s+closing)\s*$/i;
       const closeTxtRe = /(قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية\s+السنة|الحسابات)|إغلاق\s+(?:السنة|نهاية\s+السنة)|ترحيل\s+(?:الأرباح|الارباح|الخسائر)|closing\s+entry|year[- ]end\s+closing)/i;
       const adjTxtRe = /(عكسي|تسوية|إلغاء|الغاء|\breversal\b|\bcancel(?:lation|led)?\b)/i;
+      const plTotAll = {}; L.forEach(l => { if (/^4/.test(l.code) || isExp(l)) { const y=String(l.date).slice(0,4); plTotAll[y]=plTotAll[y]||{}; plTotAll[y][l.code]=(plTotAll[y][l.code]||0)+(l.drc||0)-(l.crc||0); } });
       Object.keys(byEnt).forEach(k => { const es = byEnt[k];
         const entryName = es.map(l => String(l.es || '')).join(' ');
         const allTxt = es.map(l => String(l.es || '') + ' ' + String(l.ds || '')).join(' ');
         const counterEquity = es.some(l => /^3/.test(l.code) || /أرباح\s+(?:مبقاة|محتجزة|مرحلة)|retained\s+earnings/i.test(l.acct || ''));
         const yearEnd = es.some(l => /-12(?:-|$)/.test(String(l.date || '')) || /-01-01$/.test(String(l.date || '')));
         const nameHit = entryName.match(closeNameRe), txtHit = allTxt.match(closeTxtRe), adjHit = allTxt.match(adjTxtRe);
-        if (nameHit) entKind[k] = ['close', 'closeName', nameHit[0].trim()];
-        else if (txtHit && counterEquity && yearEnd) entKind[k] = ['close', 'closeExplicit', txtHit[1]];
+        const d0=String(es[0].date||''); const vy=/-01-01$/.test(d0)?String(+d0.slice(0,4)-1):d0.slice(0,4); const verdict = closingVerdict(es, plTotAll[vy]||{});
+        if (verdict.close) entKind[k] = ['close', 'closeStrict', verdict.reason];
+        else if (nameHit || txtHit) entKind[k] = ['op', 'midyearClosingOp', verdict.reason]; // named closing but not year-end: operating (COGS/inventory settlement)
         else if (adjHit) entKind[k] = ['adj', 'adjTxt', adjHit[1]];
         else entKind[k] = ['op', 'op', ''];
       }); }
@@ -100,8 +140,9 @@
         if (/^4/.test(l.code)) ar += (l.crc || 0) - (l.drc || 0);
         else if (isExp(l)) { const v = (l.drc || 0) - (l.crc || 0); ae += v; const a = l.code + ' - ' + l.acct; incA[a] = (incA[a] || 0) + v; } });
       D.incByAcct = {}; Object.keys(incA).forEach(k => D.incByAcct[k] = C100(incA[k]));
-      const cent = [...ck].map(k => { const es = L.filter(l => jkey(l) === k); return es.length ? { key: k, no: es[0].no || '', date: es[0].date, explicit: (entKind[k] || [])[0] === 'close' } : null; }).filter(Boolean);
-      D.income = { rev: C100(ar), exp: C100(ae), ni: C100(ar - ae), bookedRev: C100(br), bookedExp: C100(tot), bookedNi: C100(br - tot),
+      const cent = [...ck].map(k => { const es = L.filter(l => jkey(l) === k); if (!es.length) return null; const c0 = closing.find(c => c.key === k); return { key: k, no: es[0].no || '', date: es[0].date, explicit: true, reason: (entKind[k] && entKind[k][2]) || (c0 && c0.reason) || '', gross: c0 ? c0.gross : C100(es.filter(l=>/^4/.test(l.code)||isExp(l)).reduce((t,x)=>t+(x.drc||0)+(x.crc||0),0)/2) }; }).filter(Boolean);
+      const osp = opSplit(L.filter(l => !ck.has(jkey(l))));
+      D.income = { ...osp, rev: C100(ar), exp: C100(ae), ni: C100(ar - ae), bookedRev: C100(br), bookedExp: C100(tot), bookedNi: C100(br - tot),
         closeRev: C100(br - ar), closeExp: C100(tot - ae), entries: cent };
       D.adj = cent.length ? { rev: D.income.rev, exp: D.income.exp, ni: D.income.ni, bookedRev: D.income.bookedRev, bookedExp: D.income.bookedExp, bookedNi: D.income.bookedNi, entries: cent } : null; }
     D.total = C100(tot); [[exA, D.byAcct], [exM, D.byMonth], [exC, D.byCC]].forEach(([f, t]) => Object.keys(f).forEach(k => t[k] = C100(f[k])));
@@ -176,7 +217,7 @@
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif">';
     h += '<h2 style="color:#14285a;margin:0">' + T('تقرير المصروفات', 'Expenses report') + '</h2><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + isoNum(esc(D.from)+' → '+esc(D.to)) + '</div>' + warnBox(D);
     const EK = D.expKind || { op: D.total, close: 0, adj: 0, net: D.total }, MK = D.byMonthKind || {};
-    const WHY = { closeName: T('اسم القيد نفسه إقفال', 'Entry name is closing'), closeExplicit: T('بيانه إقفال/إغلاق سنة/ترحيل أرباح وطرفه المقابل حقوق ملكية آخر السنة', 'Explicit closing text with equity counter at year end'), adjTxt: T('بيانه صراحة عكسي/تسوية/إلغاء', 'Explicitly described reversal/settlement/cancellation'), opCredit: T('سطر دائن عادي بيقلل المصروف (خصم/توزيع/دفعه الشريك/عكس استحقاق) ويفضل تشغيلي صافي', 'Ordinary credit line reducing expense; stays operating net'), op: T('مصروف تشغيلي عادي (الأصل)', 'Normal operating expense (default)') };
+    const WHY = { closeStrict: T('إقفال نهاية سنة مؤكد بالشروط كلها', 'Confirmed year-end closing (all conditions)'), midyearClosingOp: T('اسمه إقفال لكنه مش نهاية سنة: تشغيلي ويدخل المصروفات', 'Named closing but not year-end: operating, stays in expenses'), closeName: T('اسم القيد نفسه إقفال', 'Entry name is closing'), closeExplicit: T('بيانه إقفال/إغلاق سنة/ترحيل أرباح وطرفه المقابل حقوق ملكية آخر السنة', 'Explicit closing text with equity counter at year end'), adjTxt: T('بيانه صراحة عكسي/تسوية/إلغاء', 'Explicitly described reversal/settlement/cancellation'), opCredit: T('سطر دائن عادي بيقلل المصروف (خصم/توزيع/دفعه الشريك/عكس استحقاق) ويفضل تشغيلي صافي', 'Ordinary credit line reducing expense; stays operating net'), op: T('مصروف تشغيلي عادي (الأصل)', 'Normal operating expense (default)') };
     const noCCpct = EK.op > 0 && D.noCC ? Math.round(1000 * D.noCC.amt / EK.op) / 10 : null;
     const monK = Object.keys(MK).sort().map(m => [m, MK[m]]);
     const topOpMon = monK.length ? monK.reduce((a, x) => x[1].op > a[1].op ? x : a, monK[0]) : null;
@@ -232,7 +273,7 @@
     const eq = g(/^3/, -1, eqLines);
     // as/li/eq totals are cumulative balances to period end (opening + movement); *Mv is the in-period movement only
     const asMv = g(/^1/, 1).t, liMv = g(/^2/, -1).t, eqMv = g(/^3/, -1, (D.L || []).filter(l => !ck.has(jk(l)))).t;
-    return { rev, exp, as, li, eq, asMv, liMv, eqMv, ni: rev.t - exp.t };
+    return { rev, exp, as, li, eq, asMv, liMv, eqMv, ni: rev.t - exp.t, ...opSplit(incLines) };
   }
   function mappedCc(D, l) { try { if (!window.__LINKMAP) return ''; const k = l.ek || (l.date + '|' + l.no); const ent = (D.L || []).filter(q => (q.ek || (q.date + '|' + q.no)) === k); return window.__LINKMAP.ccForEntry(ent) || ''; } catch (e) { return ''; } }
   function projects(D) {
@@ -276,6 +317,7 @@
     const currL = r2(-sum(isCurrL)), longL = r2(-sum(isLongL));
     const unclA = r2(F2.as.t - currA - fixedA), unclL = r2(F2.li.t - currL - longL);
     const rev = r2(F2.rev.t), exp = r2(F2.exp.t), ni = r2(F2.ni), assets = r2(F2.as.t), liab = r2(F2.li.t), equity = r2(F2.eq.t + F2.ni);
+    const opProfit = r2(F2.opProfit || 0), otherNet = r2(F2.otherNet || 0), otherRev = r2(F2.otherRev || 0), otherExp = r2(F2.otherExp || 0);
     const ratio = (a, b) => b > 0 ? r2(a / b) : null, pctOf = (a, b) => b > 0.01 ? r2(a / b * 100) : null; // margin suppressed when revenue is zero (or displays as zero)
     // COGS for inventory turnover: expense accounts named cost of sales/COGS, else null
     let cogs = 0, hasCogs = false; (D.L || []).forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; if (isExp(l) && /تكلفة المبيعات|تكلفة البضاعة|تكلفة بضاعة|COGS|cost of (sales|goods)/i.test(l.acct)) { cogs += (l.dr || 0) - (l.cr || 0); hasCogs = true; } }); cogs = r2(cogs);
@@ -298,18 +340,10 @@
     // and their equity transfer excluded from year-end equity (cumNi added back) to avoid double counting.
     const jkA = l => l.reportKey || 'source-row:' + l.row;
     const closeKeysYear = yl => { const byE = {}; yl.forEach(l => { (byE[jkA(l)] = byE[jkA(l)] || []).push(l); });
-      const isPL = l => /^4/.test(l.code) || isExp(l), cn = {}; let gross = 0;
-      yl.forEach(l => { if (isPL(l)) { cn[l.code] = (cn[l.code] || 0) + (l.drc || 0) - (l.crc || 0); gross += (l.drc || 0) + (l.crc || 0); } });
+      const isPL = l => /^4/.test(l.code) || isExp(l), cn = {};
+      yl.forEach(l => { if (isPL(l)) cn[l.code] = (cn[l.code] || 0) + ((l.dr || 0) - (l.cr || 0)) * 100; });
       const out = new Set();
-      Object.keys(byE).forEach(k => { const es = byE[k];
-        const name = es.map(l => String(l.es || '')).join(' '), txt = es.map(l => String(l.es || '') + ' ' + String(l.ds || '')).join(' ');
-        const eqC = es.some(l => /^3/.test(l.code) || /أرباح\s+(?:مبقاة|محتجزة|مرحلة)|retained\s+earnings/i.test(l.acct || ''));
-        if (/^\s*(?:قيد\s+)?(?:ال)?(?:إقفال|اقفال)(?:\s|$|[-:])/.test(name) || (/(قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية\s+السنة|الحسابات)|إغلاق\s+(?:السنة|نهاية\s+السنة)|ترحيل\s+(?:الأرباح|الارباح|الخسائر)|closing\s+entry|year[- ]end\s+closing)/i.test(txt) && eqC)) { out.add(k); return; }
-        const pl = es.filter(isPL), ac = {}; let g = 0;
-        pl.forEach(x => { ac[x.code] = (ac[x.code] || 0) + (x.drc || 0) - (x.crc || 0); g += (x.drc || 0) + (x.crc || 0); });
-        const cs = Object.keys(ac).filter(c => Math.abs(ac[c]) >= 10000);
-        const d0 = String(es[0].date || ''); const yeDate = /-12-/.test(d0) || /-01-0[1-9]$/.test(d0);
-        if (cs.length >= 3 && eqC && yeDate && g * 2 >= gross && cs.filter(c => Math.abs(cn[c] || 0) <= 500).length / cs.length >= 0.9) out.add(k); });
+      Object.keys(byE).forEach(k => { if (closingVerdict(byE[k], cn).close) out.add(k); });
       return out; };
     const allCloseKeys = new Set(); yList.forEach(y => closeKeysYear(allL.filter(l => String(l.date).slice(0, 4) === y)).forEach(k => allCloseKeys.add(k)));
     yList.forEach(y => {
@@ -324,8 +358,8 @@
       const monthsY = [...new Set(ylAll.map(l => String(l.date).slice(0, 7)))].sort();
       const lastD = ylAll.map(l => l.date).sort().pop() || '';
       const ccY = {}; yl.forEach(l => { const isR = /^4/.test(l.code); if (!isR && !isExp(l)) return; const c = l.cc || NOCC(); const o = ccY[c] = ccY[c] || { name: c, rev: 0, cost: 0 }; if (isR) o.rev += (l.cr || 0) - (l.dr || 0); else o.cost += (l.dr || 0) - (l.cr || 0); });
-      const yNi = r2(yRev - yExp), yEq = r2(yEq0 + cumNi);
-      years[y] = { y, rev: yRev, exp: yExp, ni: yNi, margin: pctOf(yNi, yRev), expRatio: pctOf(yExp, yRev),
+      const yNi = r2(yRev - yExp), yEq = r2(yEq0 + cumNi), yOsp = opSplit(yl);
+      years[y] = { y, rev: yRev, exp: yExp, ni: yNi, opProfit: yOsp.opProfit, otherNet: yOsp.otherNet, otherRev: yOsp.otherRev, otherExp: yOsp.otherExp, margin: pctOf(yNi, yRev), expRatio: pctOf(yExp, yRev),
         assets: yAs, liab: yLi, equity: yEq, liabAssets: yAs > 0 ? pctOf(yLi, yAs) : null,
         roa: yAs ? pctOf(yNi, yAs) : null, roe: yEq ? pctOf(yNi, yEq) : null,
         months: monthsY.length, lastDate: lastD, partial: lastD < y + '-12-01',
@@ -373,12 +407,12 @@
         const Y = years[yr]; if (!Y) return;
         const hasPL = allL.some(l => String(l.date).slice(0, 4) === yr && (/^4/.test(l.code) || isExp(l)));
         if (Math.abs(Y.rev || 0) < 0.005 && Math.abs(Y.exp || 0) < 0.005) {
-          if (alt[yr]) { Y.rev = alt[yr].rev; Y.exp = alt[yr].exp; Y.ni = r2(Y.rev - Y.exp); Y.margin = pctOf(Y.ni, Y.rev); Y.expRatio = pctOf(Y.exp, Y.rev); Y.src = alt[yr].src; Y.partial = false; Y.months = 12; Y.roa = Y.assets ? pctOf(Y.ni, Y.assets) : null; Y.roe = Y.equity ? pctOf(Y.ni, Y.equity) : null; }
+          if (alt[yr]) { Y.rev = alt[yr].rev; Y.exp = alt[yr].exp; Y.ni = r2(Y.rev - Y.exp); Y.opProfit = Y.ni; Y.otherNet = 0; Y.otherRev = 0; Y.otherExp = 0; Y.margin = pctOf(Y.ni, Y.rev); Y.expRatio = pctOf(Y.exp, Y.rev); Y.src = alt[yr].src; Y.partial = false; Y.months = 12; Y.roa = Y.assets ? pctOf(Y.ni, Y.assets) : null; Y.roe = Y.equity ? pctOf(Y.ni, Y.equity) : null; }
           else if (!hasPL && (Math.abs(Y.assets || 0) > 0.5 || yList.some(o => o !== yr && Math.abs(years[o].rev || 0) > 0.5))) { Y.rev = null; Y.exp = null; Y.ni = null; Y.margin = null; Y.expRatio = null; Y.roa = null; Y.roe = null; Y.naReason = T('غير متاح: لا توجد قيود إيرادات/مصروفات بتاريخ ' + yr + ' في البيانات المحمّلة، ولا ميزان/قائمة دخل ' + yr + ' بديلة. اسحب ميزان ' + yr + ' من البرنامج.', 'n/a: no ' + yr + ' revenue/expense entries loaded and no ' + yr + ' trial balance/income statement. Pull the ' + yr + ' trial balance.'); }
         } else Y.src = Y.src || T('قيود ' + yr + ' قبل الإقفال', yr + ' entries pre-closing');
       });
     } catch (e) { }
-    return { from: D.from, to: D.to, lines: (D.L || []).length, rev, exp, ni, margin: pctOf(ni, rev), expRatio: pctOf(exp, rev),
+    return { from: D.from, to: D.to, lines: (D.L || []).length, rev, exp, ni, opProfit, otherNet, otherRev, otherExp, margin: pctOf(ni, rev), expRatio: pctOf(exp, rev),
       years, yearList: yList, ccList: PR, wc: r2(currA - currL), debtEquity: equity ? r2(liab / equity) : null,
       assetTurn: assets > 0 ? r2(rev / assets) : null, cashRatio: currL > 0 ? r2(cashBal / currL) : null,
       gross: cogs !== null && hasCogs ? r2(rev - cogs) : null, grossMargin: hasCogs && rev ? pctOf(rev - cogs, rev) : null,
@@ -472,8 +506,8 @@
   // balance (period-year opening, prior-year closing, cumulative). Opening/closing entries are
   // excluded from gross debit/credit so they never double the movement (الحوت debit was 28m).
   // Closing = opening + real movement + excluded closing net, with the opening source labelled.
-  const ocKindOf = l => { const txt = String(l.es || '') + ' ' + String(l.ds || '');
-    if (/قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية|الحسابات)|إغلاق\s+(?:السنة|نهاية)|closing\s+entry|year[- ]end\s+closing/i.test(txt) || /^\s*(?:قيد\s+)?(?:ال)?إقفال\s*$/i.test(String(l.es || ''))) return 'close';
+  const ocKindOf = (l, D) => { const txt = String(l.es || '') + ' ' + String(l.ds || '');
+    if ((D && D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) || (/(?:قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية|الحسابات)|إغلاق\s+(?:السنة|نهاية)|closing\s+entry|year[- ]end\s+closing)/i.test(txt) && /-12-(?:2[8-9]|3[01])$|-01-01$/.test(String(l.date||'')))) return 'close'; // year-end balance transfer only; mid-year named closing is real movement
     if (isOpeningEntry(l) || /الرصيد الافتتاحي|قيد افتتاحي|رصيد أول المدة|opening balance/i.test(txt)) return 'open';
     return ''; };
   function acctMovement(D, obj, sg) {
@@ -481,8 +515,8 @@
     return Object.keys(obj || {}).map(k => { const p = obj[k];
       const inP = (D.L || []).filter(l => D.accountKey(l) === k), pre = (D.opnAll || []).filter(l => D.accountKey(l) === k);
       const net = a => sg * a.reduce((t, l) => t + (l.drc || 0) - (l.crc || 0), 0) / 100;
-      const openEnt = inP.filter(l => ocKindOf(l) === 'open'), closeEnt = inP.filter(l => ocKindOf(l) === 'close');
-      const real = inP.filter(l => !ocKindOf(l));
+      const openEnt = inP.filter(l => ocKindOf(l, D) === 'open'), closeEnt = inP.filter(l => ocKindOf(l, D) === 'close');
+      const real = inP.filter(l => !ocKindOf(l, D));
       const dr = r2(real.reduce((t, l) => t + (l.drc || 0), 0) / 100), cr = r2(real.reduce((t, l) => t + (l.crc || 0), 0) / 100);
       const move = r2(sg * (dr - cr)), excl = r2(net(closeEnt));
       const srcs = []; let open = 0, tbOnly = false;
@@ -526,7 +560,7 @@
     const isTr = (l, e) => { e = e || {}; return !e.cash && (TRX.test(String(l.es || '') + ' ' + String(l.ds || '')) || e.n > 1 || (!e.oth && e.n >= 1)); };
     const rows = keys.map(k => { const p = P[k], Ls = (lines[k] || []).slice().sort((a, b) => String(a.date) < String(b.date) ? -1 : String(a.date) > String(b.date) ? 1 : String(a.no || '') < String(b.no || '') ? -1 : 1); let run = p.open; const det = Ls.map(l => { const cr = l.cr || 0, dr = l.dr || 0; run = r2(run + cr - dr); const ek = D.jkey(l), tr = isTr(l, EP[ek]), ee = EP[ek] || {}, net = r2(cr - dr), opp = (ee.ls || []).filter(q => q.code && String(q.code) !== String(l.code || '') && (net > 0 ? q.dr > 0 && !q.cr : q.cr > 0 && !q.dr));
       const known = l.reportKey && l.code && Math.abs(net) > 0.005 && ee.ls?.length === 2 && opp.length === 1 && opp[0].acct && Math.abs((net > 0 ? opp[0].dr : opp[0].cr) - Math.abs(net)) < 0.005;
-      const ocTy = /قيد الإقفال|إقفال|اقفال|إغلاق|closing/i.test(String(l.es || '') + ' ' + String(l.ds || '')) ? 'close' : /الرصيد الافتتاحي|قيد افتتاحي|افتتاحي|رصيد أول المدة|opening/i.test(String(l.es || '') + ' ' + String(l.ds || '')) ? 'open' : '';
+      const ocTy = ((D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) || (/(?:قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية|الحسابات)|closing\s+entry)/i.test(String(l.es||'')+' '+String(l.ds||'')) && /-12-(?:2[8-9]|3[01])$|-01-01$/.test(String(l.date||'')))) ? 'close' : /الرصيد الافتتاحي|قيد افتتاحي|افتتاحي|رصيد أول المدة|opening/i.test(String(l.es || '') + ' ' + String(l.ds || '')) ? 'open' : '';
       const cps = (ee.ls || []).filter(q => String(q.code) !== String(l.code || '')), oppCps = cps.filter(q => net > 0 ? q.dr > 0 : q.cr > 0);
       const cp = known ? opp[0].acct : oppCps.length ? oppCps.map(q => (q.code ? q.code + ' - ' : '') + q.acct).join(' + ') : T('غير محدد', 'Unassigned'), al = [{ acct: cp, amt: Math.abs(net) }];
       const txt = String(l.es || '') + ' ' + String(l.ds || '') + ' ' + cps.map(q => q.acct).join(' ');
@@ -869,10 +903,10 @@
   function ownerReport(D) {
     const O = ownerData(D), F2 = O.F2, L = ownerLines(O, D), tw = (h, r) => '<div style="overflow-x:auto">' + tbl(h, r) + '</div>', rows = o => sorted(o).map(x => [esc(x[0]), fmt(x[1])]);
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('التقرير الشامل: ملخص لصاحب المال', 'Comprehensive report: owner summary') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + isoNum(esc(D.from)+' → '+esc(D.to)) + '</div>' + reviewLabel(D) + warnBox(D);
-    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('الإيرادات المسجلة', 'Recorded revenue'), fmt(F2.rev.t), '#2ca02c') + card(T('المصروفات (قبل الإقفال)', 'Expenses (pre-closing)'), fmt(F2.exp.t), '#d62728') + card((F2.ni<0?T('صافي الخسارة','Net loss'):T('صافي الربح','Net profit')), fmt(F2.ni), F2.ni >= 0 ? '#0b6e4f' : '#c2185b') + card(T('إجمالي الأصول (تراكمي حتى نهاية الفترة)', 'Total assets (cumulative to period end)'), fmt(F2.as.t), '#1f77b4') + card(T('صافي حركة الأصول في الفترة', 'Net asset movement in period'), fmt(F2.asMv), '#17becf') + card(T('إجمالي الالتزامات (تراكمي حتى نهاية الفترة)', 'Total liabilities (cumulative to period end)'), fmt(F2.li.t), '#7f7f7f') + card(T('صافي حركة الالتزامات في الفترة', 'Net liability movement in period'), fmt(F2.liMv), '#9467bd') + card(T('بنود تحتاج مراجعة', 'Items to review'), O.bad, O.bad ? '#c2185b' : '#0b6e4f') + '</div>';
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('الإيرادات المسجلة', 'Recorded revenue'), fmt(F2.rev.t), '#2ca02c') + card(T('المصروفات (قبل الإقفال)', 'Expenses (pre-closing)'), fmt(F2.exp.t), '#d62728') + card((F2.opProfit<0?T('الخسارة من التشغيل','Operating loss'):T('الربح من التشغيل','Operating profit')), fmt(F2.opProfit), F2.opProfit >= 0 ? '#0b6e4f' : '#c2185b') + card((F2.ni<0?T('صافي الخسارة','Net loss'):T('صافي الربح','Net profit')), fmt(F2.ni), F2.ni >= 0 ? '#0b6e4f' : '#c2185b') + card(T('إجمالي الأصول (تراكمي حتى نهاية الفترة)', 'Total assets (cumulative to period end)'), fmt(F2.as.t), '#1f77b4') + card(T('صافي حركة الأصول في الفترة', 'Net asset movement in period'), fmt(F2.asMv), '#17becf') + card(T('إجمالي الالتزامات (تراكمي حتى نهاية الفترة)', 'Total liabilities (cumulative to period end)'), fmt(F2.li.t), '#7f7f7f') + card(T('صافي حركة الالتزامات في الفترة', 'Net liability movement in period'), fmt(F2.liMv), '#9467bd') + card(T('بنود تحتاج مراجعة', 'Items to review'), O.bad, O.bad ? '#c2185b' : '#0b6e4f') + '</div>';
     h += '<div style="background:#f1f5f9;border-radius:8px;padding:10px;font-size:13.5px;line-height:2;margin:8px 0"><b>' + T('الخلاصة بالكلام العادي:', 'In plain words:') + '</b><ul style="margin:4px 0;padding-inline-start:20px">' + L.map(x => '<li><b>' + x[0] + ':</b> ' + x[1] + '</li>').join('') + '</ul></div>';
     h += sectionSlot('partners',partnersOwner(D));
-    h += sectionSlot('income', sec('١. ' + T('النتائج (قائمة الدخل)', 'Results'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [['<b>' + T('الإيرادات', 'Revenue') + '</b>', '<b>' + fmt(F2.rev.t) + '</b>'], ['<b>' + T('المصروفات (قبل الإقفال)', 'Expenses (pre-closing)') + '</b>', '<b>' + fmt(F2.exp.t) + '</b>'], ['<b>' + T('صافي الربح / الخسارة', 'Net') + '</b>', '<b>' + fmt(F2.ni) + '</b>']]) + '<div style="font-size:12px;color:#555;margin-top:4px">' + T('تفاصيل كل حساب في عرض المحاسب.', 'Account detail is in the accountant view.') + '</div>' + resultSources(D)));
+    h += sectionSlot('income', sec('١. ' + T('النتائج (قائمة الدخل)', 'Results'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [['<b>' + T('الإيرادات', 'Revenue') + '</b>', '<b>' + fmt(F2.rev.t) + '</b>'], ['<b>' + T('المصروفات (قبل الإقفال)', 'Expenses (pre-closing)') + '</b>', '<b>' + fmt(F2.exp.t) + '</b>'], ['<b>' + (F2.opProfit<0?T('الخسارة من التشغيل','Operating loss'):T('الربح من التشغيل','Operating profit')) + '</b>', '<b>' + fmt(F2.opProfit) + '</b>'], [T('إيرادات أخرى', 'Other income'), fmt(F2.otherRev)], [T('مصروفات أخرى', 'Other expenses'), fmt(F2.otherExp)], ['<b>' + T('صافي الربح / (الخسارة)', 'Net profit / (loss)') + '</b>', '<b>' + fmt(F2.ni) + '</b>']].concat(Math.abs(F2.otherNet)<0.005 ? [[T('ملحوظة', 'Note'), T('مفيش إيرادات أو مصروفات أخرى، فالربح/الخسارة من التشغيل = صافي الربح/الخسارة.', 'No other income/expenses, so operating result = net result.')]] : [])) + '<div style="font-size:12px;color:#555;margin-top:4px">' + T('تفاصيل كل حساب في عرض المحاسب.', 'Account detail is in the accountant view.') + '</div>' + resultSources(D)));
     h += adjPreview(D);
     h += sectionSlot('projects', projectProfitHtml(D));
     h += sectionSlot('position', sec('٢. ' + T('أرصدة حسابات المركز المالي (تراكمية: افتتاحي + حركة الفترة)', 'Balance-sheet balances (cumulative: opening + period movement)'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [[T('الأصول', 'Assets'), fmt(F2.as.t)], [T('الالتزامات', 'Liabilities'), fmt(F2.li.t)], [T('حقوق الملكية (شاملة ربح الفترة)', 'Equity incl. profit'), fmt(F2.eq.t + F2.ni)]]) + movementNote() + (O.nb > 0.005 ? '<div style="font-size:12px;color:#c2185b;margin-top:4px">' + T('تنبيه: فرق في حركة الحسابات ' + fmt(O.nb) + '؛ راجع اكتمال السطور وتصنيف الحسابات.', 'Movement difference: verify source completeness and account classification.') + '</div>' : '')));
@@ -890,12 +924,13 @@
     h += sectionSlot('follow', sec('٨. ' + T('مشاكل المتابعة', 'Follow-up issues'), iss.length ? tw([T('النوع', 'Type'), T('الحساب', 'Account'), T('الرصيد', 'Balance'), T('الملاحظة', 'Note')], iss) : '<p style="font-size:13px;color:#0b6e4f;margin:0">' + (O.U ? T('الفحص المحدود للقواعد الحالية لم يحدد بند متابعة. مش إثبات إن كل البنود سليمة.', 'The limited rule check did not flag an item. This does not verify all balances.') : T('تعذر حساب قسم المتابعة من المصدر المتاح.', 'Follow-up could not be calculated from the available source.')) + '</p>'));
     return h + foot() + '</div>';
   }
-  const adjPreview = D => D.adj ? sec(T('مطابقة قيد الإقفال: نتيجة التشغيل قبل الإقفال مقابل المسجل بعد الإقفال', 'Closing-entry reconciliation: pre-closing operating result vs booked after closing'), tbl([T('البند', 'Item'), T('مسجل بعد الإقفال', 'Booked after closing'), T('قبل الإقفال (أرقام التقرير)', 'Pre-closing (report figures)'), T('أثر قيد الإقفال', 'Closing entry effect')], [[T('الإيرادات', 'Revenue'), fmt(D.adj.bookedRev), fmt(D.adj.rev), fmt(C100(Math.round((D.adj.rev - D.adj.bookedRev) * 100)))], [T('المصروفات', 'Expenses'), fmt(D.adj.bookedExp), fmt(D.adj.exp), fmt(C100(Math.round((D.adj.exp - D.adj.bookedExp) * 100)))], [T('صافي الربح / (الخسارة)', 'Net profit / (loss)'), fmt(D.adj.bookedNi), fmt(D.adj.ni), fmt(C100(Math.round((D.adj.ni - D.adj.bookedNi) * 100)))]].concat(D.adj.entries.map(c => [T('قيد إقفال: ', 'Closing entry: ') + esc((c.no || '') + ' ' + c.date), '', '', fmt(c.gross)]))) + '<p style="font-size:12px;color:#8a4b00;margin:6px 0 0">' + T('قائمة الدخل الرئيسية تعرض نتيجة التشغيل قبل الإقفال، وقيد الإقفال معروض هنا منفصلًا للمطابقة فقط فمش بيصفّر الإيرادات والمصروفات. حقوق الملكية شاملة نتيجة الفترة مرة واحدة بدون ازدواج مع ترحيل الإقفال.', 'The headline income statement shows the pre-closing operating result; the closing entry is shown here separately for reconciliation so it does not zero revenue and expenses. Equity includes the period result once, with no double count from the closing transfer.') + '</p>') : '';
+  const adjPreview = D => D.adj ? sec(T('مطابقة قيد الإقفال: نتيجة التشغيل قبل الإقفال مقابل المسجل بعد الإقفال', 'Closing-entry reconciliation: pre-closing operating result vs booked after closing'), tbl([T('البند', 'Item'), T('مسجل بعد الإقفال', 'Booked after closing'), T('قبل الإقفال (أرقام التقرير)', 'Pre-closing (report figures)'), T('أثر قيد الإقفال', 'Closing entry effect')], [[T('الإيرادات', 'Revenue'), fmt(D.adj.bookedRev), fmt(D.adj.rev), fmt(C100(Math.round((D.adj.rev - D.adj.bookedRev) * 100)))], [T('المصروفات', 'Expenses'), fmt(D.adj.bookedExp), fmt(D.adj.exp), fmt(C100(Math.round((D.adj.exp - D.adj.bookedExp) * 100)))], [T('صافي الربح / (الخسارة)', 'Net profit / (loss)'), fmt(D.adj.bookedNi), fmt(D.adj.ni), fmt(C100(Math.round((D.adj.ni - D.adj.bookedNi) * 100)))]].concat(D.adj.entries.map(c => [T('قيد إقفال مستبعد: ', 'Excluded closing entry: ') + esc((c.no || '') + ' ' + c.date) + ' — ' + esc(c.reason || ''), '', '', fmt(c.gross)]))) + '<p style="font-size:12px;color:#8a4b00;margin:6px 0 0">' + T('قائمة الدخل الرئيسية تعرض نتيجة التشغيل قبل الإقفال، وقيد الإقفال معروض هنا منفصلًا للمطابقة فقط فمش بيصفّر الإيرادات والمصروفات. حقوق الملكية شاملة نتيجة الفترة مرة واحدة بدون ازدواج مع ترحيل الإقفال.', 'The headline income statement shows the pre-closing operating result; the closing entry is shown here separately for reconciliation so it does not zero revenue and expenses. Equity includes the period result once, with no double count from the closing transfer.') + '</p>') : '';
   function fullReport0(D) {
     const F2 = fin(D), PR = projects(D), rows = o => sorted(o).map(x => [esc(x[0]), fmt(x[1])]);
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('التقرير الشامل', 'Comprehensive report') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + isoNum(esc(D.from)+' → '+esc(D.to)) + '</div>' + reviewLabel(D) + warnBox(D);
-    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('الإيرادات المسجلة', 'Recorded revenue'), fmt(F2.rev.t), '#2ca02c') + card(T('المصروفات (قبل الإقفال)', 'Expenses (pre-closing)'), fmt(F2.exp.t), '#d62728') + card((F2.ni<0?T('صافي الخسارة','Net loss'):T('صافي الربح','Net profit')), fmt(F2.ni), F2.ni >= 0 ? '#0b6e4f' : '#c2185b') + card(T('هامش الربح', 'Profit margin'), F2.rev.t > 0.01 ? pct(F2.ni,F2.rev.t) : T('غير متاح','Not available'), '#1f77b4') + card(T('إجمالي الأصول (تراكمي حتى نهاية الفترة)', 'Total assets (cumulative to period end)'), fmt(F2.as.t), '#9467bd') + card(T('صافي حركة الأصول في الفترة', 'Net asset movement in period'), fmt(F2.asMv), '#17becf') + card(T('إجمالي الالتزامات (تراكمي حتى نهاية الفترة)', 'Total liabilities (cumulative to period end)'), fmt(F2.li.t), '#7f7f7f') + card(T('صافي حركة الالتزامات في الفترة', 'Net liability movement in period'), fmt(F2.liMv), '#8c564b') + '</div>';
-    h += sectionSlot('income', sec(T('قائمة الدخل', 'Income statement'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [['<b>' + T('الإيرادات', 'Revenue') + '</b>', '']].concat(rows(F2.rev.o), [['<b>' + T('إجمالي الإيرادات', 'Total revenue') + '</b>', '<b>' + fmt(F2.rev.t) + '</b>'], ['<b>' + T('المصروفات', 'Expenses') + '</b>', '']], rows(F2.exp.o), [['<b>' + T('إجمالي المصروفات (قبل الإقفال)', 'Total expenses (pre-closing)') + '</b>', '<b>' + fmt(F2.exp.t) + '</b>'], ['<b>' + T('صافي الربح / (الخسارة)', 'Net profit / (loss)') + '</b>', '<b>' + fmt(F2.ni) + '</b>']]))));
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('الإيرادات المسجلة', 'Recorded revenue'), fmt(F2.rev.t), '#2ca02c') + card(T('المصروفات (قبل الإقفال)', 'Expenses (pre-closing)'), fmt(F2.exp.t), '#d62728') + card((F2.opProfit<0?T('الخسارة من التشغيل','Operating loss'):T('الربح من التشغيل','Operating profit')), fmt(F2.opProfit), F2.opProfit >= 0 ? '#0b6e4f' : '#c2185b') + card((F2.ni<0?T('صافي الخسارة','Net loss'):T('صافي الربح','Net profit')), fmt(F2.ni), F2.ni >= 0 ? '#0b6e4f' : '#c2185b') + card(T('هامش الربح', 'Profit margin'), F2.rev.t > 0.01 ? pct(F2.ni,F2.rev.t) : T('غير متاح','Not available'), '#1f77b4') + card(T('إجمالي الأصول (تراكمي حتى نهاية الفترة)', 'Total assets (cumulative to period end)'), fmt(F2.as.t), '#9467bd') + card(T('صافي حركة الأصول في الفترة', 'Net asset movement in period'), fmt(F2.asMv), '#17becf') + card(T('إجمالي الالتزامات (تراكمي حتى نهاية الفترة)', 'Total liabilities (cumulative to period end)'), fmt(F2.li.t), '#7f7f7f') + card(T('صافي حركة الالتزامات في الفترة', 'Net liability movement in period'), fmt(F2.liMv), '#8c564b') + '</div>';
+    h += sectionSlot('income', sec(T('قائمة الدخل', 'Income statement'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [['<b>' + T('الإيرادات', 'Revenue') + '</b>', '']].concat(rows(F2.rev.o), [['<b>' + T('إجمالي الإيرادات', 'Total revenue') + '</b>', '<b>' + fmt(F2.rev.t) + '</b>'], ['<b>' + T('المصروفات', 'Expenses') + '</b>', '']], rows(F2.exp.o), [['<b>' + T('إجمالي المصروفات (قبل الإقفال)', 'Total expenses (pre-closing)') + '</b>', '<b>' + fmt(F2.exp.t) + '</b>'], ['<b>' + (F2.opProfit<0?T('الخسارة من التشغيل','Operating loss'):T('الربح من التشغيل','Operating profit')) + '</b>', '<b>' + fmt(F2.opProfit) + '</b>'], [T('إيرادات أخرى', 'Other income'), fmt(F2.otherRev)], [T('مصروفات أخرى', 'Other expenses'), fmt(F2.otherExp)], ['<b>' + T('صافي الربح / (الخسارة)', 'Net profit / (loss)') + '</b>', '<b>' + fmt(F2.ni) + '</b>']]))));
+    if (Math.abs(F2.otherNet) < 0.005) h += '<div style="font-size:12px;color:#555;margin-top:4px">' + T('مفيش إيرادات أو مصروفات أخرى، فالربح/الخسارة من التشغيل = صافي الربح/الخسارة.', 'No other income/expenses, so operating result = net result.') + '</div>';
     h += adjPreview(D);
     const eqT = F2.eq.t + F2.ni;
     h += sectionSlot('position', sec(T('أرصدة حسابات المركز المالي (تراكمية: افتتاحي + حركة الفترة)', 'Balance-sheet balances (cumulative: opening + period movement)'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [['<b>' + T('الأصول', 'Assets') + '</b>', '<b>' + fmt(F2.as.t) + '</b>'], ['<b>' + T('الالتزامات', 'Liabilities') + '</b>', '<b>' + fmt(F2.li.t) + '</b>'], ['<b>' + T('حقوق الملكية (شاملة ربح الفترة)', 'Equity (incl. period profit)') + '</b>', '<b>' + fmt(eqT) + '</b>'], [T('فرق حسابي من السطور المحمّلة', 'Arithmetic difference in loaded lines'), fmt(F2.as.t - F2.li.t - eqT)]]) + movementNote()));
@@ -1036,7 +1071,7 @@
     s.addText('من القيود المحمّلة فقط • غير مدقق • التغطية غير مؤكدة' + (CO()?'\nالشركة: '+CO():''), {x:.7,y:5.4,w:W-1.4,h:.9,fontFace:FONT,fontSize:17,color:'DDE3F0',align:'center',rtlMode:true});
     s.addText(by, { x: 0.7, y: 4.5, w: W - 1.4, h: 0.6, fontFace: FONT, fontSize: 20, color: 'FFFFFF', align: 'center', rtlMode: true });
     // 2 key figures
-    s = base('الأرقام الرئيسية'); const cards = [['الإيرادات', F2.rev.t, '2CA02C'], ['المصروفات (قبل الإقفال)', F2.exp.t, 'D62728'], [F2.ni<0?'صافي الخسارة':'صافي الربح', F2.ni, F2.ni >= 0 ? '0B6E4F' : 'C2185B'], ['هامش الربح', F2.rev.t > 0.01 ? (100 * F2.ni / F2.rev.t).toFixed(1) + '%' : 'غير متاح', '1F77B4'], ['إجمالي الأصول (تراكمي)', F2.as.t, '9467BD']];
+    s = base('الأرقام الرئيسية'); const cards = [['الإيرادات', F2.rev.t, '2CA02C'], ['المصروفات (قبل الإقفال)', F2.exp.t, 'D62728'], [F2.opProfit<0?'الخسارة من التشغيل':'الربح من التشغيل', F2.opProfit, F2.opProfit >= 0 ? '0B6E4F' : 'C2185B'], [F2.ni<0?'صافي الخسارة':'صافي الربح', F2.ni, F2.ni >= 0 ? '0B6E4F' : 'C2185B'], ['هامش الربح', F2.rev.t > 0.01 ? (100 * F2.ni / F2.rev.t).toFixed(1) + '%' : 'غير متاح', '1F77B4'], ['إجمالي الأصول (تراكمي)', F2.as.t, '9467BD']];
     cards.forEach((c, i) => { const x = W - 0.5 - (i + 1) * 2.4 - i * 0.12 + 0.0; s.addShape(p.ShapeType.roundRect, { x, y: 1.6, w: 2.4, h: 1.7, fill: { color: c[2] }, line: { color: c[2] }, rectRadius: 0.1 }); s.addText(c[0], { x, y: 1.7, w: 2.4, h: 0.5, fontFace: FONT, fontSize: 16, color: 'FFFFFF', align: 'center', rtlMode: true }); s.addText(typeof c[1] === 'string' ? c[1] : num2(c[1]), { x, y: 2.3, w: 2.4, h: 0.8, fontFace: FONT, fontSize: 26, bold: true, color: 'FFFFFF', align: 'center' }); });
     s.addText('الإيرادات والمصروفات والربح للفترة فقط. إجمالي الأصول تراكمي حتى نهاية الفترة (افتتاحي محمّل + حركة الفترة).', { x: 0.6, y: 3.8, w: W - 1.2, h: 0.8, fontFace: FONT, fontSize: 16, color: '444444', align: 'right', rtlMode: true });
     s.addChart(p.charts.BAR, [{ name: 'المبلغ', labels: ['الإيرادات', 'المصروفات', F2.ni<0?'صافي الخسارة':'صافي الربح'], values: [F2.rev.t, F2.exp.t, F2.ni] }], { x: 2.5, y: 4.4, w: 8.3, h: 2.6, barDir: 'col', chartColors: ['2CA02C', 'D62728', '1F77B4'], showValue: true, valAxisLabelFormatCode: '#,##0.00', dataLabelFormatCode: '#,##0.00', showLegend: false, catAxisLabelFontFace: FONT, catAxisLabelFontSize: 12, valAxisLabelFontSize: 10 });
@@ -1093,7 +1128,7 @@
     const hd = ['التاريخ', 'رقم القيد', 'كود الحساب', 'الحساب', 'البيان', 'مركز التكلفة', 'مدين', 'دائن', 'الفئة', 'مبلغ المصروف', 'الشهر', 'مبلغ الإيراد'];
     const data = [hd]; D.L.forEach((l, i) => { const r = i + 2, cl = isExp(l) ? 'مصروف' : cls(l.code), ex = cl === 'مصروف' ? (l.dr || 0) - (l.cr || 0) : 0, rv = cl === 'إيراد' ? (l.cr || 0) - (l.dr || 0) : 0; data.push([String(l.date), String(l.no || ''), String(l.code), String(l.acct), String(l.ds || ''), l.cc || NOCC(), +l.dr || 0, +l.cr || 0, cl, FM('IF(I' + r + '="مصروف",G' + r + '-H' + r + ',0)', ex), { t: 's', f: 'LEFT(A' + r + ',7)', v: String(l.date).slice(0, 7) }, FM('IF(I' + r + '="إيراد",H' + r + '-G' + r + ',0)', rv)]); });
     const F2 = fin(D), PR = projects(D), cc = PR.map(x=>[x[0],x[1].cost]), mo = Object.keys(D.byMonth).sort(), ac = sorted(F2.exp.o);
-    const dash = [['لوحة التحكم - تقرير شامل'], ['من', D.from, 'إلى', D.to], [], ['الإيرادات', FM('SUM(' + R('L') + ')', F2.rev.t)], ['المصروفات (قبل الإقفال)', F2.exp.t], ['صافي الربح', FM('B4-B5', F2.ni)], ['هامش الربح', ratio('B4<=0.01','B6/B4',F2.rev.t>0.01,F2.rev.t>0.01?F2.ni/F2.rev.t:null)], [], ['مراكز التكلفة', 'المصروف', 'الإيراد', 'الربح', 'نسبة من المصروفات']];
+    const dash = [['لوحة التحكم - تقرير شامل'], ['من', D.from, 'إلى', D.to], [], ['الإيرادات', FM('SUM(' + R('L') + ')', F2.rev.t)], ['المصروفات (قبل الإقفال)', F2.exp.t], ['الربح / (الخسارة) من التشغيل', F2.opProfit], ['إيرادات أخرى', F2.otherRev], ['مصروفات أخرى', F2.otherExp], ['صافي الربح / (الخسارة)', FM('B4-B5', F2.ni)], ['هامش الربح', ratio('B4<=0.01','B9/B4',F2.rev.t>0.01,F2.rev.t>0.01?F2.ni/F2.rev.t:null)], [], ['مراكز التكلفة', 'المصروف', 'الإيراد', 'الربح', 'نسبة من المصروفات']];
     cc.forEach(x => { const r = dash.length + 1, rv = (PR.find(p => p[0] === x[0]) || [0, { rev: 0 }])[1].rev; dash.push([x[0], FM('SUMIFS(' + R('J') + ',' + R('F') + ',' + criteria(r) + ')', x[1]), FM('SUMIFS(' + R('L') + ',' + R('F') + ',' + criteria(r) + ')', rv), FM('C' + r + '-B' + r, rv - x[1]), ratio('$B$5<=0.01','B'+r+'/$B$5',F2.exp.t>0.01,F2.exp.t>0.01?x[1]/F2.exp.t:null)]); });
     const ccR = [10, 9 + cc.length]; dash.push([], ['الشهر', 'المصروف']); const moR0 = dash.length + 1; mo.forEach(m => { const r = dash.length + 1; dash.push([m, FM('SUMIFS(' + R('J') + ',' + R('K') + ',A' + r + ')', D.byMonth[m])]); });
     const moR = [moR0, dash.length]; dash.push([], ['الحساب', 'المصروف', 'النسبة']); const acR0 = dash.length + 1; ac.slice(0, 20).forEach(x => { const r = dash.length + 1; dash.push([x[0], x[1], ratio('$B$5<=0.01','B'+r+'/$B$5',F2.exp.t>0.01,F2.exp.t>0.01?x[1]/F2.exp.t:null)]); });
@@ -1101,9 +1136,9 @@
     dash.push([], [T('التغطية: غير مؤكدة','Coverage: unverified')], [fullReviewNote()], [depHold()], [ageHold()], [cashHold()], ['إعداد: أحمد المغازي ومحمد اللواتي']); if (CO()) dash.push(['الشركة: ' + CO()]);
     const inc = [['قائمة الدخل'], ['كود', 'الحساب', 'المبلغ'], ['', 'الإيرادات']]; sorted(F2.rev.o).forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), x[1]]); });
     const r1 = inc.length + 1; inc.push(['', 'إجمالي الإيرادات', FM(r1>4 ? 'SUM(C4:C' + (r1 - 1) + ')' : '0', F2.rev.t)], ['', 'المصروفات']); const s0 = inc.length + 1; ac.forEach(x => { const r = inc.length + 1, cd = x[0].split(' - ')[0]; inc.push([cd, x[0].slice(cd.length + 3), x[1]]); });
-    const r2 = inc.length + 1; inc.push(['', 'إجمالي المصروفات', F2.exp.t], ['', 'صافي الربح / الخسارة', FM('C' + r1 + '-C' + r2, F2.ni)]);
+    const r2 = inc.length + 1; inc.push(['', 'إجمالي المصروفات', F2.exp.t], ['', 'الربح / (الخسارة) من التشغيل', F2.opProfit], ['', 'إيرادات أخرى', F2.otherRev], ['', 'مصروفات أخرى', F2.otherExp], ['', 'صافي الربح / (الخسارة)', FM('C' + r1 + '-C' + r2, F2.ni)]);
     const sg = (c, sg2) => FM('SUMIFS(' + R('G') + ',' + R('I') + ',"' + c + '")-SUMIFS(' + R('H') + ',' + R('I') + ',"' + c + '")', 0);
-    const bs = [['أرصدة حسابات المركز المالي (تراكمية حتى نهاية الفترة) وحركة الفترة'], ['البند', 'المبلغ'], ['إجمالي الأصول (تراكمي حتى نهاية الفترة)', F2.as.t], ['صافي حركة الأصول في الفترة', FM('SUMIFS(' + R('G') + ',' + R('I') + ',"أصل")-SUMIFS(' + R('H') + ',' + R('I') + ',"أصل")', F2.asMv)], ['إجمالي الالتزامات (تراكمي حتى نهاية الفترة)', F2.li.t], ['صافي حركة الالتزامات في الفترة', FM('SUMIFS(' + R('H') + ',' + R('I') + ',"التزام")-SUMIFS(' + R('G') + ',' + R('I') + ',"التزام")', F2.liMv)], ['حقوق الملكية (قبل ربح الفترة، تراكمية)', F2.eq.t], ['ربح الفترة', FM('Dashboard!B6', F2.ni)], ['فرق حسابي داخلي (ليس مطابقة)', FM('B3-B5-B7-B8', F2.as.t - F2.li.t - F2.eq.t - F2.ni)]];
+    const bs = [['أرصدة حسابات المركز المالي (تراكمية حتى نهاية الفترة) وحركة الفترة'], ['البند', 'المبلغ'], ['إجمالي الأصول (تراكمي حتى نهاية الفترة)', F2.as.t], ['صافي حركة الأصول في الفترة', FM('SUMIFS(' + R('G') + ',' + R('I') + ',"أصل")-SUMIFS(' + R('H') + ',' + R('I') + ',"أصل")', F2.asMv)], ['إجمالي الالتزامات (تراكمي حتى نهاية الفترة)', F2.li.t], ['صافي حركة الالتزامات في الفترة', FM('SUMIFS(' + R('H') + ',' + R('I') + ',"التزام")-SUMIFS(' + R('G') + ',' + R('I') + ',"التزام")', F2.liMv)], ['حقوق الملكية (قبل ربح الفترة، تراكمية)', F2.eq.t], ['ربح الفترة', FM('Dashboard!B9', F2.ni)], ['فرق حسابي داخلي (ليس مطابقة)', FM('B3-B5-B7-B8', F2.as.t - F2.li.t - F2.eq.t - F2.ni)]];
     const pj = [['المشروع / المركز', 'الإيراد المسجل', 'التكلفة', 'الربح', 'هامش الربح (الربح ÷ الإيراد)', 'حصته من إجمالي الربح (الربح ÷ مجموع الأرباح)', 'مشتريات أصول/رأسمالية (خارج التكلفة والربح)']], tp = PR.reduce((t, x) => t + x[1].rev - x[1].cost, 0); PR.forEach(x => { const r = pj.length + 1; pj.push([x[0], FM('SUMIFS(' + R('L') + ',' + R('F') + ',' + criteria(r) + ')', x[1].rev), FM('SUMIFS(' + R('J') + ',' + R('F') + ',' + criteria(r) + ')', x[1].cost), FM('B' + r + '-C' + r, x[1].rev - x[1].cost), ratio('B'+r+'=0','D'+r+'/B'+r,!!x[1].rev,(x[1].rev-x[1].cost)/x[1].rev), ratio('SUM(D$2:D$'+(PR.length+1)+')<=0','D'+r+'/SUM(D$2:D$'+(PR.length+1)+')',tp>0,(x[1].rev-x[1].cost)/tp), x[1].cap]); });
     const pc = (O, lab, sg) => { const t = [[lab, 'الكود', 'رصيد افتتاحي', 'مصدر الافتتاحي', 'مدين', 'دائن', 'حركة الفترة', 'إقفال مستبعد', 'رصيد ختامي']]; acctMovement(D, O, sg).forEach(p => { const r = t.length + 1; t.push([p.name, String(p.code || ''), p.open, p.src, p.dr, p.cr, FM(sg > 0 ? 'E' + r + '-F' + r : 'F' + r + '-E' + r, p.move), p.excl, FM('C' + r + '+G' + r + '+H' + r, p.close)]); }); return t; };
     const wb = XLSX.utils.book_new(), add = (name, aoa, w, filt) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = w.map(x => ({ wch: x })); if (filt) ws['!autofilter'] = { ref: filt }; ws['!freeze'] = { xSplit: 0, ySplit: 1 }; XLSX.utils.book_append_sheet(wb, ws, name); };
