@@ -111,14 +111,14 @@
     if (B.fin) {
       const F = B.fin; const chk = Math.abs(F.tot.assets - (F.tot.liab + F.tot.equityBook + F.net)) < 1;
       h += '<div class="kpis">' + kpi('الإيرادات', fmt(F.revenue)) + kpi('مجمل الربح', fmt(F.gross), F.gross >= 0 ? 'ok' : 'bad') + kpi('صافي الربح', fmt(F.net), F.net >= 0 ? 'ok' : 'bad') + kpi('إجمالي الأصول', fmt(F.tot.assets)) + kpi('إجمالي الخصوم', fmt(F.tot.liab)) + kpi('حقوق الملكية (قبل الربح)', fmt(F.tot.equityBook)) + kpi('معادلة الميزانية', chk ? 'متوازنة' : 'غير متوازنة', chk ? 'ok' : 'bad') + '</div>';
-      h += '<div class="card"><h3>فحوصات التطابق</h3>' + tbl(['الفحص', 'القيمة الأولى', 'القيمة الثانية', 'الفرق', 'النتيجة'], checks(B), { num: [1, 2, 3] }) + (checks(B).some(r => r[4] !== 'مطابق') ? '<div class="hint" style="color:#b45309">⚠ يوجد فحص غير مطابق. الأسباب المحتملة: (1) الميزان فيه حسابات رئيسية وفرعية معًا، والأداة تعتبر الحساب الأب هو الذي يبدأ كوده بكود حساب آخر أطول منه. ارفع دليل الحسابات لتحديد الفرعي بدقة. (2) ملف ميزان بنوع مختلف (حركة بدل أرصدة). (3) حسابات بدون كود. غيّر نوع الملف من القائمة أعلاه إن كان الاكتشاف غلط.</div>' : '') + (B.tbP && B.merged && B.merged.hierarchy ? '<div class="hint">قراءة الشجرة: بدون دليل حسابات، حددنا الحسابات الأب من تسلسل الأكواد (' + B.merged.hierarchy.parents + ' حساب أب و ' + B.merged.hierarchy.leaves + ' حساب فرعي). لا يتم جمع الأب مع أبنائه.</div>' : '') + '</div>';
+      h += '<div class="card"><h3>فحوصات التطابق</h3>' + tbl(['الفحص', 'القيمة الأولى', 'القيمة الثانية', 'الفرق', 'النتيجة'], checks(B), { num: [1, 2, 3] }) + (checks(B).some(r => r[4] === 'يحتاج مراجعة') ? '<div class="hint" style="color:#b45309">⚠ يوجد فحص غير مطابق. الأسباب المحتملة: (1) الميزان فيه حسابات رئيسية وفرعية معًا، والأداة تعتبر الحساب الأب هو الذي يبدأ كوده بكود حساب آخر أطول منه. ارفع دليل الحسابات لتحديد الفرعي بدقة. (2) ملف ميزان بنوع مختلف (حركة بدل أرصدة). (3) حسابات بدون كود. غيّر نوع الملف من القائمة أعلاه إن كان الاكتشاف غلط.</div>' : '') + (B.tbP && B.merged && B.merged.hierarchy ? '<div class="hint">قراءة الشجرة: بدون دليل حسابات، حددنا الحسابات الأب من تسلسل الأكواد (' + B.merged.hierarchy.parents + ' حساب أب و ' + B.merged.hierarchy.leaves + ' حساب فرعي). لا يتم جمع الأب مع أبنائه.</div>' : '') + '</div>';
     }
     return h;
   }
   function checks(B) {
     const rows = []; const add = (n, a, b) => { const d = R2(a - b); rows.push([n, R2(a), R2(b), d, Math.abs(d) < 1 ? 'مطابق' : 'يحتاج مراجعة']); };
     if (B.fin) {
-      B.fin.check.parents.forEach(p => add('إجمالي حساب ' + p.code + ' (' + p.name + '): الأب مقابل مجموع الحسابات الفرعية', p.parent, p.posting));
+      B.fin.check.parents.forEach(p => { if (p.exists === false) rows.push(['إجمالي حساب ' + p.code + ' (' + p.name + '): مجموع الحسابات الفرعية (لا يوجد حساب أب فعلي بالكود ' + p.code + ' في الميزان)', R2(p.posting), R2(p.posting), 0, 'غير منطبق — الإجمالي من الفرعية']); else add('إجمالي حساب ' + p.code + ' (' + p.name + '): الأب مقابل مجموع الحسابات الفرعية', p.parent, p.posting); });
       add('الأصول = الخصوم + حقوق الملكية + صافي الربح', B.fin.tot.assets, B.fin.tot.liab + B.fin.tot.equityBook + B.fin.net);
       if (B.cust) add('أرصدة العملاء: كشوف الحساب مقابل ميزان المراجعة', B.cust.reduce((a, c) => a + c.balance, 0), sumNet(T3(B.merged, 'العملاء')));
     }

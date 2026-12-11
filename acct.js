@@ -146,7 +146,7 @@
     };
     const check = {
       tbDebit: merged.t.rows.filter(r => r.posting).reduce((a, r) => a + r['مدين (SAR)'], 0), tbCredit: merged.t.rows.filter(r => r.posting).reduce((a, r) => a + r['دائن (SAR)'], 0),
-      parents: ['1', '2', '3', '4', '5'].map(k => ({ code: k, name: L1[k], parent: byCode[k] ? byCode[k].net : 0, posting: st(k) }))
+      parents: ['1', '2', '3', '4', '5'].map(k => ({ code: k, name: L1[k], exists: !!byCode[k], parent: byCode[k] ? byCode[k].net : 0, posting: st(k) }))
     };
     let cash = rows.filter(r => r['المستوى الأول'] === 'الأصول' && (r['المستوى الثالث'] === 'البنك' || /^120[12]/.test(r['كود الحساب']) || /بنك|مصرف|صندوق|نقد|خزين|bank|cash/i.test(String(r['اسم الحساب'] || '')))).reduce((a, r) => a + r.net, 0); // one rule, each row counted once: bank 1201 plus petty cash 1202 are not added twice
     let arNet = l3sum('العملاء'), ar = rows.filter(r => r['المستوى الثالث'] === 'العملاء' && r.net > 0).reduce((a, r) => a + r.net, 0), advances = -(arNet - ar), partners = l3sum('جاري الشركاء'), inv = l3sum('المخزون'), ap = -l3sum('الموردون');
