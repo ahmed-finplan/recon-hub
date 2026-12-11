@@ -377,30 +377,46 @@
   }
 
   // ---- feasibility study engine
-  function irr(cf) { let lo = -0.99, hi = 10; const f = r => cf.reduce((a, c, i) => a + c / Math.pow(1 + r, i), 0); if (f(lo) * f(hi) > 0) return null; for (let k = 0; k < 200; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; } return (lo + hi) / 2; }
-  function feasibility(a) {
-    const yrs = Math.max(1, Math.min(30, Math.round(a.years)));
-    const rows = []; let rev = a.rev1, fixed = a.fixed, wcPrev = 0; const capex = a.capex;
-    const depAnnual = a.depYears > 0 ? (capex * (1 - a.salvagePct / 100)) / a.depYears : 0;
-    const cf = [-(capex + 0)]; const rowsOut = [];
-    let cum = -capex, dcum = -capex, payback = null, dpayback = null;
+  function irr(cf) { if (!cf || cf.some(c => !isFinite(c))) return null; let lo = -0.99, hi = 10; const f = r => cf.reduce((a, c, i) => a + c / Math.pow(1 + r, i), 0); const flo = f(lo), fhi = f(hi); if (!isFinite(flo) || !isFinite(fhi) || flo * fhi > 0) return null; for (let k = 0; k < 200; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; } return (lo + hi) / 2; }
+  function feasibility(raw) {
+    // sanitize every input: invalid values can never produce Infinity/NaN or nonsense ratios
+    const warnings = []; const num = (v, d) => isFinite(+v) ? +v : d;
+    const cl = (k, v, lo, hi) => { const x = num(v, lo); if (x < lo || x > hi) warnings.push(k); return Math.max(lo, Math.min(hi, x)); };
+    const a = {
+      years: Math.round(cl('years', raw && raw.years, 1, 30)), rev1: cl('rev1', raw && raw.rev1, 0, 1e12),
+      growth: cl('growth', raw && raw.growth, -90, 200), varPct: cl('varPct', raw && raw.varPct, 0, 200),
+      fixed: cl('fixed', raw && raw.fixed, 0, 1e12), infl: cl('infl', raw && raw.infl, -50, 100),
+      capex: cl('capex', raw && raw.capex, 0, 1e12), depYears: cl('depYears', raw && raw.depYears, 1, 50),
+      salvagePct: cl('salvagePct', raw && raw.salvagePct, 0, 100), wcPct: cl('wcPct', raw && raw.wcPct, 0, 100),
+      tax: cl('tax', raw && raw.tax, 0, 100), disc: cl('disc', raw && raw.disc, 0, 200),
+      ramp1: cl('ramp1', raw && raw.ramp1, 0, 100), interest: cl('interest', raw && raw.interest, 0, 1e12)
+    };
+    const yrs = a.years;
+    let rev = a.rev1, fixed = a.fixed, wcPrev = 0; const capex = a.capex;
+    const depBase = capex * (1 - a.salvagePct / 100); const depAnnual = depBase / a.depYears; let depCum = 0;
+    const cf = [-capex]; const rowsOut = [];
+    let cum = -capex, dcum = -capex, payback = capex === 0 ? 0 : null, dpayback = capex === 0 ? 0 : null;
     rowsOut.push({ y: 0, rev: 0, var: 0, fixed: 0, ebitda: 0, dep: 0, ebit: 0, tax: 0, wc: 0, capex: -capex, fcf: -capex, cum: -capex, disc: -capex, dcum: -capex });
     for (let y = 1; y <= yrs; y++) {
       if (y > 1) { rev *= 1 + a.growth / 100; fixed *= 1 + a.infl / 100; }
       const ramp = y === 1 ? (a.ramp1 / 100) : 1; const r = rev * ramp;
-      const v = r * a.varPct / 100, f = fixed; const ebitda = r - v - f; const dep = y <= a.depYears ? depAnnual : 0; const ebit = ebitda - dep;
+      const v = r * a.varPct / 100, f = fixed; const ebitda = r - v - f;
+      const dep = Math.max(0, Math.min(depAnnual, depBase - depCum)); depCum += dep; // prorated final year, never exceeds depreciable base
+      const ebit = ebitda - dep;
       const tax = Math.max(0, ebit) * a.tax / 100; const wc = r * a.wcPct / 100; const dwc = wc - wcPrev; wcPrev = wc;
       let fcf = ebitda - tax - dwc; if (y === yrs) fcf += capex * a.salvagePct / 100 + wc;
       const prevCum = cum; cum += fcf; const d = fcf / Math.pow(1 + a.disc / 100, y); const prevD = dcum; dcum += d;
-      if (payback === null && cum >= 0) payback = y - 1 + (-prevCum) / fcf; if (dpayback === null && dcum >= 0) dpayback = y - 1 + (-prevD) / d;
+      if (payback === null && cum >= 0 && fcf > 0) payback = y - 1 + (-prevCum) / fcf; if (dpayback === null && dcum >= 0 && d > 0) dpayback = y - 1 + (-prevD) / d;
       cf.push(fcf); rowsOut.push({ y, rev: r, var: v, fixed: f, ebitda, dep, ebit, tax, wc: -dwc, capex: 0, fcf, cum, disc: d, dcum });
     }
     const npv = cf.reduce((s, c, i) => s + c / Math.pow(1 + a.disc / 100, i), 0);
     const pv = npv + capex; const rr = irr(cf);
     const mirr = (() => { const rate = a.disc / 100; let fv = 0, pvn = 0; cf.forEach((c, i) => { if (c > 0) fv += c * Math.pow(1 + rate, yrs - i); else pvn += -c / Math.pow(1 + rate, i); }); return pvn > 0 && fv > 0 ? Math.pow(fv / pvn, 1 / yrs) - 1 : null; })();
-    const y1 = rowsOut[Math.min(2, yrs)] || rowsOut[1]; const cm = 1 - a.varPct / 100; const be = cm > 0 ? (a.fixed + depAnnual + (+a.interest || 0)) / cm : null; // break-even includes depreciation and interest, like the full feasibility study
+    const cm = 1 - a.varPct / 100; const be = cm > 0 ? (a.fixed + depAnnual + a.interest) / cm : null; // break-even revenue at full run-rate, incl. depreciation and interest
+    if (cm <= 0) warnings.push('breakEven');
     const totalProfit = rowsOut.reduce((s, r) => s + r.ebit - r.tax, 0);
-    return { rows: rowsOut, npv, irr: rr, mirr, pi: capex ? pv / capex : null, payback, dpayback, breakEvenRev: be, marginOfSafety: be && a.rev1 ? (a.rev1 - be) / a.rev1 * 100 : null, roi: capex ? totalProfit / capex / yrs * 100 : null, cf, capex, verdict: npv > 0 && (rr === null || rr * 100 > a.disc) };
+    const signChanges = cf.filter(c => c !== 0).reduce((n, c, i, arr) => n + (i && Math.sign(c) !== Math.sign(arr[i - 1]) ? 1 : 0), 0);
+    return { rows: rowsOut, npv, irr: rr, mirr, pi: capex > 0 ? pv / capex : null, payback, dpayback, breakEvenRev: be, breakEvenPct: be !== null && a.rev1 > 0 ? be / a.rev1 * 100 : null, marginOfSafety: be !== null && a.rev1 > 0 ? (a.rev1 - be) / a.rev1 * 100 : null, roi: capex > 0 ? totalProfit / capex / yrs * 100 : null, cf, capex, inputs: a, warnings, signChanges, verdict: npv > 0 && (rr === null || rr * 100 > a.disc) };
   }
 
 
