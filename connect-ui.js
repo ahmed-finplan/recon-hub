@@ -77,9 +77,21 @@
     const r = await gf(base + t.path + '?date_from=' + (year ? year + '-01-01' : (t.id === 'isr' ? y0 : '2000-01-01')) + '&date_to=' + (year && String(year) !== today.slice(0, 4) ? year + '-12-31' : today) + '&accounts_display=display_accounts_with_transactions', hdr);
     if (!r.ok) { log(t.en + ': HTTP ' + r.status + (r.status === 403 || r.status === 404 ? T(' (غير متاح لهذا المفتاح أو الحساب)', ' (not available for this key or account)') : '')); return null; }
     const j = await r.json(), d = j.data || j, out = [];
-    const walk = (g, a, lvl) => { out.push({ 'القسم': g.title || g.key, 'الكود': a.code || '', 'الاسم': a.name || '', 'المستوى': a.level === null || a.level === undefined ? lvl : a.level, 'القيمة': a.value === undefined ? '' : a.value, 'سنة التقرير': year || '' }); (a.children || []).forEach(c => walk(g, c, lvl + 1)); };
-    (d.groups || []).forEach(g => { (g.accounts || []).forEach(a => walk(g, a, 0)); out.push({ 'القسم': g.title || g.key, 'الكود': '', 'الاسم': g.total_title || 'الإجمالي', 'المستوى': 0, 'القيمة': g.total === undefined ? '' : (g.total && g.total.value !== undefined ? g.total.value : g.total) }); });
-    if (d.net_total) out.push({ 'القسم': '', 'الكود': '', 'الاسم': d.net_total.title || 'الصافي', 'المستوى': 0, 'القيمة': d.net_total.value });
+    // Daftra report value shapes vary: value may be a number, {value}, {balance},
+    // or only debit/credit fields exist (value present but 0). Extract robustly;
+    // credit-nature codes 2/3/4 are positive as credit-debit, others debit-credit.
+    const num = v => { if (v === null || v === undefined || v === '') return NaN; if (typeof v === 'object') { for (const k of ['value', 'balance', 'amount', 'total', 'net', 'closing_balance', 'closing']) if (v[k] !== undefined) { const n = num(v[k]); if (!isNaN(n)) return n; } return NaN; } const n = +String(v).replace(/[,\s]/g, ''); return isNaN(n) ? NaN : n; };
+    const valOf = (a, g) => { let v = NaN; for (const k of ['value', 'balance', 'amount', 'total_value', 'total', 'net', 'closing_balance', 'closing', 'balance_value']) { if (a[k] !== undefined) { v = num(a[k]); if (!isNaN(v) && v !== 0) break; } }
+      const dr = num(a.debit !== undefined ? a.debit : a.debit_balance), cr = num(a.credit !== undefined ? a.credit : a.credit_balance);
+      if ((isNaN(v) || v === 0) && (!isNaN(dr) || !isNaN(cr))) { const code = String(a.code || a.account_code || ''); const creditNature = /^[234]/.test(code) || /خصوم|التزامات|حقوق|إيراد|liab|equity|revenue|income/i.test(String((g && (g.title || g.key)) || '')); v = creditNature ? (cr || 0) - (dr || 0) : (dr || 0) - (cr || 0); }
+      return isNaN(v) ? '' : v; };
+    const kids = a => a.children || a.items || a.sub_accounts || a.accounts || a.rows || [];
+    const walk = (g, a, lvl) => { out.push({ 'القسم': g.title || g.name || g.key || '', 'الكود': a.code || a.account_code || '', 'الاسم': a.name || a.account_name || a.title || '', 'المستوى': a.level === null || a.level === undefined ? lvl : a.level, 'القيمة': valOf(a, g), 'مدين': num(a.debit) || '', 'دائن': num(a.credit) || '', 'سنة التقرير': year || '' }); kids(a).forEach(c => walk(g, c, lvl + 1)); };
+    const groups = d.groups || d.sections || d.data_groups || (Array.isArray(d.rows) ? [{ title: '', accounts: d.rows }] : []) || [];
+    groups.forEach(g => { (g.accounts || g.items || g.rows || g.children || []).forEach(a => walk(g, a, 0)); const tv = valOf({ value: g.total !== undefined ? g.total : (g.total_value !== undefined ? g.total_value : g.totals) }, g); out.push({ 'القسم': g.title || g.name || g.key || '', 'الكود': '', 'الاسم': g.total_title || g.total_name || ('إجمالي ' + (g.title || g.name || '')), 'المستوى': 0, 'القيمة': tv, 'سنة التقرير': year || '' }); });
+    const nt = d.net_total || d.net || d.grand_total;
+    if (nt !== undefined && nt !== null) out.push({ 'القسم': '', 'الكود': '', 'الاسم': (nt && nt.title) || 'الصافي', 'المستوى': 0, 'القيمة': valOf(isObj(nt) ? nt : { value: nt }, null), 'سنة التقرير': year || '' });
+    if (out.length && !out.some(x => Math.abs(+x['القيمة'] || 0) > 0.5)) log(t.en + (year ? ' ' + year : '') + ': ' + T('كل القيم صفر في رد دفترة (شكل الرد مختلف أو سنة قبل بداية النشاط)؛ المقارنة ستستخدم ميزان المراجعة بدلًا منه.', 'all values zero in the Daftra response (different shape or a pre-trading year); comparison will use the trial balance instead.'));
     return out;
   }
   window.__CONNSET = (sub, host, key) => { ST.sub = sub || ''; if (host) ST.host = host; ST._key = key || ''; };

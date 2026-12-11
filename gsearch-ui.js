@@ -17,7 +17,7 @@
     Object.keys(en2).forEach(k => { const d = en2[k][0]; items.push({ type: 'entry', key: k, label: k + ' · ' + d.date + ' · ' + d.ds, lines: en2[k], n: norm(k + ' ' + d.ds + ' ' + d.date) }); });
     return IDX = items;
   }
-  const TOOLS = [['guide2','📊 التحليل المالي','Financial analysis التحليل المالي'],['notes','🔎 تقارير Audit — مراجعة القيود والملاحظات','Audit reports مراجعة القيود audit'],['full:owner','👑 تقرير صاحب رأس المال','Owner report صاحب رأس المال'],['full:acct','🧮 التقرير الشامل للمحاسب','Accountant comprehensive report المحاسب']];
+  const TOOLS = [['guide2','📊 التحليل المالي','Financial analysis التحليل المالي'],['notes','🔎 تقارير Audit — مراجعة القيود والملاحظات','Audit reports مراجعة القيود audit'],['full:owner','👑 تقرير صاحب رأس المال','Owner report صاحب رأس المال'],['full:acct','🧮 التقرير الشامل للمحاسب','Accountant comprehensive report المحاسب'],['cmp2','⚖️ تقارير المقارنات','Comparison reports مقارنات مقارنة ميزانية سنة بسنة Daftra']];
   const G = [['cust', 'العملاء', 'Customers'], ['sup', 'الموردون', 'Suppliers'], ['acct', 'الحسابات', 'Accounts'], ['proj', 'المشاريع / مراكز التكلفة', 'Projects / cost centers'], ['entry', 'القيود', 'Entries']];
   function mount() {
     if (document.getElementById('gsbar') || !document.getElementById('view')) return;

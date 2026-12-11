@@ -8,6 +8,7 @@
     ['notes', '🔎', 'تقارير Audit — مراجعة القيود والملاحظات', 'Audit reports — entry review & notes'],
     ['full:owner', '👑', 'تقرير صاحب رأس المال', 'Owner report'],
     ['full:acct', '🧮', 'التقرير الشامل للمحاسب', 'Accountant comprehensive report'],
+    ['cmp2', '⚖️', 'تقارير المقارنات (Daftra + سنة بسنة)', 'Comparison reports (Daftra + year by year)'],
     ['full', '📘', 'التقرير الشامل (قوائم + مشاريع + مصروفات + عهد + شركاء)', 'Comprehensive report (statements + projects + expenses + custodies + partners)'],
     ['expr', '🧾', 'تقرير المصروفات (ملوّن + لوحة)', 'Expenses report (colored + dashboard)'],
     ['notes', '🔎', 'تقرير الملاحظات (تكرارات مشتبه بها)', 'Review report (suspected repeats)'],
@@ -46,6 +47,62 @@
   const hd = document.querySelector('header'); if (hd) hd.appendChild(sb0); document.body.appendChild(pan);
   sb0.onclick = () => { const o = pan.classList.toggle('open'); if (o) { const i = document.getElementById('gs'); if (i) i.focus(); } };
   const mt = setInterval(() => { const b = document.getElementById('gsbar'); if (b) { pan.appendChild(b); clearInterval(mt); } }, 150);
+
+  // ---- تقارير المقارنات: Daftra comparison + balance sheet / income year by year (1/2/3 years)
+  window.__CMP = window.__CMP || { n: 3 };
+  const cmpNum = v => { const n = +String(v === null || v === undefined ? '' : v).replace(/[,\s]/g, ''); return isNaN(n) ? 0 : n; };
+  const cmpNorm = c => String(c || '').trim().replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
+  function cmpBuild(ds, nYears) {
+    ds = ds || [];
+    const tbFiles = ds.filter(d => /trial-balance/i.test(d.name || ''));
+    const byYear = {};
+    tbFiles.forEach(d => { const yr = (d.name.match(/-(20\d\d)\.csv$/i) || [])[1]; if (!yr) return; const hx = res => d.headers.findIndex(h => res.some(re => re.test(String(h).trim())));
+      const iC = hx([/^الكود$/, /^كود الحساب$/]), iN = hx([/^الاسم$/, /^اسم الحساب$/]), iDr = hx([/^ختامي مدين$/, /^مدين$/]), iCr = hx([/^ختامي دائن$/, /^دائن$/]), iMDr = hx([/^حركة مدين$/, /^مدين الفترة$/]), iMCr = hx([/^حركة دائن$/, /^دائن الفترة$/]);
+      if (iC < 0 || iDr < 0) return;
+      const raw = d.rows.map(r => ({ code: cmpNorm(r[iC]), name: String(iN >= 0 ? r[iN] || '' : ''), dr: cmpNum(r[iDr]), cr: iCr >= 0 ? cmpNum(r[iCr]) : 0, mdr: iMDr >= 0 ? cmpNum(r[iMDr]) : 0, mcr: iMCr >= 0 ? cmpNum(r[iMCr]) : 0, hasMv: iMDr >= 0 })).filter(r => r.code);
+      const codes = raw.map(r => r.code); byYear[yr] = raw.filter(r => !codes.some(c => c !== r.code && c.startsWith(r.code))); });
+    let years = Object.keys(byYear).sort();
+    if (!years.length) return { years: [], bs: [], is: [] };
+    years = years.slice(-Math.max(1, Math.min(3, nYears || 3)));
+    const val = (r, mv) => { if (!r) return 0; const dr = mv && r.hasMv ? r.mdr : r.dr, cr = mv && r.hasMv ? r.mcr : r.cr; return /^[234]/.test(r.code) ? cr - dr : dr - cr; };
+    const mk = (defs, mv) => defs.map(([g, title]) => {
+      const acc = {};
+      years.forEach(y => (byYear[y] || []).filter(r => r.code[0] === g).forEach(r => { (acc[r.code] = acc[r.code] || { code: r.code, name: r.name, vals: {} }).vals[y] = val(r, mv); if (r.name) acc[r.code].name = r.name; }));
+      const rows = Object.values(acc).sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }));
+      const totals = {}; years.forEach(y => totals[y] = rows.reduce((a, r) => a + (r.vals[y] || 0), 0));
+      return { g, title, rows, totals };
+    });
+    return { years, bs: mk([['1', 'الأصول'], ['2', 'الخصوم'], ['3', 'حقوق الملكية']], false), is: mk([['4', 'الإيرادات'], ['5', 'المصروفات'], ['6', 'مصروفات أخرى']], true) };
+  }
+  window.__CMPBUILD = cmpBuild;
+  function cmpTable(title, groups, years) {
+    const fmt = window.__H.fmt, esc2 = window.__H.esc, curY = String(new Date().getFullYear());
+    const yLbl = y => y + (y === curY ? ' حتى تاريخه' : '');
+    const diffOf = vals => { if (years.length < 2) return { d: null, p: null, txt: 'سنة واحدة: لا مقارنة' }; const a = vals[years[years.length - 2]] || 0, b = vals[years[years.length - 1]] || 0, d = b - a; const p = a ? d / Math.abs(a) * 100 : null;
+      const txt = Math.abs(d) < 0.5 ? 'ثابت تقريبًا' : (d > 0 ? 'زاد ' : 'نقص ') + fmt(Math.abs(d)) + (p === null ? ' (من صفر)' : ' (' + Math.abs(p).toFixed(1) + '٪)'); return { d, p, txt }; };
+    let h = '<div class="card"><h3>' + title + '</h3><div style="overflow:auto"><table class="t"><thead><tr><th>البند</th>' + years.map(y => '<th>' + yLbl(y) + '</th>').join('') + (years.length > 1 ? '<th>الفرق</th><th>نسبة التغير</th><th>التفسير</th>' : '<th>التفسير</th>') + '</tr></thead><tbody>';
+    groups.forEach(gr => {
+      h += '<tr class="hd"><td colspan="' + (years.length + 4) + '">' + gr.title + '</td></tr>';
+      gr.rows.forEach(r => { const df = diffOf(r.vals); h += '<tr><td>' + esc2(r.code + ' ' + r.name) + '</td>' + years.map(y => '<td class="n">' + fmt(r.vals[y] || 0) + '</td>').join('') + (years.length > 1 ? '<td class="n">' + fmt(df.d) + '</td><td class="n">' + (df.p === null ? '—' : df.p.toFixed(1) + '٪') + '</td>' : '') + '<td>' + df.txt + '</td></tr>'; });
+      const df = diffOf(gr.totals);
+      h += '<tr class="tot big"><td>إجمالي ' + gr.title + '</td>' + years.map(y => '<td class="n">' + fmt(gr.totals[y] || 0) + '</td>').join('') + (years.length > 1 ? '<td class="n">' + fmt(df.d) + '</td><td class="n">' + (df.p === null ? '—' : df.p.toFixed(1) + '٪') + '</td>' : '') + '<td>' + df.txt + '</td></tr>';
+    });
+    return h + '</tbody></table></div></div>';
+  }
+  E.views.cmp2 = () => {
+    const n = window.__CMP.n || 3, D = cmpBuild((window.__H.S && window.__H.S.ds) || [], n);
+    let h = '<div class="card"><h3>⚖️ تقارير المقارنات</h3><div class="hint">مقارنة مع تقرير Daftra، وميزانية وقائمة دخل سنة بسنة من ميزان مراجعة السنين السابقة. اختر عدد السنين:</div>' +
+      '<div class="row" style="margin:10px 0">' + [[1, 'سنة واحدة'], [2, 'سنتين'], [3, '3 سنين']].map(x => '<button class="btn' + (n === x[0] ? ' big' : '') + '" data-cmpn="' + x[0] + '"' + (n === x[0] ? ' style="background:#b45309;color:#fff;font-weight:800"' : '') + '>' + x[1] + '</button>').join(' ') + '</div>' +
+      '<div class="row"><button class="btn" data-go="acct:cls">⚖️ مقارنة مع تقرير Daftra (ميزانية وقائمة دخل سطرًا بسطر)</button> <button class="btn" data-go="guide2">📊 مقارنة 2025 و2026 في التحليل المالي</button> <button class="btn" data-go="tbc">⚖️ مقارنة ميزان دفترة بالقيود</button></div></div>';
+    if (!D.years.length) return h + '<div class="card">لا توجد موازين سنين سابقة محمّلة بعد. اسحب من دفترة مع اختيار سنين الميزان (2024 و2025 والسنة الحالية) وستظهر الميزانية وقائمة الدخل سنة بسنة هنا.</div>';
+    h += '<div class="hint">السنين المعروضة: ' + D.years.join(' · ') + ' (الأخيرة حتى تاريخه). دوس على أي بند في مقارنة Daftra لتشوف قيوده.</div>';
+    h += cmpTable('الميزانية سنة بسنة (أرصدة ختامية كل سنة)', D.bs, D.years);
+    h += cmpTable('قائمة الدخل سنة بسنة (حركة كل سنة)', D.is, D.years);
+    return h;
+  };
+  E.binds.cmp2 = () => { bindGo(); document.querySelectorAll('[data-cmpn]').forEach(b => b.onclick = () => { window.__CMP.n = +b.dataset.cmpn; window.__render(); }); };
+
+  E.tabs.push(['cmp2', '⚖️ تقارير المقارنات']);
   E.tabs.push(['reports', T('📑 التقارير', '📑 Reports')]);
   const sv = E.views.settings, sb = E.binds.settings;
   E.views.settings = () => '<div class="card"><h3>' + T('⚙ الإعدادات والربط', '⚙ Settings & connections') + '</h3><p class="muted">' + T('الربط مع دفترة، مفاتيح المساعد الذكي، Power BI وباقي الأدوات.', 'Daftra connection, AI assistant keys, Power BI and other tools.') + '</p>' + grid(SET) + '</div>' + (sv ? sv() : '');
@@ -55,6 +112,7 @@
     ['notes', '🔎 تقارير Audit — مراجعة القيود والملاحظات', '🔎 Audit reports — entry review & notes'],
     ['full:owner', '👑 تقرير صاحب رأس المال', '👑 Owner report'],
     ['full:acct', '🧮 التقرير الشامل للمحاسب', '🧮 Accountant comprehensive report'],
+    ['cmp2', '⚖️ تقارير المقارنات', '⚖️ Comparison reports'],
     ['ai', '🤖 المساعد الذكي', '🤖 AI assistant'],
     ['#', 'المالية', 'Financial'],
     ['pindb', '📊 لوحة التحكم', '📊 Dashboard'],

@@ -187,27 +187,88 @@
   const ONC = /استثمار|شهرة|غير ملموس|وديعة|ودائع|تأمينات مستردة|مصروفات مؤجلة|تأسيس|طويلة الأجل|برمجيات|علامة تجارية/;
   function dnum(v) { const t = String(v).replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[,\s\u066c]/g, '').replace(/\u066b/g, '.'); return t === '' ? NaN : +t; }
 
-  function dafSet(re) { const ds = (H().S.ds || []).find(d => re.test(d.name || '')); if (!ds) return null; const hx = k => ds.headers.findIndex(h => String(h).trim() === k); const iS = hx('القسم'), iC = hx('الكود'), iN = hx('الاسم'), iL = hx('المستوى'), iV = hx('القيمة'); if (iV < 0 || iN < 0) return null; return ds.rows.map(r => ({ sec: String(r[iS] || ''), code: String(r[iC] || '').trim(), name: String(r[iN] || ''), lvl: +r[iL] || 0, v: dnum(r[iV]) })); }
+  const normCode = c => String(c === null || c === undefined ? '' : c).replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).trim().replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
+  function parseRepDs(ds) {
+    if (!ds || !ds.headers) return null;
+    const hx = res => ds.headers.findIndex(h => res.some(re => re.test(String(h).trim())));
+    const iS = hx([/^القسم$/, /section|group/i]), iC = hx([/^الكود$/, /^كود الحساب$/, /^code$/i, /account_?code/i]), iN = hx([/^الاسم$/, /^اسم الحساب$/, /^name$/i, /account_?name/i]), iL = hx([/^المستوى$/, /^level$/i]);
+    const iV = hx([/^القيمة$/, /^المبلغ$/, /^الرصيد$/, /^value$/i, /^amount$/i, /^balance$/i, /^total$/i, /القيمة|المبلغ/]);
+    const iDr = hx([/^مدين$/, /^debit$/i]), iCr = hx([/^دائن$/, /^credit$/i]);
+    if (iN < 0 || (iV < 0 && iDr < 0 && iCr < 0)) return null;
+    const rows = ds.rows.map(r => {
+      const code = normCode(iC >= 0 ? r[iC] : '');
+      let v = iV >= 0 ? dnum(r[iV]) : NaN;
+      const dr = iDr >= 0 ? dnum(r[iDr]) || 0 : 0, cr = iCr >= 0 ? dnum(r[iCr]) || 0 : 0;
+      if ((isNaN(v) || v === 0) && (dr || cr)) v = /^[234]/.test(code) ? cr - dr : dr - cr; // credit-nature codes 2/3/4 positive
+      return { sec: iS >= 0 ? String(r[iS] || '') : '', code, name: String(r[iN] || ''), lvl: iL >= 0 ? (+r[iL] || 0) : 0, v };
+    }).filter(r => r.name || r.code);
+    const nz = rows.reduce((a, r) => a + (isNaN(r.v) ? 0 : Math.abs(r.v)), 0);
+    return { rows, nz, name: ds.name };
+  }
+  function dafSet(re) {
+    // BUG FIX: yearly files (daftra-bsr-2024.csv) restored from IndexedDB sort BEFORE the
+    // cumulative daftra-bsr.csv, and a pre-trading year is all zeros -> comparison showed
+    // Daftra 0.00 everywhere. Prefer the cumulative file, then latest year, then most non-zero.
+    const cands = (H().S.ds || []).filter(d => re.test(d.name || '')).map(ds => ({ ds, p: parseRepDs(ds) })).filter(x => x.p && x.p.rows.length);
+    if (!cands.length) return null;
+    const score = x => { const n = x.ds.name || ''; const yr = +(n.match(/-(20\d\d)\.csv$/i) || [0, 0])[1]; const cum = /daftra-(bsr|isr)\.csv$/i.test(n) ? 1 : 0; return [x.p.nz > 0.5 ? 1 : 0, cum, yr, x.p.nz]; };
+    cands.sort((a, b) => { const sa = score(a), sb = score(b); for (let i = 0; i < sa.length; i++) if (sa[i] !== sb[i]) return sb[i] - sa[i]; return 0; });
+    const best = cands[0];
+    if (best.p.nz <= 0.5) return { rows: [], nz: 0, name: best.ds.name, empty: true };
+    best.p.rows.srcName = best.ds.name; return best.p.rows;
+  }
+  function trialFallback() {
+    // Comparison source when BSR/ISR are empty/unparsed: the Daftra trial balance itself
+    // (cumulative preferred, else latest year). Never show a fake all-zero comparison.
+    const all = (H().S.ds || []).filter(d => /trial-balance/i.test(d.name || ''));
+    if (!all.length) return null;
+    const ds = all.find(d => /daftra-trial-balance\.csv$/i.test(d.name)) || all.slice().sort((a, b) => ((b.name.match(/20\d\d/) || [0])[0]) - ((a.name.match(/20\d\d/) || [0])[0]))[0];
+    const hx = res => ds.headers.findIndex(h => res.some(re => re.test(String(h).trim())));
+    const iC = hx([/^الكود$/, /^كود الحساب$/, /^code$/i]), iN = hx([/^الاسم$/, /^اسم الحساب$/, /^name$/i]);
+    const iDr = hx([/^ختامي مدين$/, /^مدين$/]), iCr = hx([/^ختامي دائن$/, /^دائن$/]);
+    const iMDr = hx([/^حركة مدين$/, /^مدين الفترة$/]), iMCr = hx([/^حركة دائن$/, /^دائن الفترة$/]);
+    if (iC < 0 || iDr < 0) return null;
+    const raw = ds.rows.map(r => ({ code: normCode(r[iC]), name: String(iN >= 0 ? r[iN] || '' : ''), dr: dnum(r[iDr]) || 0, cr: iCr >= 0 ? dnum(r[iCr]) || 0 : 0, mdr: iMDr >= 0 ? dnum(r[iMDr]) || 0 : 0, mcr: iMCr >= 0 ? dnum(r[iMCr]) || 0 : 0 })).filter(r => r.code);
+    // leaves only: drop a code that is a strict prefix of another code
+    const codes = raw.map(r => r.code);
+    const leaves = raw.filter(r => !codes.some(c => c !== r.code && c.startsWith(r.code)));
+    const val = (r, mv) => { const dr = mv ? r.mdr : r.dr, cr = mv ? r.mcr : r.cr; return /^[234]/.test(r.code) ? cr - dr : dr - cr; };
+    const bsRows = [], isRows = [];
+    leaves.forEach(r => { const g = r.code[0]; if ('123'.includes(g)) bsRows.push({ sec: g === '1' ? 'الأصول' : g === '2' ? 'الخصوم' : 'حقوق الملكية', code: r.code, name: r.name, lvl: 1, v: val(r, false) }); else if ('456'.includes(g)) isRows.push({ sec: g === '4' ? 'الإيرادات' : 'المصروفات', code: r.code, name: r.name, lvl: 1, v: val(r, iMDr >= 0) }); });
+    const sum = (rows, sec) => rows.filter(r => r.sec === sec).reduce((a, r) => a + r.v, 0);
+    bsRows.push({ sec: 'الأصول', code: '', name: 'إجمالي الأصول', lvl: 0, v: sum(bsRows, 'الأصول') }, { sec: 'الخصوم', code: '', name: 'إجمالي الخصوم', lvl: 0, v: sum(bsRows, 'الخصوم') }, { sec: 'حقوق الملكية', code: '', name: 'إجمالي حقوق الملكية', lvl: 0, v: sum(bsRows, 'حقوق الملكية') });
+    const rev = sum(isRows, 'الإيرادات'), exp = sum(isRows, 'المصروفات');
+    isRows.push({ sec: 'الإيرادات', code: '', name: 'إجمالي الإيرادات', lvl: 0, v: rev }, { sec: '', code: '', name: 'صافي الربح (الخسارة)', lvl: 0, v: rev - exp });
+    const nz = bsRows.concat(isRows).reduce((a, r) => a + Math.abs(r.v), 0);
+    if (nz <= 0.5) return null;
+    bsRows.srcName = ds.name; isRows.srcName = ds.name;
+    return { bs: bsRows, is: isRows, name: ds.name };
+  }
   function autoCompare(F, b) {
-    const out = { tot: {}, html: '', has: false }, bs = dafSet(/daftra-bsr/i), is = dafSet(/daftra-isr/i);
-    if (!bs && !is) return out;
-    out.has = true;
+    const out = { tot: {}, html: '', has: false, unavail: {} };
+    let bs = dafSet(/daftra-bsr/i), is = dafSet(/daftra-isr/i);
+    const bsEmpty = !bs || bs.empty || !bs.length, isEmpty = !is || is.empty || !is.length;
+    if (bsEmpty || isEmpty) { const tb = trialFallback(); if (tb) { if (bsEmpty) { bs = tb.bs; out.srcBs = 'ميزان المراجعة (' + tb.name + ') لأن ملف الميزانية من دفترة فارغ/غير مقروء'; } if (isEmpty) { is = tb.is; out.srcIs = 'ميزان المراجعة (' + tb.name + ') لأن ملف قائمة الدخل من دفترة فارغ/غير مقروء'; } } }
+    if ((!bs || !bs.length) && (!is || !is.length)) { out.unavail.all = 'غير متاح: ملفات الميزانية وقائمة الدخل من دفترة فارغة أو غير مقروءة، ولا يوجد ميزان مراجعة محمّل للمقارنة منه. اسحب من دفترة تاني أو ارفع ميزان المراجعة.'; return out; }
+    if (!bs || !bs.length) { out.unavail.bs = 'غير متاح من ملف الميزانية (daftra-bsr): فارغ أو غير مقروء، ولا ميزان مراجعة بديل.'; bs = null; }
+    if (!is || !is.length) { out.unavail.is = 'غير متاح من ملف قائمة الدخل (daftra-isr): فارغ أو غير مقروء، ولا ميزان مراجعة بديل.'; is = null; }
+    out.has = true; out.srcBs = out.srcBs || (bs && bs.srcName) || ''; out.srcIs = out.srcIs || (is && is.srcName) || '';
     const totals = rows => rows ? rows.filter(r => !r.code && !isNaN(r.v)) : [];
-    const pick = (rows, re, not) => { const r = totals(rows).find(x => re.test(x.sec + ' ' + x.name) && !(not && not.test(x.sec + ' ' + x.name))); return r ? { label: (r.sec && r.sec !== r.name ? r.sec + ' / ' : '') + r.name, val: r.v } : null; };
+    const pick = (rows, re, not) => { const c = totals(rows).filter(x => re.test(x.sec + ' ' + x.name) && !(not && not.test(x.sec + ' ' + x.name))); if (!c.length) return null; c.sort((a, b2) => (/إجمالي|اجمالي|total/i.test(b2.name) - /إجمالي|اجمالي|total/i.test(a.name)) || Math.abs(b2.v) - Math.abs(a.v)); const r = c[0]; return { label: (r.sec && r.sec !== r.name ? r.sec + ' / ' : '') + r.name, val: r.v }; };
     if (bs) { const a = pick(bs, /أصول|الاصول|assets/i, /خصوم|حقوق|liab|equity/i), l = pick(bs, /خصوم|التزامات|liab/i, /حقوق الملكية|equity/i), e = pick(bs, /حقوق|equity/i, /خصوم وحقوق|liabilities and|مجموع الخصوم/i); if (a) out.tot.assets = a; if (l) out.tot.liab = l; if (e) out.tot.equity = e; }
     if (is) { const n = pick(is, /صافي|net/i), r = pick(is, /إجمالي الإيرادات|اجمالي الايرادات|total (revenue|income)|^.*الإيرادات|revenue|income/i, /صافي|net|مصروف|expense/i); if (n) out.tot.net = n; if (r) out.tot.rev = r; }
     if (out.tot.equity && out.tot.net) { const oE = R2((b.equity.total || 0) + F.net), e0 = out.tot.equity.val, adj = R2(e0 + out.tot.net.val); if (Math.abs(adj - oE) < Math.abs(e0 - oE)) out.tot.equity = { label: out.tot.equity.label + ' + صافي الربح (Daftra يعرض حقوق الملكية قبل ربح الفترة، فجمعتهما لتتساوى المقارنة)', val: adj }; }
-    const ours = {}; const add = (t, grp) => (t.items || []).forEach(i => { if (i.code) ours[String(i.code)] = { n: i.name, v: i.v, g: grp }; });
+    const ours = {}; const add = (t, grp) => (t.items || []).forEach(i => { if (i.code) ours[normCode(i.code)] = { n: i.name, v: i.v, g: grp }; });
     add(b.assetsFixed, 'أصول'); add(b.assetsCurrent, 'أصول'); add(b.liabCurrent, 'خصوم'); add(b.liabLong, 'خصوم'); add(b.equity, 'حقوق ملكية'); add(F.items.rev, 'إيرادات'); add(F.items.cogs, 'تكلفة'); add(F.items.exp, 'مصروفات');
-    if (ST.built && ST.built.merged) ST.built.merged.t.rows.forEach(r => { if (r.reclass && r.posting && Math.abs(r.net) > 0.005) ours[String(r['كود الحساب'])] = { n: r['اسم الحساب'], v: -r.net, g: 'إيرادات' }; });
+    if (ST.built && ST.built.merged) ST.built.merged.t.rows.forEach(r => { if (r.reclass && r.posting && Math.abs(r.net) > 0.005) ours[normCode(r['كود الحساب'])] = { n: r['اسم الحساب'], v: -r.net, g: 'إيرادات' }; });
     const leaves = rows => rows ? rows.filter((r, i) => r.code && !isNaN(r.v) && !(rows[i + 1] && rows[i + 1].code && rows[i + 1].lvl > r.lvl)) : [];
-    const dl = {}; leaves(bs).forEach(r => { r.src = 'bs'; dl[r.code] = r; }); leaves(is).forEach(r => { r.src = 'is'; dl[r.code] = r; });
+    const dl = {}; leaves(bs).forEach(r => { r.src = 'bs'; dl[normCode(r.code)] = r; }); leaves(is).forEach(r => { r.src = 'is'; dl[normCode(r.code)] = r; });
     const sideOf = g => (g === 'أصول' || g === 'خصوم' || g === 'حقوق ملكية') ? 'bs' : 'is'; const clsRows = [];
     const codes = Object.keys(dl), rowsH = []; let same = 0, diff = 0, signOnly = 0, onlyD = 0, onlyO = 0;
     codes.forEach(c => { const d = dl[c], o = ours[c]; if (!o) { if (Math.abs(d.v) >= 0.5) { onlyD++; rowsH.push(['فقط في Daftra', c, d.name, '', d.v, '', 'الحساب غير موجود في بنائنا (قد يكون بتصنيف مختلف)']); } return; } const df = R2(o.v - d.v); if (sideOf(o.g) !== d.src && Math.abs(o.v) >= 0.5) { diff++; const dsec = d.sec || (d.src === 'bs' ? 'الميزانية' : 'قائمة الدخل'); clsRows.push([c, o.n, o.g, dsec, o.v]); rowsH.push(['تصنيف مختلف', c, o.n, o.v, d.v, df, 'Daftra يعرضه في «' + dsec + '» ونحن صنفناه «' + o.g + '»']); } else if (Math.abs(df) < 1) same++; else if (Math.abs(o.v + d.v) < 1) { signOnly++; rowsH.push(['اختلاف إشارة', c, o.n, o.v, d.v, df, 'نفس الرقم بإشارة معاكسة (مدين/دائن)']); } else { diff++; rowsH.push(['فرق', c, o.n, o.v, d.v, df, 'راجع الفترة أو التصنيف']); } });
     Object.keys(ours).forEach(c => { if (!dl[c] && Math.abs(ours[c].v) >= 0.5) { onlyO++; rowsH.push(['فقط عندنا', c, ours[c].n, ours[c].v, '', '', 'غير ظاهر في تقرير Daftra (قد يكون بفترة مختلفة)']); } });
     const key = { 'تصنيف مختلف': -1, 'فرق': 0, 'اختلاف إشارة': 1, 'فقط عندنا': 2, 'فقط في Daftra': 3 }; rowsH.sort((a, b2) => key[a[0]] - key[b2[0]] || Math.abs(b2[5] || b2[4] || 0) - Math.abs(a[5] || a[4] || 0));
-    out.html = '<div class="card"><h3>المقارنة التلقائية سطرًا بسطر (حسابات الميزانية وقائمة الدخل)</h3><div class="hint">مقارنة بين تقارير Daftra المحمّلة (' + (bs ? 'الميزانية' : '') + (bs && is ? ' + ' : '') + (is ? 'قائمة الدخل' : '') + ') وما بنته الأداة من ميزان المراجعة، حسب كود الحساب. <b>مطابق: ' + same + ' · فرق: ' + diff + ' · إشارة معاكسة: ' + signOnly + ' · فقط عندنا: ' + onlyO + ' · فقط في Daftra: ' + onlyD + '</b>. أسباب الفروق الشائعة: اختلاف تاريخ الفترة، أو التقرير يعرض الأرصدة مدمجة، أو اختلاف التصنيف.</div>' + (rowsH.filter(x => x[0] !== 'فقط عندنا').length ? tbl(['النوع', 'الكود', 'الحساب', 'حسب أداتنا', 'حسب Daftra', 'الفرق', 'ملاحظة'], rowsH.filter(x => x[0] !== 'فقط عندنا'), { num: [3, 4, 5], limit: 300 }) : '<div class="hint">✓ كل الحسابات متطابقة.</div>') + (onlyO ? '<details><summary>' + onlyO + ' حسابًا عندنا ولا تظهر كسطر في تقرير Daftra (غالبًا حسابات فرعية يجمعها Daftra في بند أعلى، وليست خطأ)</summary>' + tbl(['النوع', 'الكود', 'الحساب', 'حسب أداتنا', 'حسب Daftra', 'الفرق', 'ملاحظة'], rowsH.filter(x => x[0] === 'فقط عندنا'), { num: [3, 4, 5], limit: 300 }) + '</details>' : '') + '</div>';
+    out.html = '<div class="card"><h3>المقارنة التلقائية سطرًا بسطر (حسابات الميزانية وقائمة الدخل)</h3><div class="hint">مصدر المقارنة: ميزانية ← ' + esc(out.srcBs || 'غير متاح') + ' · قائمة دخل ← ' + esc(out.srcIs || 'غير متاح') + '. مقارنة بين تقارير Daftra المحمّلة (' + (bs ? 'الميزانية' : '') + (bs && is ? ' + ' : '') + (is ? 'قائمة الدخل' : '') + ') وما بنته الأداة من ميزان المراجعة، حسب كود الحساب. <b>مطابق: ' + same + ' · فرق: ' + diff + ' · إشارة معاكسة: ' + signOnly + ' · فقط عندنا: ' + onlyO + ' · فقط في Daftra: ' + onlyD + '</b>. أسباب الفروق الشائعة: اختلاف تاريخ الفترة، أو التقرير يعرض الأرصدة مدمجة، أو اختلاف التصنيف.</div>' + (rowsH.filter(x => x[0] !== 'فقط عندنا').length ? tbl(['النوع', 'الكود', 'الحساب', 'حسب أداتنا', 'حسب Daftra', 'الفرق', 'ملاحظة'], rowsH.filter(x => x[0] !== 'فقط عندنا'), { num: [3, 4, 5], limit: 300 }) : '<div class="hint">✓ كل الحسابات متطابقة.</div>') + (onlyO ? '<details><summary>' + onlyO + ' حسابًا عندنا ولا تظهر كسطر في تقرير Daftra (غالبًا حسابات فرعية يجمعها Daftra في بند أعلى، وليست خطأ)</summary>' + tbl(['النوع', 'الكود', 'الحساب', 'حسب أداتنا', 'حسب Daftra', 'الفرق', 'ملاحظة'], rowsH.filter(x => x[0] === 'فقط عندنا'), { num: [3, 4, 5], limit: 300 }) + '</details>' : '') + '</div>';
     out.cls = clsRows; const rc = (ST.built && ST.built.merged ? ST.built.merged.t.rows.filter(r => r.reclass && r.posting && Math.abs(r.net) > 0.005) : []); out.reclass = rc.length ? '<div class="card" style="border:2px solid #2563eb"><h3>سبب فرق سابق تم تصحيحه في تصنيف الأداة</h3>' + rc.map(r => '<div class="hint">• الحساب <b>' + esc(r['كود الحساب']) + ' ' + esc(r['اسم الحساب']) + '</b> (' + fmt(Math.abs(r.net)) + '): ' + esc(r.reclass) + '. كان يظهر عندنا ضمن الخصوم لأن كوده يبدأ بـ 2 وليس له مستوى في دليلك، فيرث المستوى السابق له. الآن يُحسب إيرادًا آخر.</div>').join('') + '</div>' : ''; out.cause = clsRows.length ? '<div class="card" style="border:2px solid #b91c1c"><h3>سبب الفرق</h3>' + clsRows.map(r => '<div class="hint">• الحساب <b>' + esc(r[0]) + ' ' + esc(r[1]) + '</b> بمبلغ ' + fmt(Math.abs(r[4])) + ': Daftra يعرضه في «' + esc(r[3]) + '» ونحن صنفناه «' + esc(r[2]) + '». هذا يفسّر فرق الخصوم والإيرادات وصافي الربح بنفس المبلغ.</div>').join('') + '</div>' : '';
     return out;
   }
@@ -221,7 +282,7 @@
     const BS = '<div class="fs"><table><thead><tr><th>الكود</th><th>البند</th><th>المبلغ</th></tr></thead><tbody>' + sec(fixed) + sec(onc) + '<tr class="tot"><td></td><td>إجمالي الأصول غير المتداولة</td><td class="n">' + fmt(R2(fixed.total + onc.total)) + '</td></tr>' + sec(ca) + '<tr class="tot big"><td></td><td>إجمالي الأصول</td><td class="n">' + fmt(tA) + '</td></tr>' + sec(cl) + sec(ncl) + '<tr class="tot"><td></td><td>إجمالي الخصوم</td><td class="n">' + fmt(tL) + '</td></tr>' + sec(eq) + '<tr><td></td><td>صافي ربح (خسارة) الفترة</td><td class="n">' + fmt(F.net) + '</td></tr><tr class="tot"><td></td><td>إجمالي حقوق الملكية</td><td class="n">' + fmt(tE) + '</td></tr><tr class="tot big"><td></td><td>إجمالي الخصوم وحقوق الملكية</td><td class="n">' + fmt(R2(tL + tE)) + '</td></tr></tbody></table></div>';
     const rows = [['إجمالي الأصول', tA, 'assets'], ['إجمالي الخصوم', tL, 'liab'], ['إجمالي حقوق الملكية (شامل ربح الفترة)', tE, 'equity'], ['صافي الربح (الخسارة)', R2(F.net), 'net'], ['إجمالي الإيرادات', R2(F.revenue + F.otherRev), 'rev']];
     const AUTO = autoCompare(F, b);
-    const cmp = '<div class="hint" style="font-weight:700;color:#1e3a8a">' + (AUTO.has ? 'المقارنة تلقائية من ملفات Daftra المحمّلة. الخانات الزرقاء احتياطية لما لم يُعثر عليه.' : 'لم أجد تقرير الميزانية أو قائمة الدخل من Daftra في الملفات المحمّلة: اسحبهما من شاشة الربط أو اكتب الأرقام يدويًا. الخطوة: افتح التقرير في Daftra واكتب كل رقم في الخانة الزرقاء.') + ' الفرق يظهر فورًا (أخضر = مطابق، أحمر = يوجد فرق).</div><div class="hint">أدخل الأرقام كما تظهر في تقرير Daftra نفسه (الميزانية وقائمة الدخل) لتظهر الفروقات. لا أستطيع سحب تقرير الميزانية الجاهز من Daftra عبر الـ API الموثّق، فالإدخال يدوي.</div><div class="fs"><table><thead><tr><th>البند</th><th>حسب أداتنا (من الميزان)</th><th>حسب تقرير Daftra</th><th>الفرق</th></tr></thead><tbody>' + rows.map(r => { const au = AUTO.tot[r[2]]; if (au) { const d0 = R2(r[1] - au.val), ok0 = Math.abs(d0) < 1; return '<tr><td>' + r[0] + '</td><td class="n">' + fmt(r[1]) + '</td><td class="n">' + fmt(au.val) + '<div class="hint" style="font-size:11px">من ملف Daftra: ' + esc(au.label) + '</div></td><td class="n" style="font-weight:700;color:' + (ok0 ? '#15803d' : '#b91c1c') + '">' + fmt(d0) + (ok0 ? ' ✓' : ' ⚠') + '</td></tr>'; } const dv = ST.dref[r[2]]; const has = dv !== undefined && dv !== ''; return '<tr><td>' + r[0] + '</td><td class="n">' + fmt(r[1]) + '</td><td><input type="text" inputmode="decimal" placeholder="اكتب رقم Daftra هنا" data-dref="' + r[2] + '" data-ours="' + r[1] + '" value="' + (has ? dv : '') + '" style="width:170px;border:2px solid #2563eb"></td><td class="n" data-diff="' + r[2] + '">' + (has ? fmt(R2(r[1] - dnum(dv))) : '—') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    const cmp = '<div class="hint" style="font-weight:700;color:#1e3a8a">' + (AUTO.has ? 'المقارنة تلقائية. مصدر الميزانية: ' + esc(AUTO.srcBs || 'غير متاح') + ' · مصدر قائمة الدخل: ' + esc(AUTO.srcIs || 'غير متاح') + '. الخانات الزرقاء احتياطية لما لم يُعثر عليه.' : esc((AUTO.unavail && AUTO.unavail.all) || 'لم أجد تقرير الميزانية أو قائمة الدخل من Daftra في الملفات المحمّلة: اسحبهما من شاشة الربط أو اكتب الأرقام يدويًا.')) + ' الفرق يظهر فورًا (أخضر = مطابق، أحمر = يوجد فرق).</div>' + ((AUTO.unavail && (AUTO.unavail.bs || AUTO.unavail.is)) ? '<div class="hint" style="color:#b91c1c;font-weight:700">' + esc([AUTO.unavail.bs, AUTO.unavail.is].filter(Boolean).join(' ')) + '</div>' : '') + '<div class="hint">أدخل الأرقام كما تظهر في تقرير Daftra نفسه (الميزانية وقائمة الدخل) لتظهر الفروقات. لا أستطيع سحب تقرير الميزانية الجاهز من Daftra عبر الـ API الموثّق، فالإدخال يدوي.</div><div class="fs"><table><thead><tr><th>البند</th><th>حسب أداتنا (من الميزان)</th><th>حسب تقرير Daftra</th><th>الفرق</th></tr></thead><tbody>' + rows.map(r => { const au = AUTO.tot[r[2]]; if (au) { const d0 = R2(r[1] - au.val), ok0 = Math.abs(d0) < 1; return '<tr><td>' + r[0] + '</td><td class="n">' + fmt(r[1]) + '</td><td class="n">' + fmt(au.val) + '<div class="hint" style="font-size:11px">من ملف Daftra: ' + esc(au.label) + '</div></td><td class="n" style="font-weight:700;color:' + (ok0 ? '#15803d' : '#b91c1c') + '">' + fmt(d0) + (ok0 ? ' ✓' : ' ⚠') + '</td></tr>'; } const dv = ST.dref[r[2]]; const has = dv !== undefined && dv !== ''; return '<tr><td>' + r[0] + '</td><td class="n">' + fmt(r[1]) + '</td><td><input type="text" inputmode="decimal" placeholder="اكتب رقم Daftra هنا" data-dref="' + r[2] + '" data-ours="' + r[1] + '" value="' + (has ? dv : '') + '" style="width:170px;border:2px solid #2563eb"></td><td class="n" data-diff="' + r[2] + '">' + (has ? fmt(R2(r[1] - dnum(dv))) : '—') + '</td></tr>'; }).join('') + '</tbody></table></div>';
     const line = (n, v, c) => '<tr class="' + (c || '') + '"><td></td><td>' + n + '</td><td class="n">' + fmt(v) + '</td></tr>';
     const IS = isHTML(F);
     return '<div class="card"><h3>الميزانية المصنفة (مبنية من ميزان المراجعة)</h3>' + coHead() + '<div class="hint">التصنيف من أكواد الحسابات وأسمائها ودليل الحسابات. فحص التوازن (أصول - خصوم - حقوق): <b>' + fmt(chk) + '</b>' + (Math.abs(chk) < 1 ? ' ✓' : ' ⚠ راجع تصنيف الحسابات') + '. بند «أصول غير متداولة أخرى» يعتمد على كلمات في اسم الحساب (استثمار، شهرة، وديعة...) ويحتاج مراجعتك.</div>' + BS + '</div><div class="card" data-table-accounting-context><h3>قائمة الدخل المصنفة</h3>' + IS + '</div><div class="card"><h3>مقارنة مع تقرير Daftra</h3>' + cmp + '</div>' + (AUTO.reclass || '') + (AUTO.cause || '') + AUTO.html;
@@ -615,5 +676,5 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['acct', '٨. المحاسبة والتقارير']); EXT.views.acct = view; EXT.binds.acct = bind;
-  window.__ACCT = ST; window.__acctBuild = build; window.__acctSheets = () => sheetsAll(); window.__acctAdd = addFiles;
+  window.__ACCT = ST; window.__DAFCMP = { dafSet, parseRepDs, trialFallback, autoCompare, normCode }; window.__acctBuild = build; window.__acctSheets = () => sheetsAll(); window.__acctAdd = addFiles;
 })();
