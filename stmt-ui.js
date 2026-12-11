@@ -283,40 +283,97 @@
   const H = () => window.__H, $ = id => document.getElementById(id), esc = s => H().esc(s), tbl = (a, b, c) => H().tbl(a, b, c);
   const R2 = x => Math.round((+x + Number.EPSILON) * 100) / 100;
   const CL = { kind: 'cust', split: false, only: true };
+  const NONCUST=/مدفوع\s*مقد|مقدّ?مًا|مقدما|مصروف(?:ات)?\s*مقد|تأمين[^ ]*\s*(?:ال)?مدفوع|إيجار\s*مقد|عهدة|سلفة|سلف\s|ذمم\s*موظف|مستحق\s*من\s*موظف|تأمينات\s*لدى|prepaid|advance\s*payment/i;
   function ccData() {
     const J = window.__JST; if (!J) return null; const S0 = window.__STMT; if (!S0) return null;
     const D = S0.build(CL.kind); if (!D) return null; const cust = CL.kind === 'cust';
-    const out = D.rows.map(r => {
-      const items = {}; let total = 0; const ccSet = new Set(r.ccs);
-      const addL = (l, cc) => { if (!/^[5-9]/.test(l.code)) return; const amt = l.dr - l.cr; const k = l.code + ' - ' + l.acct; const o = items[k] || (items[k] = { all: 0, by: {} }); o.all += amt; o.by[cc || '—'] = (o.by[cc || '—'] || 0) + amt; total += amt; };
-      if (cust) { // costs of the cost centers linked to this customer
-        D.L.forEach(l => { const e = D.effCc(l); if (!e) return; const hit = e.split(' + ').filter(x => ccSet.has(x)); if (hit.length) addL(l, hit.join(' + ')); });
-      } else { // costs inside the supplier's own entries
-        const seen = new Set(); r.lines.forEach(sl => { if (!sl.ek || seen.has(sl.ek)) return; seen.add(sl.ek); (D.byEntry[sl.ek] || []).forEach(l => addL(l, D.effCc(l))); });
-      }
-      return { key: r.key, ccs: [...ccSet], close: r.close, items, total: R2(total), nItems: Object.keys(items).length };
-    }).filter(x => x.nItems || x.ccs.length || Math.abs(x.close) > 0.005);
-    return { rows: out, cust, shared: cust ? (() => { const m = {}; out.forEach(x => x.ccs.forEach(c => (m[c] = m[c] || []).push(x.key))); return Object.keys(m).filter(c => m[c].length > 1).map(c => c + ' (' + m[c].length + ' عملاء)'); })() : [] };
+    const inPeriod=l=>(!D.from||l.date>=D.from)&&(!D.to||l.date<=D.to);
+    const expLines=D.L.filter(l=>/^[5-9]/.test(l.code)&&inPeriod(l));
+    const journalTotal=R2(expLines.reduce((t,l)=>t+l.dr-l.cr,0));
+    const excluded=cust?D.rows.filter(r=>NONCUST.test(r.key)).map(r=>({key:r.key,close:r.close,ccs:r.ccs,reason:'حساب مصروف مدفوع مقدمًا/عهدة/سلفة تحت كود العملاء، وليس عميلًا'})):[];
+    const eligible=cust?D.rows.filter(r=>!NONCUST.test(r.key)):D.rows;
+    // owners of each cost centre among eligible accounts only
+    const owners={}; if(cust) eligible.forEach(r=>r.ccs.forEach(c=>{(owners[c]=owners[c]||[]).push(r.key);}));
+    const sharedCcs=cust?Object.keys(owners).filter(c=>owners[c].length>1):[];
+    const mk=()=>({items:{},total:0}); const addTo=(o,l,cc)=>{const amt=l.dr-l.cr,k=l.code+' - '+l.acct,it=o.items[k]||(o.items[k]={all:0,by:{}});it.all+=amt;it.by[cc||'—']=(it.by[cc||'—']||0)+amt;o.total+=amt;};
+    const perKey={}; eligible.forEach(r=>perKey[r.key]=mk());
+    const shared=mk(), unlinked=mk(), noCc=mk(); const sharedByCc={};
+    if(cust){
+      expLines.forEach(l=>{
+        const own=l.cc?[l.cc]:[]; const eff=D.effCc(l); const ccs=own.length?own:(eff?eff.split(' + '):[]);
+        if(!ccs.length){addTo(noCc,l,'بدون مركز تكلفة');return;}
+        if(ccs.length===1 && owners[ccs[0]] && owners[ccs[0]].length===1){addTo(perKey[owners[ccs[0]][0]],l,ccs[0]);return;}
+        if(ccs.some(c=>owners[c])){addTo(shared,l,ccs.join(' + '));ccs.forEach(c=>{if(owners[c]&&owners[c].length>1)sharedByCc[c]=(sharedByCc[c]||0)+(l.dr-l.cr);});return;}
+        addTo(unlinked,l,ccs.join(' + '));
+      });
+    }else{
+      // supplier: expense belongs to supplier(s) in same entry; multiple suppliers in entry => shared, never duplicated
+      const supByEntry={}; eligible.forEach(r=>{const seen=new Set();r.lines.forEach(sl=>{if(sl.ek&&!seen.has(sl.ek)){seen.add(sl.ek);(supByEntry[sl.ek]=supByEntry[sl.ek]||[]).push(r.key);}});});
+      expLines.forEach(l=>{const sups=l.ek?(supByEntry[l.ek]||[]):[];const cc=D.effCc(l)||'—';
+        if(sups.length===1)addTo(perKey[sups[0]],l,cc);
+        else if(sups.length>1)addTo(shared,l,cc);
+        else if(D.effCc(l))addTo(unlinked,l,cc); else addTo(noCc,l,'بدون مركز تكلفة');});
+    }
+    [shared,unlinked,noCc].forEach(o=>o.total=R2(o.total));
+    const rows=eligible.map(r=>{const o=perKey[r.key]||mk();const myShared=cust?r.ccs.filter(c=>sharedCcs.includes(c)):[];
+      return {key:r.key,ccs:r.ccs,exclusiveCcs:cust?r.ccs.filter(c=>owners[c]&&owners[c].length===1):r.ccs,sharedCcs:myShared,close:r.close,items:o.items,total:R2(o.total),nItems:Object.keys(o.items).length};})
+      .filter(x=>x.nItems||x.ccs.length||Math.abs(x.close)>0.005);
+    const exclusiveTotal=R2(rows.reduce((t,x)=>t+x.total,0));
+    const recon={journalTotal,exclusiveTotal,sharedTotal:shared.total,unlinkedTotal:unlinked.total,noCcTotal:noCc.total,
+      check:R2(exclusiveTotal+shared.total+unlinked.total+noCc.total-journalTotal)};
+    return {rows,cust,excluded,shared,unlinked,noCc,sharedByCc,recon,from:D.from,to:D.to,
+      sharedList:sharedCcs.map(c=>c+' ('+owners[c].length+' حسابات: '+owners[c].slice(0,4).join('، ')+(owners[c].length>4?'…':'')+')')};
   }
+  const itemRows=(items,total,split)=>{const ks=Object.keys(items).sort();if(split){const rows=[];ks.forEach(k=>Object.keys(items[k].by).sort().forEach(c=>rows.push([k,c,R2(items[k].by[c])])));return tbl(['البند','مركز التكلفة','المبلغ'],rows,{num:[2]});}
+    return tbl(['البند','المبلغ','%'],ks.map(k=>[k,R2(items[k].all),total?R2(items[k].all/total*100)+'%':'']).concat([['الإجمالي',R2(total),'']]),{num:[1]});};
   function view() {
-    const D = ccData(); let h = '<div class="card"><h3>ربط كشف الحساب بمراكز التكلفة (جاهز، بدون اختيار أعمدة)</h3><div class="hint">يعتمد على ملف قيود اليومية فقط (فيه مركز التكلفة). العميل: نأخذ مراكز تكلفته من قيوده ثم نعرض مصروفات هذه المراكز مجمّعة حسب البند. المورد: نعرض البنود التي في قيود المورد نفسها.</div><div class="row"><button class="btn' + (CL.kind === 'cust' ? ' primary' : '') + '" data-ck="cust">العملاء + مراكز التكلفة</button><button class="btn' + (CL.kind === 'sup' ? ' primary' : '') + '" data-ck="sup">الموردون + مراكز التكلفة</button><label><input type="checkbox" id="cksp"' + (CL.split ? ' checked' : '') + '> تفصيل حسب مركز التكلفة</label><button class="btn" id="ckx">⬇ Excel</button></div></div>';
+    const D = ccData();
+    let h = '<div class="card"><h3>ربط كشف الحساب بمراكز التكلفة</h3>'
+      +'<div class="hint" style="font-size:15px;line-height:1.9"><b>إيه الصفحة دي؟</b> بنحاول نعرف مصروفات كل عميل/مشروع من مراكز التكلفة اللي في قيود اليومية.<br>'
+      +'<b>إزاي تقرأها؟</b> «رصيد الحساب» هو المستحق على العميل. «مصروفات خاصة» هي مصروفات مركز تكلفة مرتبط بهذا العميل وحده، فتخصه فعلًا.<br>'
+      +'<b>المهم:</b> لو مركز التكلفة مشترك بين أكثر من حساب، مصروفاته <b>لا تتكرر تحت كل حساب</b> ولا نوزعها بالتخمين؛ تظهر مرة واحدة تحت «مصروفات مشتركة غير موزعة». ولو الحساب مصروف مدفوع مقدمًا (زي التأمين الطبي المدفوع مقدمًا) فهو مش عميل أصلًا ويُستبعد من العملاء.<br>'
+      +'المصدر: سطور المصروفات (حسابات 5 إلى 9) في قيود اليومية، ومركز التكلفة من سطر المصروف نفسه أو من نفس القيد.</div>'
+      +'<div class="row"><button class="btn' + (CL.kind === 'cust' ? ' primary' : '') + '" data-ck="cust">العملاء + مراكز التكلفة</button><button class="btn' + (CL.kind === 'sup' ? ' primary' : '') + '" data-ck="sup">الموردون + مراكز التكلفة</button><label><input type="checkbox" id="cksp"' + (CL.split ? ' checked' : '') + '> تفصيل حسب مركز التكلفة</label><button class="btn" id="ckx">⬇ Excel</button></div></div>';
     if (!D) return h + '<div class="card">ارفع ملف قيود اليومية (أو اسحبه من دفترة) أولاً.</div>';
-    if (D.shared.length) h += '<div class="card" style="border-color:#b45309"><div class="hint">تنبيه: هذه المراكز مشتركة بين أكثر من عميل، فمصروفاتها تظهر عند كل منهم (قد تتكرر في المجموع): ' + esc(D.shared.slice(0, 15).join('، ')) + '</div></div>';
-    if (!D.rows.length) return h + '<div class="card">لا توجد بيانات.</div>';
+    const R=D.recon;
+    h+='<div class="card"><h4>مطابقة الإجماليات (كل مصروف محسوب مرة واحدة فقط)</h4>'
+      +tbl(['البند','المبلغ','معناه'],[
+        ['إجمالي مصروفات قيود اليومية في الفترة',R.journalTotal,'كل سطور حسابات 5 إلى 9'],
+        ['مصروفات خاصة بحساب واحد',R.exclusiveTotal,'موزعة على البطاقات تحت'],
+        ['مصروفات مشتركة غير موزعة',R.sharedTotal,'مركزها مشترك، معروضة مرة واحدة تحت'],
+        ['مصروفات مركزها غير مرتبط بأي '+(D.cust?'عميل':'مورد'),R.unlinkedTotal,'محتاجة ربط يدوي'],
+        ['مصروفات بدون مركز تكلفة',R.noCcTotal,'لا يمكن نسبتها'],
+        ['فرق المطابقة (لازم صفر)',R.check,Math.abs(R.check)<0.01?'✓ مطابق':'⚠ يوجد فرق']],{num:[1]})+'</div>';
+    if(D.excluded.length)h+='<div class="card" style="border-color:#b45309"><h4>حسابات مستبعدة من العملاء ('+D.excluded.length+')</h4><div class="hint">دي حسابات تحت كود العملاء لكنها ليست عملاء، فلا ننسب لها مصروفات العملاء:</div>'
+      +tbl(['الحساب','رصيده','السبب'],D.excluded.map(x=>[x.key,x.close,x.reason]),{num:[1]})+'</div>';
+    if(D.sharedList.length)h+='<div class="card" style="border-color:#b45309"><h4>مراكز تكلفة مشتركة</h4><div class="hint">المصروفات دي ظهرت قبل كده مكررة تحت كل حساب؛ دلوقتي تظهر مرة واحدة فقط في قسم المشتركة: '+esc(D.sharedList.slice(0,15).join('؛ '))+'</div></div>';
+    if (!D.rows.length && !Object.keys(D.shared.items).length) return h + '<div class="card">لا توجد بيانات.</div>';
     D.rows.forEach(x => {
-      h += '<div class="card"><h4>' + esc(x.key) + '</h4><div class="hint">الرصيد: ' + H().fmt(x.close) + ' · مراكز التكلفة: ' + (x.ccs.length ? esc(x.ccs.join('، ')) : 'لا يوجد') + ' · إجمالي المصروفات: ' + H().fmt(x.total) + '</div>';
-      const ks = Object.keys(x.items).sort();
-      if (!ks.length) { h += '<div class="hint">لا توجد مصروفات مرتبطة.</div></div>'; return; }
-      if (CL.split) { const rows = []; ks.forEach(k => Object.keys(x.items[k].by).sort().forEach(c => rows.push([k, c, R2(x.items[k].by[c])]))); h += tbl(['البند', 'مركز التكلفة', 'المبلغ'], rows, { num: [2] }); }
-      else h += tbl(['البند', 'المبلغ', '%'], ks.map(k => [k, R2(x.items[k].all), x.total ? R2(x.items[k].all / x.total * 100) + '%' : '']).concat([['الإجمالي', x.total, '']]), { num: [1] });
-      h += '</div>';
+      h += '<div class="card"><h4>' + esc(x.key) + '</h4><div class="hint">رصيد الحساب (المستحق): ' + H().fmt(x.close)
+        + ' · مراكز تكلفة خاصة به وحده: ' + (x.exclusiveCcs.length ? esc(x.exclusiveCcs.join('، ')) : 'لا يوجد')
+        + (x.sharedCcs.length?' · مراكز مشتركة مع غيره: '+esc(x.sharedCcs.join('، '))+' (مصروفاتها في قسم المشتركة، غير مضافة هنا)':'')
+        + ' · <b>مصروفات خاصة به: ' + H().fmt(x.total) + '</b></div>';
+      if (!x.nItems) { h += '<div class="hint">لا توجد مصروفات خاصة بهذا الحساب وحده'+(x.sharedCcs.length?'؛ مصروفات مراكزه المشتركة موجودة مرة واحدة في قسم «مشتركة غير موزعة» تحت':'')+'.</div></div>'; return; }
+      h += itemRows(x.items,x.total,CL.split) + '</div>';
     });
+    const pool=(title,o,note)=>{if(!Object.keys(o.items).length)return '';return '<div class="card"><h4>'+title+': '+H().fmt(o.total)+'</h4><div class="hint">'+note+'</div>'+itemRows(o.items,o.total,CL.split)+'</div>';};
+    h+=pool('مصروفات مشتركة غير موزعة (مرة واحدة فقط)',D.shared,'مركز التكلفة مشترك بين أكثر من حساب، فلا ننسبها لعميل بعينه ولا نكررها. عشان تتوزع صح: افصل مركز تكلفة لكل عميل/مشروع في دفترة، أو اربط العميل بمركزه من الإعدادات.');
+    h+=pool('مصروفات مركزها غير مرتبط',D.unlinked,'مركز التكلفة موجود في القيود لكنه غير مرتبط بأي حساب هنا.');
+    h+=pool('مصروفات بدون مركز تكلفة',D.noCc,'سطور مصروفات بلا مركز تكلفة، فلا يمكن نسبتها لعميل أو مشروع.');
     return h;
   }
   function bind() {
     document.querySelectorAll('[data-ck]').forEach(b => b.onclick = () => { CL.kind = b.dataset.ck; window.__render(); });
     if ($('cksp')) $('cksp').onchange = e => { CL.split = e.target.checked; window.__render(); };
-    if ($('ckx')) $('ckx').onclick = () => { const D = ccData(); if (!D) return; const rows = [[D.cust ? 'العميل' : 'المورد', 'الرصيد', 'مراكز التكلفة', 'البند', 'مركز التكلفة', 'المبلغ']]; D.rows.forEach(x => { const ks = Object.keys(x.items).sort(); if (!ks.length) rows.push([x.key, x.close, x.ccs.join('، '), '', '', 0]); let first = true; ks.forEach(k => Object.keys(x.items[k].by).sort().forEach(c => { rows.push([first ? x.key : '', first ? x.close : '', first ? x.ccs.join('، ') : '', k, c, R2(x.items[k].by[c])]); first = false; })); if (ks.length) rows.push(['', '', '', 'إجمالي ' + x.key, '', x.total]); }); H().download([[D.cust ? 'عميل-مراكز-تكلفة' : 'مورد-مراكز-تكلفة', rows, [30, 14, 24, 34, 18, 16]]], (D.cust ? 'العملاء' : 'الموردون') + '-ومراكز-التكلفة.xlsx'); };
+    if ($('ckx')) $('ckx').onclick = () => { const D = ccData(); if (!D) return; const rows=[['النوع','الحساب','رصيد الحساب','مراكز خاصة','مراكز مشتركة','البند','مركز التكلفة','المبلغ']];
+      const push=(type,key,close,ex,sh,items,total)=>{const ks=Object.keys(items).sort();if(!ks.length){rows.push([type,key,close,ex,sh,'','',0]);return;}let first=true;ks.forEach(k=>Object.keys(items[k].by).sort().forEach(c=>{rows.push([first?type:'',first?key:'',first?close:'',first?ex:'',first?sh:'',k,c,R2(items[k].by[c])]);first=false;}));rows.push(['','','','','','إجمالي '+key,'',R2(total)]);};
+      D.rows.forEach(x=>push('خاصة',x.key,x.close,x.exclusiveCcs.join('، '),x.sharedCcs.join('، '),x.items,x.total));
+      push('مشتركة غير موزعة','مشتركة (مرة واحدة)','','','','',D.shared.items,D.shared.total);
+      push('غير مرتبطة','غير مرتبطة','','','','',D.unlinked.items,D.unlinked.total);
+      push('بدون مركز','بدون مركز تكلفة','','','','',D.noCc.items,D.noCc.total);
+      D.excluded.forEach(x=>rows.push(['مستبعد ليس عميلًا',x.key,x.close,'','',x.reason,'',0]));
+      const R=D.recon;rows.push(['مطابقة','إجمالي مصروفات القيود','','','','','',R.journalTotal],['مطابقة','فرق المطابقة (صفر)','','','','','',R.check]);
+      H().download([['ربط-مراكز-التكلفة',rows,[20,34,14,24,24,34,20,16]]],(D.cust?'العملاء':'الموردون')+'-ومراكز-التكلفة.xlsx'); };
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['cclink', 'ربط كشف الحساب بمراكز التكلفة']); EXT.views.cclink = view; EXT.binds.cclink = bind; window.__CCL = { ccData, CL };
