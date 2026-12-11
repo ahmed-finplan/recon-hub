@@ -5,6 +5,7 @@
   const R2 = n => Math.round((+n || 0) * 100) / 100;
   const KEY = 'rh_contracts_v2';
   let C = { vat: 15, items: [], basis: 'contract', year: '' };
+  let projMode = 'search'; // 'search' existing project (default) | 'add' new project name
   try { const j = JSON.parse(localStorage.getItem(KEY) || 'null'); if (j && Array.isArray(j.items)) C = Object.assign(C, j); } catch (e) { }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(C)); } catch (e) { } };
   // manual client <-> cost center <-> contract mapping (local only), used when Daftra sales lack cc/contract link
@@ -55,11 +56,16 @@
   function viewContracts() {
     const X = data();
     const custOpts = X ? Object.keys(X.custs).sort() : [], ccOpts = X ? Object.keys(X.ccs).sort() : [];
-    const sel = (id, arr, cur) => '<select id="' + id + '"><option value="">— اختر —</option>' + arr.map(o => '<option value="' + esc(o) + '"' + (o === cur ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
+    const sel = (id, arr, cur) => '<select id="' + id + '" data-searchable><option value="">— اختر —</option>' + arr.map(o => '<option value="' + esc(o) + '"' + (o === cur ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
+    const projOpts = [...new Set(ccOpts.concat(C.items.map(c => c.project)).concat(custOpts))].sort();
     let h = '<div class="card"><h3>📑 العقود</h3><div class="hint">كل عقد يُربط بعميل و/أو مركز تكلفة. قيمة العقد تُعرض في كل التقارير <b>بدون ضريبة القيمة المضافة</b>. إذا أدخلتها شاملة الضريبة تُحسب قيمتها بدون ضريبة تلقائيًا، وقيمة العقد الشاملة تُستخدم فقط لمطابقة الفواتير.</div>' +
       '<div class="row"><label>نسبة ضريبة القيمة المضافة %<input type="text" inputmode="decimal" id="ct-vat" value="' + C.vat + '" style="width:80px"></label></div></div>';
     if (!X) h += noData();
-    h += '<div class="card"><h4>إضافة عقد</h4><div class="row"><label>اسم المشروع<input type="text" id="ct-proj" style="min-width:200px"></label><label>العميل' + (X ? sel('ct-cust', custOpts, '') : '<input type="text" id="ct-cust">') + '</label><label>مركز التكلفة' + (X ? sel('ct-cc', ccOpts, '') : '<input type="text" id="ct-cc">') + '</label></div>' +
+    h += '<div class="card"><h4>إضافة عقد</h4>' +
+      '<div class="ct-mode-tabs"><button type="button" data-ct-mode="search" class="' + (projMode === 'search' ? 'on' : '') + '">🔍 البحث عن مشروع موجود</button><button type="button" data-ct-mode="add" class="' + (projMode === 'add' ? 'on' : '') + '">➕ إضافة مشروع جديد</button></div>' +
+      '<div class="row"><label id="ct-proj-search-wrap" style="' + (projMode === 'search' ? '' : 'display:none') + '">المشروع (اكتب وستظهر النتائج فورًا)' + sel('ct-proj-sel', projOpts, '') + '</label>' +
+      '<label id="ct-proj-add-wrap" style="' + (projMode === 'add' ? '' : 'display:none') + '">اسم المشروع الجديد<input type="text" id="ct-proj" placeholder="اكتب اسم المشروع الجديد" style="min-width:220px"></label>' +
+      '<label>العميل (اكتب وستظهر النتائج فورًا)' + (X ? sel('ct-cust', custOpts, '') : '<input type="text" id="ct-cust">') + '</label><label>مركز التكلفة (اكتب وستظهر النتائج فورًا)' + (X ? sel('ct-cc', ccOpts, '') : '<input type="text" id="ct-cc">') + '</label></div>' +
       '<div class="row"><label>قيمة العقد<input type="text" inputmode="decimal" id="ct-val" style="width:150px"></label><label>القيمة<select id="ct-mode"><option value="ex">بدون ضريبة</option><option value="inc">شاملة الضريبة</option></select></label><label>بداية<input type="date" id="ct-from"></label><label>نهاية<input type="date" id="ct-to"></label></div>' +
       '<div class="row"><label>الشروط الأساسية (دفعات، ضمان، غرامات...)<input type="text" id="ct-terms" style="min-width:320px"></label><button class="b g" id="ct-add">➕ حفظ العقد</button></div></div>';
     if (X) { const linkedCc = new Set(C.items.map(c => c.cc).concat(LM.map(m => m.cc))), unlinked = Object.keys(X.ccs).filter(k => !linkedCc.has(k));
@@ -81,9 +87,22 @@
   function bindContracts() {
     const g = id => document.getElementById(id);
     const vat = g('ct-vat'); if (vat) vat.onchange = () => { const v = num(vat.value); if (!isNaN(v) && v >= 0 && v < 100) { C.vat = v; save(); window.__render(); } };
+    document.querySelectorAll('[data-ct-mode]').forEach(b => b.onclick = () => { projMode = b.dataset.ctMode;
+      document.querySelectorAll('[data-ct-mode]').forEach(x => x.classList.toggle('on', x === b));
+      const sw = g('ct-proj-search-wrap'), aw = g('ct-proj-add-wrap');
+      if (sw) sw.style.display = projMode === 'search' ? '' : 'none';
+      if (aw) aw.style.display = projMode === 'add' ? '' : 'none';
+      const f = projMode === 'search' ? document.querySelector('#ct-proj-search-wrap .rh-combo-inp') : g('ct-proj'); if (f) f.focus(); });
+    const projSel = g('ct-proj-sel');
+    if (projSel) projSel.onchange = () => { const v = projSel.value; if (!v) return;
+      const ccEl = g('ct-cc'), cuEl = g('ct-cust');
+      const setSel = (el, val) => { if (el && val && [...el.options].some(o => o.value === val)) { el.value = val; el.dispatchEvent(new Event('change', { bubbles: true })); } };
+      setSel(ccEl, v); setSel(cuEl, v);
+      const m = LM.find(m => m.contract === v || m.cc === v); if (m) { setSel(ccEl, m.cc); setSel(cuEl, m.client); }
+      const sug = (window.__SUG || []).find(x => x.cc === v); if (sug) setSel(cuEl, sug.client); };
     const add = g('ct-add'); if (add) add.onclick = () => {
-      const v = num(g('ct-val').value), p = g('ct-proj').value.trim();
-      if (!p || isNaN(v) || v <= 0) return H().toast('اكتب اسم المشروع وقيمة العقد');
+      const v = num(g('ct-val').value), p = (projMode === 'search' ? (g('ct-proj-sel') ? g('ct-proj-sel').value : '') : g('ct-proj').value).trim();
+      if (!p || isNaN(v) || v <= 0) return H().toast(projMode === 'search' ? 'ابحث عن المشروع واختره من القائمة، واكتب قيمة العقد' : 'اكتب اسم المشروع الجديد وقيمة العقد');
       const cu = g('ct-cust').value, cc = g('ct-cc').value; if (!cu && !cc) return H().toast('اختر العميل أو مركز التكلفة');
       C.items.push({ project: p, customer: cu, cc, value: v, mode: g('ct-mode').value, from: g('ct-from').value, to: g('ct-to').value, terms: g('ct-terms').value.trim() }); save(); window.__render();
     };

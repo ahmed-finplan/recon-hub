@@ -241,16 +241,41 @@
 (function(){const add=()=>document.querySelectorAll('input[type=password]:not([data-rhpw])').forEach(i=>{i.dataset.rhpw='1';const b=document.createElement('button');b.type='button';b.textContent='👁';b.title='إظهار/إخفاء المفتاح';b.style.cssText='margin-inline-start:4px;padding:2px 8px;cursor:pointer';b.onclick=()=>{i.type=i.type==='password'?'text':'password';};i.insertAdjacentElement('afterend',b);});
 try{new MutationObserver(add).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(add,300);})();
 
-/* rh-searchable-select: every dropdown gets click-to-open native list + type-to-filter search
-   (Arabic tolerant: diacritics, ة/ه, ي/ى, إ/ا) + clear button. Keyboard arrows keep working in the select. */
+/* rh-combobox: ONE unified field for every long dropdown — click or type and the
+   matching list appears immediately below the input (no separate search box +
+   select side by side). Arabic tolerant (diacritics, ة/ه, ي/ى, إ/ا), keyboard
+   arrows + Enter + Escape, clear ✕. The native select stays hidden as the value
+   holder so existing change handlers keep working unchanged. */
 (function(){const norm=s=>String(s||'').toLowerCase().replace(/[\u064b-\u0652\u0640]/g,'').replace(/[إأآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();
 window.__RHNORM=norm;
-const enhance=()=>document.querySelectorAll('select:not([data-rhsearch]):not([data-nosearch])').forEach(sel=>{sel.dataset.rhsearch='1';if(sel.options.length<4)return;
- const wrap=document.createElement('span');wrap.style.cssText='display:inline-flex;gap:3px;align-items:center;flex-wrap:wrap';
- const inp=document.createElement('input');inp.type='search';inp.placeholder='🔍 اكتب للبحث…';inp.setAttribute('aria-label','بحث في القائمة');inp.style.cssText='min-width:130px';
- const clr=document.createElement('button');clr.type='button';clr.textContent='✕';clr.title='مسح البحث والاختيار';
- sel.parentNode.insertBefore(wrap,sel);wrap.appendChild(inp);wrap.appendChild(sel);wrap.appendChild(clr);
- const filt=()=>{const q=norm(inp.value);let first=null;Array.from(sel.options).forEach(o=>{const hit=!q||norm(o.textContent+' '+o.value).indexOf(q)>=0;o.hidden=!hit;if(hit&&!first&&o.value)first=o;});if(q&&first){sel.value=first.value;sel.dispatchEvent(new Event('change',{bubbles:true}));}};
- inp.addEventListener('input',filt);inp.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();sel.focus();}});
- clr.onclick=()=>{inp.value='';Array.from(sel.options).forEach(o=>o.hidden=false);sel.selectedIndex=0;sel.dispatchEvent(new Event('change',{bubbles:true}));inp.focus();};});
+const enhance=()=>document.querySelectorAll('select:not([data-rhsearch]):not([data-nosearch])').forEach(sel=>{
+ if(sel.options.length<4&&!sel.hasAttribute('data-searchable')){sel.dataset.rhsearch='skip';return;}
+ sel.dataset.rhsearch='1';
+ const wrap=document.createElement('span');wrap.className='rh-combo';
+ const inp=document.createElement('input');inp.type='text';inp.className='rh-combo-inp';inp.placeholder='🔍 اختر أو اكتب للبحث…';inp.setAttribute('aria-label','اختر أو اكتب للبحث');inp.autocomplete='off';
+ const clr=document.createElement('button');clr.type='button';clr.className='rh-combo-clr';clr.textContent='✕';clr.title='مسح الاختيار';
+ const list=document.createElement('div');list.className='rh-combo-list';list.style.display='none';
+ sel.parentNode.insertBefore(wrap,sel);wrap.appendChild(inp);wrap.appendChild(clr);wrap.appendChild(list);wrap.appendChild(sel);
+ sel.style.display='none';sel.setAttribute('aria-hidden','true');sel.tabIndex=-1;
+ let hi=-1,shown=[];
+ const selText=()=>{const o=sel.options[sel.selectedIndex];return o&&o.value?o.textContent.trim():'';};
+ const sync=()=>{inp.value=selText();};
+ const close=()=>{list.style.display='none';hi=-1;};
+ const pick=o=>{sel.value=o.value;sync();close();sel.dispatchEvent(new Event('change',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}));};
+ const render=()=>{const q=norm(inp.value===selText()?'':inp.value);
+  shown=Array.from(sel.options).filter(o=>o.value&&(!q||norm(o.textContent+' '+o.value).indexOf(q)>=0));
+  list.innerHTML=shown.length?shown.slice(0,200).map((o,i)=>'<div class="rh-combo-opt'+(i===hi?' hi':'')+'" data-i="'+i+'">'+o.textContent.replace(/</g,'&lt;')+'</div>').join(''):'<div class="rh-combo-opt none">لا توجد نتائج مطابقة</div>';
+  list.style.display='block';
+  list.querySelectorAll('.rh-combo-opt[data-i]').forEach(el=>{el.onmousedown=e=>{e.preventDefault();pick(shown[+el.dataset.i]);};});};
+ inp.addEventListener('focus',()=>{inp.select();render();});
+ inp.addEventListener('click',render);
+ inp.addEventListener('input',()=>{hi=-1;render();});
+ inp.addEventListener('keydown',e=>{
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(list.style.display==='none')render();hi=Math.max(0,Math.min(shown.length-1,hi+(e.key==='ArrowDown'?1:-1)));render();const el=list.querySelector('.rh-combo-opt.hi');if(el)el.scrollIntoView({block:'nearest'});}
+  else if(e.key==='Enter'){if(hi>=0&&shown[hi]){e.preventDefault();pick(shown[hi]);}else if(shown.length===1){e.preventDefault();pick(shown[0]);}}
+  else if(e.key==='Escape'){close();sync();}});
+ inp.addEventListener('blur',()=>setTimeout(()=>{close();sync();},150));
+ clr.onclick=()=>{sel.selectedIndex=0;inp.value='';close();sel.dispatchEvent(new Event('change',{bubbles:true}));inp.focus();render();};
+ sel.addEventListener('change',()=>{if(document.activeElement!==inp)sync();});
+ sync();});
 try{new MutationObserver(enhance).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(enhance,300);})();

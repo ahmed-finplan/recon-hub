@@ -147,3 +147,15 @@ body.menu-open #ai-keybar{padding-inline-start:266px!important}@media(max-width:
  #rh-full-review-print .rh-print-index a{color:#14285a;text-decoration:none}
  #rh-full-review-print .rh-review-kpi{min-width:110px;padding:6pt}
 }
+
+/* rh-combobox: unified search-select */
+.rh-combo{position:relative;display:inline-flex;align-items:center;gap:3px;min-width:220px;max-width:100%}
+.rh-combo-inp{flex:1;min-width:180px;width:100%}
+.rh-combo-clr{border:1px solid #c9d1e3;background:#fff;border-radius:7px;padding:6px 9px;cursor:pointer;color:#55607a}
+.rh-combo-list{position:absolute;top:calc(100% + 3px);inset-inline-start:0;z-index:999;min-width:100%;max-width:480px;max-height:300px;overflow:auto;background:#fff;border:1px solid #b9c4da;border-radius:9px;box-shadow:0 10px 28px rgba(20,40,90,.22)}
+.rh-combo-opt{padding:8px 11px;cursor:pointer;font-size:14px;color:#182842;white-space:normal;overflow-wrap:anywhere}
+.rh-combo-opt:hover,.rh-combo-opt.hi{background:#e8eefb}
+.rh-combo-opt.none{color:#8a94a8;cursor:default}
+.ct-mode-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.ct-mode-tabs button{padding:8px 16px;border-radius:9px;border:2px solid #b9c4da;background:#fff;cursor:pointer;font:inherit;font-weight:700;color:#334561}
+.ct-mode-tabs button.on{background:#14285a;color:#fff;border-color:#14285a}
