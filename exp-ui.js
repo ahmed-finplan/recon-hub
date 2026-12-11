@@ -290,6 +290,7 @@
       liabAssets: assets > 0 ? pctOf(liab, assets) : null, roa: assets ? pctOf(ni, assets) : null, roe: equity ? pctOf(ni, equity) : null,
       arDays: rev > 0 ? Math.round(arBal / rev * 365) : null, invTurn, invDays: invTurn ? Math.round(365 / invTurn) : null,
       months, ccTop, ccBot, ccCount: PR.length,
+      projects: (() => { try { const pp = window.__CONTRACTS && window.__CONTRACTS.profitability(); return pp ? pp.rows.map(r => ({ project: r.project, client: r.client, contract: r.contract, billed: r.billed, collected: r.collected, cost: r.cost, profit: r.profit, margin: r.margin, remaining: r.remaining, progress: r.progress, spendPct: r.spendPct })) : []; } catch (e) { return []; } })(),
       partners: PD ? PD.rows.map(x => ({ name: x.p.name, open: r2(x.openDisp), openSrc: x.openSrc, openNone: x.openNone, close: r2(x.p.close) })) : [],
       partnerTotal: PD ? r2(PD.tot.close) : null, depMissing,
       audit: { bad: O.bad, warnings: warnings.length, warnList: warnings.slice(0, 8), balanceDiff: O.nb, tieDiff: r2(dr - cr), cliOverdue: O.cliOd, supOverdue: O.supOd, clients: O.cliT, suppliers: O.supT } };
@@ -337,19 +338,27 @@
       return [label.code+' - '+label.acct, open, C100(mv), st==='verified' ? C100(sumL(typed)+mv) : null, st, debits, credits];
     });
   };
-  function tbForPartner(p) { // trial balance opening (مدين قبل/دائن قبل) + closing, by account code; partner sign = credit - debit
+  function tbForPartner(p) { // trial balances by year (ميزان 2024/2025/2026...): opening/movement/closing per account; partner sign = credit - debit
     try {
-      let open = null, close = null; const code = String(p.code || '').trim();
-      const ds = (H().S && H().S.ds) || [];
+      const code = String(p.code || '').trim(), ds = (H().S && H().S.ds) || [], cand = [];
       for (const d of ds) { const hd = d.headers || [], ix = n => hd.findIndex(h => String(h).trim() === n);
-        const iB = ix('مدين قبل'), iBC = ix('دائن قبل'); if (iB < 0 || iBC < 0) continue;
-        const iCode = Math.max(ix('الكود'), ix('كود الحساب')), iName = Math.max(ix('الاسم'), ix('اسم الحساب'));
+        const iB = Math.max(ix('مدين قبل'), ix('افتتاحي مدين')), iBC = Math.max(ix('دائن قبل'), ix('افتتاحي دائن')); if (iB < 0 || iBC < 0) continue;
+        const iCode = Math.max(ix('الكود'), ix('كود الحساب')), iName = Math.max(ix('الاسم'), ix('اسم الحساب')), iYr = ix('سنة الميزان'), iD = Math.max(ix('مدين'), ix('ختامي مدين')), iC = Math.max(ix('دائن'), ix('ختامي دائن'));
+        const nameYr = String(d.name || '').match(/(20\d\d)/);
         for (const r of (d.rows || [])) { const c = iCode >= 0 ? String(r[iCode] == null ? '' : r[iCode]).trim() : '', nm = iName >= 0 ? String(r[iName] || '').trim() : '';
-          if ((code && c === code) || (!code && nm && nm === p.name)) { open = Math.round(((+r[iBC] || 0) - (+r[iB] || 0)) * 100) / 100; break; } }
-        if (open != null) break; }
-      const AC = window.__ACCT, rows = AC && AC.built && AC.built.merged && AC.built.merged.t && AC.built.merged.t.rows;
-      if (rows) { const x = rows.find(r => String(r['كود الحساب']).trim() === code); if (x) close = Math.round(-(x.net || 0) * 100) / 100; }
-      return (open == null && close == null) ? null : { open, close };
+          if ((code && c === code) || (!code && nm && nm === p.name)) { const yr = (iYr >= 0 && +r[iYr]) || (nameYr ? +nameYr[1] : 0);
+            cand.push({ year: yr, open: Math.round(((+r[iBC] || 0) - (+r[iB] || 0)) * 100) / 100, close: (iD >= 0 && iC >= 0) ? Math.round(((+r[iC] || 0) - (+r[iD] || 0)) * 100) / 100 : null }); break; } } }
+      if (!cand.length) { const AC = window.__ACCT, rows = AC && AC.built && AC.built.merged && AC.built.merged.t && AC.built.merged.t.rows; let close = null;
+        if (rows) { const x = rows.find(r => String(r['كود الحساب']).trim() === code); if (x) close = Math.round(-(x.net || 0) * 100) / 100; }
+        return close == null ? null : { open: null, close, years: [] }; }
+      const fy = F.from ? +F.from.slice(0, 4) : 0;
+      let pick = null, pickKind = '';
+      if (fy) { pick = cand.find(c => c.year === fy); if (pick) pickKind = 'open'; else { pick = cand.find(c => c.year === fy - 1); if (pick) pickKind = 'prevClose'; } }
+      if (!pick) { const dated = cand.filter(c => c.year).sort((a, b) => a.year - b.year); pick = dated[0] || cand[0]; pickKind = 'open'; }
+      const open = pickKind === 'prevClose' ? pick.close : pick.open;
+      const src = pick.year ? ('ميزان ' + pick.year + (pickKind === 'prevClose' ? ' (ختامي = افتتاحي ' + fy + ')' : ' (افتتاحي مدين/دائن قبل)')) : 'ميزان المراجعة (مدين قبل/دائن قبل)';
+      const latest = cand.filter(c => c.year).sort((a, b) => b.year - a.year)[0];
+      return { open, close: latest ? latest.close : pick.close, src, year: pick.year, years: cand.map(c => c.year).filter(Boolean) };
     } catch (e) { return null; }
   }
   function partnerData(D) {
@@ -405,8 +414,8 @@
       if (preDet.length) srcs.push('قيود قبل بداية الفترة' + (preDet.some(d => d.isOpenE) ? ' منها قيد افتتاحي بتاريخ ' + [...new Set(preDet.filter(d => d.isOpenE).map(d => d.d))].join('، ') : ''));
       if (openDet.length) srcs.push('قيد الرصيد الافتتاحي بتاريخ ' + [...new Set(openDet.map(d => d.d))].join('، '));
       let openDisp = r2(p.open + openEntryNet), tbOnly = false;
-      if (!srcs.length && tbOpen != null && Math.abs(tbOpen) > 0.005) { openDisp = tbOpen; tbOnly = true; srcs.push('ميزان المراجعة (مدين قبل/دائن قبل)'); }
-      else if (tbOpen != null && Math.abs(tbOpen) > 0.005) srcs.push('ومطابق لافتتاحي ميزان المراجعة ' + fmt(tbOpen));
+      if (!srcs.length && tbOpen != null && Math.abs(tbOpen) > 0.005) { openDisp = tbOpen; tbOnly = true; srcs.push(tb && tb.src ? tb.src : 'ميزان المراجعة (مدين قبل/دائن قبل)'); }
+      else if (tbOpen != null && Math.abs(tbOpen) > 0.005) srcs.push('ومطابق لافتتاحي ' + (tb && tb.src ? tb.src : 'ميزان المراجعة') + ' ' + fmt(tbOpen));
       const openNone = !srcs.length;
       return { openDet, closeDet, openEntryNet, closeNet, preDet, tbOpen, tbClose, openDisp, tbOnly, openNone, openSrc: openNone ? 'لا يوجد رصيد افتتاحي في البيانات المحملة' : srcs.join(' + ') };
     })(), grp: /^2/.test(p.code) ? 'الالتزامات' : /^3/.test(p.code) ? 'حقوق الملكية' : 'أخرى', end: run }; });
@@ -672,6 +681,33 @@
     rows.push(['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(tot('cost')) + '</b>', '', '<b>' + fmt(DC.accts.reduce((t, o) => t + (o.life > 0 ? o.cost / (o.life * 12) : 0), 0)) + '</b>', '<b>' + fmt(tot('closeAcc')) + '</b>', '<b>' + fmt(Math.max(0, tot('cost') - tot('closeAcc'))) + '</b>', '<b>' + fmt(tot('recorded')) + '</b>', '<b>' + fmt(tot('missing')) + '</b>']);
     return tbl([T('الأصل', 'Asset'), T('التكلفة', 'Cost'), T('العمر (سنة)', 'Life (yrs)'), T('القسط الشهري', 'Monthly'), T('المجمع المفروض', 'Accumulated due'), T('صافي القيمة الدفترية', 'NBV'), T('المسجّل', 'Recorded'), T('غير مسجّل', 'Not recorded')], rows) + '<p style="font-size:12px;color:#555;line-height:1.8">' + esc(depHold()) + '</p>';
   }
+
+  function projectProfitHtml(D) {
+    let P = null; try { P = window.__CONTRACTS && window.__CONTRACTS.profitability(); } catch (e) { }
+    const addBtn = '<button type="button" class="btn noprint" onclick="window.__H.S.tab=\'pinct\';window.__render();window.scrollTo(0,0)">' + T('➕ إضافة عقد / قيمة عقد', '➕ Add contract / contract value') + '</button>';
+    if (!P || !P.rows.length) return sec(T('ربحية المشاريع والعقود', 'Project and contract profitability'),
+      '<p style="font-size:13px;line-height:1.9">' + T('لا توجد مشاريع أو مراكز تكلفة أو عقود محفوظة بعد. سجّل العقد بقيمته واربطه بالعميل ومركز التكلفة، وستظهر هنا قيمة العقد والفوترة والإيداعات والمصروف عليه والربح وهامش الربح.', 'No projects, cost centers or saved contracts yet. Save a contract with its value linked to client and cost center.') + '</p>' + addBtn);
+    const dl = (v, title, lines, amt) => ddL(fmt(v), title, (lines || []).map(l => ({ d: l.date, no: l.no, en: [l.es, l.ds].filter(Boolean).join(' — ') || l.acct, cp: l.code + ' - ' + l.acct, amt: amt(l), dr: l.dr || 0, cr: l.cr || 0, reason: '' })), v);
+    const pc = v => v === null || v === undefined ? '-' : isoNum(v.toFixed(1) + '%');
+    const row = r => [esc(r.project) + (r.cc && r.cc !== r.project ? '<div style="font-size:11px;color:#555">' + esc(r.cc) + '</div>' : ''),
+      esc(r.client || '-'),
+      r.contract === null ? '<span style="color:#b45309">' + T('غير مسجلة', 'Not recorded') + '</span> ' + addBtn : fmt(r.contract),
+      dl(r.billed, r.project + ': ' + T('الفوترة / الإيراد (قيود الإيراد)', 'billed revenue entries'), r.revLines, l => (l.cr || 0) - (l.dr || 0)),
+      r.collected === null ? '-' : dl(r.collected, r.project + ': ' + T('الإيداعات / التحصيلات من العميل', 'client deposits/collections'), r.payLines, l => l.cr || 0),
+      dl(r.cost, r.project + ': ' + T('المصروف عليه (تكلفة مركز التكلفة)', 'project cost entries'), r.costLines, l => (l.dr || 0) - (l.cr || 0)),
+      '<b>' + fmt(r.profit) + '</b>', pc(r.margin),
+      r.remaining === null ? '-' : fmt(r.remaining),
+      (r.progress === null ? T('إنجاز غير محسوب (لا عقد)', 'progress n/a (no contract)') : T('إنجاز ', 'progress ') + pc(r.progress)) + ' · ' + T('صرف ', 'spend ') + pc(r.spendPct)];
+    const t = P.total;
+    const tot = ['<b>' + T('الإجمالي', 'Total') + '</b>', '', t.contract === null ? T('غير مسجلة', 'Not recorded') : '<b>' + fmt(t.contract) + '</b>',
+      '<b>' + fmt(t.billed) + '</b>', t.collected === null ? '-' : '<b>' + fmt(t.collected) + '</b>', '<b>' + fmt(t.cost) + '</b>',
+      '<b>' + fmt(t.profit) + '</b>', '<b>' + pc(t.margin) + '</b>', t.remaining === null ? '-' : '<b>' + fmt(t.remaining) + '</b>',
+      (t.progress === null ? '-' : T('إنجاز ', 'progress ') + pc(t.progress)) + ' · ' + T('صرف ', 'spend ') + pc(t.spendPct)];
+    const heads = [T('المشروع / العقد', 'Project / contract'), T('العميل', 'Client'), T('قيمة العقد (بدون ضريبة)', 'Contract value (ex-VAT)'), T('الفوترة / الإيراد', 'Billed / revenue'), T('الإيداعات / التحصيلات', 'Deposits / collections'), T('المصروف عليه (تكلفة)', 'Spent (cost)'), T('الربح', 'Profit'), T('هامش الربح %', 'Margin %'), T('المتبقي من العقد', 'Remaining of contract'), T('نسبة الإنجاز / الصرف', 'Progress / spend')];
+    return sec(T('ربحية المشاريع والعقود', 'Project and contract profitability'),
+      '<div style="overflow-x:auto">' + tbl(heads, P.rows.map(row).concat([tot])) + '</div>' +
+      '<div style="font-size:11.5px;color:#555;margin-top:4px;line-height:1.9">' + T('قيمة العقد من العقود المحفوظة في صفحة العقود (بدون ضريبة) ولا تُخترع: «غير مسجلة» تعني أضف العقد. الفوترة = إيراد حسابات 4 المرتبط بمركز التكلفة أو بقيود العميل عبر الربط اليدوي، والإيداعات = دائن حساب العميل (تحصيلات نقدية شاملة الضريبة)، والمصروف عليه = تكلفة مركز التكلفة، والربح = الفوترة − التكلفة، والهامش = الربح ÷ الفوترة، والمتبقي = قيمة العقد − الفوترة، والإنجاز = الفوترة ÷ قيمة العقد، والصرف = التكلفة ÷ قيمة العقد. دوس على الفوترة أو الإيداعات أو المصروف لعرض القيود المكونة للمبلغ.', 'Contract value comes from saved contracts (ex-VAT) and is never invented. Billed = revenue linked to the cost center or client entries, deposits = client-account credits, spent = cost-center cost, profit = billed − cost, margin = profit ÷ billed, remaining = contract − billed. Click billed/deposits/spent for the underlying entries.') + '</div>');
+  }
   function ownerReport(D) {
     const O = ownerData(D), F2 = O.F2, L = ownerLines(O, D), tw = (h, r) => '<div style="overflow-x:auto">' + tbl(h, r) + '</div>', rows = o => sorted(o).map(x => [esc(x[0]), fmt(x[1])]);
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('التقرير الشامل: ملخص لصاحب المال', 'Comprehensive report: owner summary') + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + isoNum(esc(D.from)+' → '+esc(D.to)) + '</div>' + reviewLabel(D) + warnBox(D);
@@ -680,7 +716,7 @@
     h += sectionSlot('partners',partnersOwner(D));
     h += sectionSlot('income', sec('١. ' + T('النتائج (قائمة الدخل)', 'Results'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [['<b>' + T('الإيرادات', 'Revenue') + '</b>', '<b>' + fmt(F2.rev.t) + '</b>'], ['<b>' + T('المصروفات', 'Expenses') + '</b>', '<b>' + fmt(D.total) + '</b>'], ['<b>' + T('صافي الربح / الخسارة', 'Net') + '</b>', '<b>' + fmt(F2.ni) + '</b>']]) + '<div style="font-size:12px;color:#555;margin-top:4px">' + T('تفاصيل كل حساب في عرض المحاسب.', 'Account detail is in the accountant view.') + '</div>' + resultSources(D)));
     h += adjPreview(D);
-    { const PR = projects(D); if (PR.length) h += sectionSlot('projects', sec(T('المشاريع / مراكز التكلفة', 'Projects / cost centers'), tw([T('المشروع / المركز','Project / center'),T('الإيراد المسجل','Recorded revenue'),T('التكلفة المسجلة','Recorded cost'),T('مشتريات أصول/رأسمالية (خارج التكلفة والربح)','Asset purchases (outside cost/profit)'),T('صافي النتيجة','Net result')], PR.map(([name,p])=>[esc(name),fmt(p.rev),fmt(p.cost),fmt(p.cap),fmt(p.rev-p.cost)])))); }
+    h += sectionSlot('projects', projectProfitHtml(D));
     h += sectionSlot('position', sec('٢. ' + T('أرصدة حسابات المركز المالي (تراكمية: افتتاحي + حركة الفترة)', 'Balance-sheet balances (cumulative: opening + period movement)'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], [[T('الأصول', 'Assets'), fmt(F2.as.t)], [T('الالتزامات', 'Liabilities'), fmt(F2.li.t)], [T('حقوق الملكية (شاملة ربح الفترة)', 'Equity incl. profit'), fmt(F2.eq.t + F2.ni)]]) + movementNote() + (O.nb > 0.005 ? '<div style="font-size:12px;color:#c2185b;margin-top:4px">' + T('تنبيه: فرق في حركة الحسابات ' + fmt(O.nb) + '؛ راجع اكتمال السطور وتصنيف الحسابات.', 'Movement difference: verify source completeness and account classification.') + '</div>' : '')));
     const cash = reportCashMovements(D);
     const cashText = '<p>' + esc(cashHold()) + '</p><p>' + T('الفترة:', 'Period:') + ' <bdi dir="ltr">' + esc(D.from) + ' → ' + esc(D.to) + '</bdi></p>' + (cash.length ? tw([T('حساب نقدية (حسب التصنيف المعتمد، أو اسم الحساب عند غيابه)', 'Cash account (per verified classification, or account name when absent)'),T('الرصيد الافتتاحي', 'Opening balance'),T('صافي القيود المحمّلة داخل الفترة', 'Net of loaded in-period postings'),T('الرصيد الختامي بحسب الدفاتر', 'Closing per books'),T('مدين نقدية في الفترة','Cash debits in period'),T('دائن نقدية في الفترة','Cash credits in period')],cash.map(([k,o,m,c,b,dr,cr])=>[esc(k),o===null?T('غير متاح', 'Not available'):b==='partial'?fmt(o)+' ('+T('جزئي من القيود المحمّلة', 'partial, from loaded entries')+')':fmt(o),fmt(m),c===null?T('غير متاح', 'Not available')+(b==='partial'?' ('+T('الافتتاحي غير مثبت', 'opening unproven')+')':b==='conflict'?' ('+T('تعارض في حركة أو تواريخ الافتتاحي', 'conflict: opening activity or dates')+')':''):fmt(c),fmt(dr),fmt(cr)])) + '<p class="rh-review-note">' + (cash.some(x=>x[4]!=='verified')?T('لو الافتتاحي غير مؤكد، صافي القيود المحمّلة ممكن يشمل قيود افتتاحية المصدر ما عرّفهاش كافتتاحية. ما تعتبرهوش صافي حركة فترة مؤكد. ', 'When the opening is unverified, the net of loaded postings can include opening entries not identified by the source. Do not treat it as verified period movement. '):'') + T('الرصيد الافتتاحي المؤكد يؤخذ فقط من قيد نوعه افتتاحي في المصدر بتاريخ بداية الفترة أو قبلها. وجود قيود قبل الفترة لا يثبت أن الافتتاحي كامل، فيُعرض جزئيًا ولا يُحسب ختامي منه؛ وإن وُجد افتتاحي وقيود سابقة معًا فهو تعارض لا يُجمع. قيود أول يوم عادية تُحسب حركة. المدين والدائن حركة مسجلة في الدفاتر وقد يشملان تحويلات. هذا رصيد الدفاتر، وليس رصيد كشف البنك ولا مطابقة معه.', 'A verified opening comes only from an entry typed as opening in the source on or before the period start. Earlier loaded entries do not prove a complete opening, so they are shown as partial with no closing; a typed opening plus earlier entries is a conflict and is never added together. Ordinary first-day entries count as movement. Gross cash debits and credits are booked movements and can include transfers. This is the book balance, not a bank statement balance or a reconciliation.') + '</p>' : '<p>' + T('مفيش حساب نقدية ظاهر بالتصنيف المعتمد ولا باسم الحساب (بنك/نقد/صندوق). راجع أسماء وأكواد حسابات النقدية في القيود.', 'No cash account identified by verified classification or account name (bank/cash). Check cash account names and codes in the journal.') + '</p>');
@@ -712,7 +748,8 @@
     const allocations=tbl([label,T('مشتريات رأسمالية','Capital purchases'),T('حصة صافي النتيجة','Share of net result'),T('حصة التكلفة','Share of costs')],PR.map(([name,p])=>[esc(name),fmt(p.cap),pshare(p.rev-p.cost),sumCost?pct(p.cost,sumCost):'-']).concat([[T('الإجمالي','Total'),fmt(sumCap),sumProf>0?'100%':'-',sumCost?'100%':'-']]));
     const details=PR.flatMap(([name,p])=>p.items.slice().sort((a,b)=>b.v-a.v).slice(0,3).map(i=>[esc(name),isoNum(esc(i.date)),esc(i.ds),fmt(i.v)]));
     const evidence=details.length?tbl([label,T('التاريخ','Date'),T('البيان من القيد','Journal narration'),T('الإيراد المسجل','Recorded revenue')],details):'<p>'+T('لا توجد سطور إيراد في هذا الملحق.','No revenue lines in this appendix.')+'</p>';
-    h += sectionSlot('projects', sec(T('المشاريع / مراكز التكلفة', 'Projects / cost centers'), '<p class="rh-review-note">'+T('الربح هنا = الإيراد المسجل ناقص التكلفة المسجلة. الهامش = النتيجة ÷ الإيراد. الشرطة تعني أن النسبة غير محسوبة.', 'Profit here is recorded revenue less recorded cost. Margin is result ÷ revenue. A dash means the ratio was not calculated.')+'</p><div class="rh-project-table">'+summary+'</div><section class="rh-project-appendix" data-project-appendix><h4>'+T('ملحق المشاريع: توزيع التكلفة ومشتريات الأصول','Project appendix: cost allocation and asset purchases')+'</h4><p>'+T('حصة صافي النتيجة ليست نسبة إنجاز أو فوترة. المشتريات الرأسمالية لا تدخل في تكلفة المشروع أو نتيجته هنا.','Share of net result is not a completion or invoicing percentage. Capital purchases are outside project cost and result here.')+'</p><div class="rh-project-table">'+allocations+'</div><h4>'+T('ملحق المشاريع: عينة من سطور الإيراد','Project appendix: sample revenue lines')+'</h4><p>'+T('حتى ثلاثة سطور بأكبر قيمة مسجلة لكل مركز. هذه ليست قائمة فواتير ولا مجموع إيراد المركز.','Up to three largest recorded lines per center. Not an invoice list or a center revenue total.')+'</p><div class="rh-project-table rh-project-evidence">'+evidence+'</div></section>'));
+    h += sectionSlot('projects', projectProfitHtml(D));
+    h += sectionSlot('projects-detail', sec(T('المشاريع / مراكز التكلفة — تفاصيل إضافية', 'Projects / cost centers — extra detail'), '<p class="rh-review-note">'+T('الربح هنا = الإيراد المسجل ناقص التكلفة المسجلة. الهامش = النتيجة ÷ الإيراد. الشرطة تعني أن النسبة غير محسوبة.', 'Profit here is recorded revenue less recorded cost. Margin is result ÷ revenue. A dash means the ratio was not calculated.')+'</p><div class="rh-project-table">'+summary+'</div><section class="rh-project-appendix" data-project-appendix><h4>'+T('ملحق المشاريع: توزيع التكلفة ومشتريات الأصول','Project appendix: cost allocation and asset purchases')+'</h4><p>'+T('حصة صافي النتيجة ليست نسبة إنجاز أو فوترة. المشتريات الرأسمالية لا تدخل في تكلفة المشروع أو نتيجته هنا.','Share of net result is not a completion or invoicing percentage. Capital purchases are outside project cost and result here.')+'</p><div class="rh-project-table">'+allocations+'</div><h4>'+T('ملحق المشاريع: عينة من سطور الإيراد','Project appendix: sample revenue lines')+'</h4><p>'+T('حتى ثلاثة سطور بأكبر قيمة مسجلة لكل مركز. هذه ليست قائمة فواتير ولا مجموع إيراد المركز.','Up to three largest recorded lines per center. Not an invoice list or a center revenue total.')+'</p><div class="rh-project-table rh-project-evidence">'+evidence+'</div></section>'));
     h += analysis(F2, D, PR, sumRev, sumCost, sumProf, posProf);
     let pa = ''; try { pa = partnersAcct(D); } catch (e) { pa = ''; }
     return h + sectionSlot('partners',pa) + sectionSlot('dep',sec(T('الإهلاك', 'Depreciation'),depSummaryHtml(D))) + '</div>' + '<div class="rh-expense-break">' + sectionSlot('expenses',report(D)) + '</div>';
@@ -763,9 +800,9 @@
     const D = reportData(), block = scopeIssue(D); if(block) return '<div class="card">' + periodBar(null,true) + '<p role="alert">' + esc(block) + '</p>' + (D?.hasUnbalanced ? clearingCreditNotice(D) : '') + '</div>'; if (!D) return '<div class="card"><h3>' + T('📘 التقرير الشامل', '📘 Comprehensive report') + '</h3><p>' + T('ارفع ملف قيود اليومية (أو اسحبه من دفترة) ثم افتح هذا التقرير.', 'Upload the journal entries file (or pull it from Daftra), then open this report.') + '</p></div>';
     return '<div class="card">' + periodBar(block?null:D,true) + '<div class="row"><button class="btn" id="fv-o" style="' + (FULLV.v === 'owner' ? 'background:#ff7f0e' : '') + '">👤 ' + T('ملخص لصاحب المال', 'Owner summary') + '</button> <button class="btn" id="fv-a" style="' + (FULLV.v === 'acct' ? 'background:#ff7f0e' : '') + '">🧮 ' + T('تفصيل المحاسب', 'Accountant detail') + '</button> <span role="note">' + esc(reportExportHold()) + '</span> ' + photoBtn() + '</div></div>' + reportNav() + qaPanel() + '<div class="card" id="ex-body" data-report-export-scope="' + esc(D.from+' → '+D.to) + '" data-report-export-company="' + esc(CO()) + '">' + fullReport(D) + '</div>';
   }
-  const NAVS = {income:['قائمة الدخل','Results'],position:['حركة الحسابات','Account movements'],cash:['التدفق النقدي','Cash flow'],partners:['جاري الشركاء','Partners'],arap:['العملاء والموردين','Customers and suppliers'],inventory:['المخزون','Inventory'],dep:['الإهلاك','Depreciation'],other:['المقدمة والمستحقة والعهد','Prepaid, accrued and custody'],follow:['المتابعة','Follow-up'],projects:['المشاريع','Projects'],expenses:['المصروفات','Expenses']};
+  const NAVS = {income:['قائمة الدخل','Results'],position:['حركة الحسابات','Account movements'],cash:['التدفق النقدي','Cash flow'],partners:['جاري الشركاء','Partners'],arap:['العملاء والموردين','Customers and suppliers'],inventory:['المخزون','Inventory'],dep:['الإهلاك','Depreciation'],other:['المقدمة والمستحقة والعهد','Prepaid, accrued and custody'],follow:['المتابعة','Follow-up'],projects:['ربحية المشاريع والعقود','Project profitability'],expenses:['المصروفات','Expenses']};
   const reportSection = {owner:'income',acct:'income'}, reportOpen = {owner:new Set(),acct:new Set()};
-  const reportNav = () => '<div role="navigation" class="card noprint" id="rh-report-nav" aria-label="' + T('أقسام التقرير','Report sections') + '" style="position:sticky;top:65px;z-index:5;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:#fff">' + (FULLV.v==='owner'?['income','position','cash','partners','arap','inventory','dep','other','follow']:['income','position','projects','partners','dep','expenses']).map(k => '<button type="button" class="btn" data-report-jump="' + k + '" aria-current="' + (reportSection[FULLV.v]===k?'location':'false') + '">' + T(...NAVS[k]) + '</button>').join('') + '</div>';
+  const reportNav = () => '<div role="navigation" class="card noprint" id="rh-report-nav" aria-label="' + T('أقسام التقرير','Report sections') + '" style="position:sticky;top:65px;z-index:5;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:#fff">' + (FULLV.v==='owner'?['income','projects','position','cash','partners','arap','inventory','dep','other','follow']:['income','position','projects','partners','dep','expenses']).map(k => '<button type="button" class="btn" data-report-jump="' + k + '" aria-current="' + (reportSection[FULLV.v]===k?'location':'false') + '">' + T(...NAVS[k]) + '</button>').join('') + '</div>';
   function reportJump(k, move) {
     const target = document.querySelector ? document.querySelector('[data-report-section="' + k + '"]') : null; if (!target) { reportSection[FULLV.v]=k; return; }
     reportSection[FULLV.v] = k;

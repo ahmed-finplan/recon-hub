@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const H = () => window.__H, esc = s => H().esc(s), en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
-  const ST = { diag: [], maps: { acc: {}, tre: {} }, prog: 'daftra', sub: '', host: 'daftra.com', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, jrep: 1, journals: 0, isr: 1, bsr: 1, products: 1, stores: 1, stock: 1, staff: 1, purchase_orders: 1, expenses: 1, incomes: 1 }, log: [], busy: false, cors: false };
+  const ST = { diag: [], maps: { acc: {}, tre: {} }, prog: 'daftra', sub: '', host: 'daftra.com', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, jrep: 1, journals: 0, isr: 1, bsr: 1, products: 1, stores: 1, stock: 1, staff: 1, purchase_orders: 1, expenses: 1, incomes: 1, accstmt: 1, clistmt: 1, supstmt: 1 }, log: [], busy: false, cors: false, tbYears: [2024, 2025, new Date().getFullYear()] };
   const DAFTRA = [
     { id: 'tb', ar: 'ميزان المراجعة (الأهم)', en: 'Trial balance (most important)', path: '/reports/trial_balance_nets', special: 'tb' },
     { id: 'coa', ar: 'دليل الحسابات', en: 'Chart of accounts', path: '/journal_accounts.json', paged: 'limit' },
@@ -21,6 +21,9 @@
     { id: 'purchase_orders', ar: 'أوامر الشراء (لتحليل الموردين والمخزون)', en: 'Purchase orders (supplier and stock analysis)', path: '/purchase_orders.json', paged: 'limit' },
     { id: 'expenses', ar: 'المصروفات', en: 'Expenses', path: '/expenses.json', paged: 'limit' },
     { id: 'incomes', ar: 'الإيرادات', en: 'Incomes', path: '/incomes.json', paged: 'limit' },
+    { id: 'accstmt', ar: 'كشف حساب (محاولة: شركاء/عملاء/موردين، غير مؤكد المسار)', en: 'Account statement (attempt, path unconfirmed)', path: '/reports/account_statement', special: 'try' },
+    { id: 'clistmt', ar: 'كشف عميل (محاولة، غير مؤكد المسار)', en: 'Client statement (attempt, path unconfirmed)', path: '/reports/client_statement', special: 'try' },
+    { id: 'supstmt', ar: 'كشف مورد (محاولة، غير مؤكد المسار)', en: 'Supplier statement (attempt, path unconfirmed)', path: '/reports/supplier_statement', special: 'try' },
     { id: 'staff', ar: 'الموظفين (أسماء وآخر دخول، لتقرير نشاط الموظفين)', en: 'Staff (names and last login, for the activity report)', path: '/staff.json', paged: 'limit' }
   ];
   const ccOf = o => { if (!o || typeof o !== 'object') return ''; for (const k in o) if (/cost_?cent|project|مشروع/i.test(k) && o[k] !== null && o[k] !== '' && typeof o[k] !== 'object') return o[k]; for (const k in o) if (/cost_?cent/i.test(k) && o[k] && typeof o[k] === 'object') return o[k].name || o[k].code || o[k].id || ''; return ''; };
@@ -41,14 +44,15 @@
     return rows;
   }
   window.__arabize = arabize; window.__toCsv = toCsv;
-  async function pullTB(base, key) { // one call: level = deepest level returns every main account and account (the report is not paginated, max 3000 rows)
+  async function pullTB(base, key, year) { // year: trial balance for that year (opening=before, movement=period, closing=after); no year = cumulative to today
     const H0 = { headers: { apikey: key, Accept: 'application/json' } }, today = new Date().toISOString().slice(0, 10);
-    const q = extra => base + '/reports/trial_balance_nets?date_from=2000-01-01&date_to=' + today + '&accounts_display=display_all_accounts' + extra;
-    let r = await fetch(q(''), H0); if (!r.ok) { log('Trial balance: HTTP ' + r.status + (r.status === 403 ? ' (needs Accounting plugin, View all journals permission, and a key enabled for machine access)' : '')); return null; }
+    const dFrom = year ? year + '-01-01' : '2000-01-01', dTo = year ? (String(year) === today.slice(0, 4) ? today : year + '-12-31') : today;
+    const q = extra => base + '/reports/trial_balance_nets?date_from=' + dFrom + '&date_to=' + dTo + '&accounts_display=display_all_accounts' + extra;
+    let r = await fetch(q(''), H0); if (!r.ok) { log('Trial balance' + (year ? ' ' + year : '') + ': HTTP ' + r.status + (r.status === 403 ? ' (needs Accounting plugin, View all journals permission, and a key enabled for machine access)' : '')); return null; }
     let j = await r.json(), d = j.data || j; const ml = d.meta && d.meta.max_level;
     if (ml && ml > 1) { r = await fetch(q('&level=' + ml), H0); if (!r.ok) { log('Trial balance (level ' + ml + '): HTTP ' + r.status); return null; } j = await r.json(); d = j.data || j; }
     const g = (o, k) => (o && o[k] && +o[k]) || 0;
-    return (d.rows || []).map(x => { const dr = g(x.after, 'debit'), cr = g(x.after, 'credit'); return { 'الاسم': x.name, 'الكود': x.code, 'نوع الحساب': x.type === 'account' ? 'حساب فرعي' : 'حساب رئيسي', 'مدين': dr, 'دائن': cr, 'مدين قبل': g(x.before, 'debit'), 'دائن قبل': g(x.before, 'credit'), 'مدين الفترة': g(x.period, 'debit'), 'دائن الفترة': g(x.period, 'credit') }; });
+    return (d.rows || []).map(x => { const dr = g(x.after, 'debit'), cr = g(x.after, 'credit'), ob = g(x.before, 'debit'), oc = g(x.before, 'credit'), pd = g(x.period, 'debit'), pc = g(x.period, 'credit'); return { 'الاسم': x.name, 'الكود': x.code, 'نوع الحساب': x.type === 'account' ? 'حساب فرعي' : 'حساب رئيسي', 'سنة الميزان': year || '', 'من تاريخ': dFrom, 'إلى تاريخ': dTo, 'افتتاحي مدين': ob, 'افتتاحي دائن': oc, 'حركة مدين': pd, 'حركة دائن': pc, 'ختامي مدين': dr, 'ختامي دائن': cr, 'مدين': dr, 'دائن': cr, 'مدين قبل': ob, 'دائن قبل': oc, 'مدين الفترة': pd, 'دائن الفترة': pc }; });
   }
 
   const stripPct = s => String(s || '').split(/\)\s*,\s*/).map(x => x.replace(/\s*\(\s*\d+(\.\d+)?\s*%\s*\)?\s*$/, '').trim()).filter(Boolean).join(' + ');
@@ -68,18 +72,19 @@
     if (ccRows) log(T('سطور بمراكز تكلفة: ', 'Lines with cost centers: ') + ccRows.length); else log(T('تعذّر سحب مراكز التكلفة من التقرير؛ ارفع تقرير مراكز التكلفة أو استخدم الطريقة القديمة.', 'Could not pull cost centers from the report; upload the cost-center report or use the old route.'));
     return all.map(x => { const k = [x.id, x.account_id, +x.debit || 0, +x.credit || 0].join('|'), raw = km[k] && km[k].length ? km[k].shift() : ''; return { 'التاريخ': x.date, 'رقم القيد': x.number, 'بيان القيد': x.description || '', 'معرف الحساب': x.account_id, 'الحساب': x.account || '', 'كود الحساب': x.account_code || '', 'مدين': x.debit ?? '', 'دائن': x.credit ?? '', 'بيان السطر': x.description || '', 'مركز التكلفة': stripPct(raw), 'نسبة مركز التكلفة': raw, 'نوع المصدر': x.source_type || '', 'رقم المصدر': x.entity_id || '', 'عملة القيد': x.rhReportCurrency || '' }; });
   }
-  async function pullRep(base, hdr, gf, t) {
+  async function pullRep(base, hdr, gf, t, year) {
     const today = new Date().toISOString().slice(0, 10), y0 = today.slice(0, 4) + '-01-01';
-    const r = await gf(base + t.path + '?date_from=' + (t.id === 'isr' ? y0 : '2000-01-01') + '&date_to=' + today + '&accounts_display=display_accounts_with_transactions', hdr);
+    const r = await gf(base + t.path + '?date_from=' + (year ? year + '-01-01' : (t.id === 'isr' ? y0 : '2000-01-01')) + '&date_to=' + (year && String(year) !== today.slice(0, 4) ? year + '-12-31' : today) + '&accounts_display=display_accounts_with_transactions', hdr);
     if (!r.ok) { log(t.en + ': HTTP ' + r.status + (r.status === 403 || r.status === 404 ? T(' (غير متاح لهذا المفتاح أو الحساب)', ' (not available for this key or account)') : '')); return null; }
     const j = await r.json(), d = j.data || j, out = [];
-    const walk = (g, a, lvl) => { out.push({ 'القسم': g.title || g.key, 'الكود': a.code || '', 'الاسم': a.name || '', 'المستوى': a.level === null || a.level === undefined ? lvl : a.level, 'القيمة': a.value === undefined ? '' : a.value }); (a.children || []).forEach(c => walk(g, c, lvl + 1)); };
+    const walk = (g, a, lvl) => { out.push({ 'القسم': g.title || g.key, 'الكود': a.code || '', 'الاسم': a.name || '', 'المستوى': a.level === null || a.level === undefined ? lvl : a.level, 'القيمة': a.value === undefined ? '' : a.value, 'سنة التقرير': year || '' }); (a.children || []).forEach(c => walk(g, c, lvl + 1)); };
     (d.groups || []).forEach(g => { (g.accounts || []).forEach(a => walk(g, a, 0)); out.push({ 'القسم': g.title || g.key, 'الكود': '', 'الاسم': g.total_title || 'الإجمالي', 'المستوى': 0, 'القيمة': g.total === undefined ? '' : (g.total && g.total.value !== undefined ? g.total.value : g.total) }); });
     if (d.net_total) out.push({ 'القسم': '', 'الكود': '', 'الاسم': d.net_total.title || 'الصافي', 'المستوى': 0, 'القيمة': d.net_total.value });
     return out;
   }
   window.__CONNSET = (sub, host, key) => { ST.sub = sub || ''; if (host) ST.host = host; ST._key = key || ''; };
-  window.__DAF = { pullJrep: (...a) => pullJrep(...a), pullRep: (...a) => pullRep(...a) };
+  async function pullTry(base, hdr, gf, t) { const today = new Date().toISOString().slice(0, 10); const r = await gf(base + t.path + '?date_from=2015-01-01&date_to=' + today, hdr); if (!r.ok) { log(t.en + ': HTTP ' + r.status + T(' (المسار غير متاح لهذا الحساب/المفتاح؛ البديل: قيد الافتتاحي من القيود أو ملف ميزان المراجعة)', ' (path unavailable for this account/key; fallback: opening entries from journal or trial-balance file)')); return null; } const j = await r.json(); const its = items(j); return its.length ? its.map(x => flat(x)) : null; }
+  window.__DAF = { pullJrep: (...a) => pullJrep(...a), pullRep: (...a) => pullRep(...a), pullTB: (...a) => pullTB(...a), pullTry: (...a) => pullTry(...a) };
   async function pull() {
     if (window.__RHCO && !window.__RHCO.allow()) return H().toast(T('الشركة المحددة غير مفعّلة. فعّلها من الإعدادات أولًا.', 'The selected company is not activated. Activate it in Settings first.'));
     const key = document.getElementById('ckey').value.trim(), sub = ST.sub.trim().replace(/^https?:\/\//, '').replace(/\..*$/, '');
@@ -92,8 +97,9 @@
       for (const t of DAFTRA.filter(x => ST.sel[x.id] || (x.id === 'journals' && ST.sel.jrep))) {
         if (t.id === 'journals' && ST.jrepOk) { log(T('قيود اليومية القديمة تم تخطيها لأن تقرير القيود نجح.', 'Old journals pull skipped because the journal report worked.')); continue; }
         if (t.special === 'jrep') { try { const rows = await pullJrep(base, { headers: { apikey: key, Accept: 'application/json' } }, gfetch, sleep, key); if (rows && rows.length) { okAny = true; ST.jrepOk = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-journals.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + rows.length + ' ' + T('سطر', 'lines')); } else log(t.en + ': ' + T('فارغ أو فشل، سأستخدم الطريقة القديمة.', 'empty or failed; using the old route.')); } catch (e) { log(t.en + ': ' + String(e.message || e).slice(0, 120) + T(' (سأستخدم الطريقة القديمة)', ' (falling back to the old route)')); if (/Failed to fetch|NetworkError|net/i.test(String(e.message))) { ST.cors = true; } } continue; }
-        if (t.special === 'rep') { try { const rows = await pullRep(base, { headers: { apikey: key, Accept: 'application/json' } }, gfetch, t); if (rows && rows.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-' + t.id + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + rows.length + ' ' + T('سطر', 'lines')); } } catch (e) { log(t.en + ': ' + T('فشل الطلب', 'request failed')); } continue; }
-        if (t.special === 'tb') { try { const rows = await pullTB(base, key); if (rows) { okAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-trial-balance.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + rows.length + ' ' + T('حساب (رئيسي وفرعي)', 'accounts (main and sub)')); } } catch (e) { ST.cors = true; log(t.en + ': ' + T('المتصفح منع الطلب (CORS أو الشبكة).', 'Blocked by the browser (CORS or network).')); break; } continue; }
+        if (t.special === 'try') { try { const rows = await pullTry(base, { headers: { apikey: key, Accept: 'application/json' } }, gfetch, t); if (rows && rows.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-' + t.id + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + rows.length + ' ' + T('سطر', 'lines')); } else log(t.en + ': ' + T('لا بيانات؛ البديل قيد الافتتاحي/ملف الميزان.', 'no data; fallback opening entries/trial file.')); } catch (e) { log(t.en + ': ' + T('فشل الطلب؛ البديل قيد الافتتاحي/ملف الميزان.', 'request failed; fallback opening entries/trial file.')); } continue; }
+        if (t.special === 'rep') { for (const yr of [null].concat(ST.tbYears)) { try { const rows = await pullRep(base, { headers: { apikey: key, Accept: 'application/json' } }, gfetch, t, yr); if (rows && rows.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-' + t.id + (yr ? '-' + yr : '') + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + (yr ? ' ' + yr : '') + ': ' + rows.length + ' ' + T('سطر', 'lines')); } } catch (e) { log(t.en + (yr ? ' ' + yr : '') + ': ' + T('فشل الطلب', 'request failed')); } } continue; }
+        if (t.special === 'tb') { let tbAny = false; for (const yr of ST.tbYears.concat([null])) { try { const rows = await pullTB(base, key, yr); if (rows && rows.length) { okAny = true; tbAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], yr ? 'daftra-trial-balance-' + yr + '.csv' : 'daftra-trial-balance.csv', { type: 'text/csv' })]); log('✓ ' + (yr ? T('ميزان مراجعة ', 'Trial balance ') + yr + ' (' + yr + '-01-01 ← ' + yr + '-12-31): ' : t.en + ': ') + rows.length + ' ' + T('حساب (افتتاحي/حركة/ختامي)', 'accounts (opening/movement/closing)')); } else log(T('ميزان ', 'Trial balance ') + (yr || '') + ': ' + T('فارغ أو فشل؛ الافتتاحي سيؤخذ من قيد الرصيد الافتتاحي في القيود إن وُجد.', 'empty or failed; opening will come from opening entries in the journal if present.')); } catch (e) { ST.cors = true; log(t.en + ': ' + T('المتصفح منع الطلب (CORS أو الشبكة).', 'Blocked by the browser (CORS or network).')); break; } } if (!tbAny) log(T('تنبيه: لم يُسحب أي ميزان؛ ارفع ملف ميزان مراجعة فيه مدين قبل/دائن قبل أو تأكد من قيود الافتتاحي.', 'Warning: no trial balance pulled; upload a trial-balance file with opening debit/credit or check opening entries.')); continue; }
         let all = [], raw = [], page = 1, lastKeys = '', httpErr = '', seen = new Set(), pc = 0, total = 0, dupStop = false;
         const idOf = x => { if (isObj(x)) { if (x.id !== undefined) return 'i' + x.id; for (const k in x) if (isObj(x[k]) && x[k].id !== undefined) return k + x[k].id; } return JSON.stringify(x); };
         const isCost = t.id === 'cost', hdr = { headers: { apikey: key, Accept: 'application/json' } };
@@ -146,6 +152,7 @@
     h += '<label>API key<input id="ckey" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(ST._key || '') + '"></label></div>';
     h += '<details><summary>' + T('مراكز التكلفة: تُكتشف تلقائيًا. (خيار متقدم: اكتب أرقامها يدويًا إن فشل الاكتشاف)', 'Cost centers are discovered automatically. (Advanced: type IDs only if discovery fails)') + '</summary><label>' + T('أرقام مراكز التكلفة (اختياري)', 'Cost-center IDs (optional)') + '<input id="ccids" dir="ltr" placeholder="8,9" style="min-width:160px"></label></details>';
     h += '<div class="hint">' + DAFTRA.map(t => '<label style="margin-inline-end:12px"><input type="checkbox" data-t="' + t.id + '"' + (ST.sel[t.id] ? ' checked' : '') + '> ' + esc(t[en() ? 'en' : 'ar']) + '</label>').join('') + '</div>';
+    h += '<div class="hint"><b>' + T('سنين ميزان المراجعة والميزانية وقائمة الدخل (السنين السابقة للافتتاحي والمقارنة):', 'Trial balance / balance sheet / income years (previous years for opening and comparison):') + '</b> ' + [2023, 2024, 2025, new Date().getFullYear()].filter((v, i, a) => a.indexOf(v) === i).map(y => '<label style="margin-inline-end:10px"><input type="checkbox" data-tby="' + y + '"' + (ST.tbYears.includes(y) ? ' checked' : '') + '> ميزان ' + y + '</label>').join('') + '<div>' + T('كل سنة تُسحب لوحدها من 1 يناير إلى 31 ديسمبر: افتتاحي (قبل) + حركة مدين/دائن + ختامي، وتُربط بالشريك والحسابات بمصدر «ميزان السنة».', 'Each year is pulled separately Jan 1 to Dec 31: opening + debit/credit movement + closing, mapped to partners/accounts with source "TB year".') + '</div></div>';
     h += '<button class="btn" id="cgo"' + (ST.busy ? ' disabled' : '') + '>' + (ST.busy ? T('جارٍ السحب...', 'Pulling...') : T('اسحب الكل', 'Pull all')) + '</button>';
     if (ST.log.length) h += '<pre id="clog" style="direction:ltr;text-align:left;background:#0f1b3d;color:#e8ecf7;padding:10px;border-radius:8px;white-space:pre-wrap">' + esc(ST.log.join('\n')) + '</pre>';
     if (ST.diag.length) h += '<div class="hint">' + T('تقرير تشخيصي (أسماء الأعمدة وأعداد الصفوف فقط، بدون أي قيم بيانات ولا المفتاح):', 'Diagnostic (column names and row counts only; no data values, no key):') + '</div><button class="btn" id="cdiag">' + T('نسخ التقرير التشخيصي', 'Copy diagnostic') + '</button>';
@@ -157,7 +164,7 @@
   function bind() {
     const g = id => document.getElementById(id);
     g('csub').oninput = e => { ST.sub = e.target.value; }; g('chost').onchange = e => { ST.host = e.target.value; };
-    document.querySelectorAll('[data-t]').forEach(c => c.onchange = () => { ST.sel[c.dataset.t] = c.checked ? 1 : 0; });
+    document.querySelectorAll('[data-t]').forEach(c => c.onchange = () => { ST.sel[c.dataset.t] = c.checked ? 1 : 0; }); document.querySelectorAll('[data-tby]').forEach(c => c.onchange = () => { const y = +c.dataset.tby; ST.tbYears = c.checked ? [...new Set(ST.tbYears.concat([y]))].sort() : ST.tbYears.filter(x => x !== y); });
     g('cgo').onclick = pull; const cd = g('cdiag'); if (cd) cd.onclick = () => navigator.clipboard.writeText(JSON.stringify(ST.diag, null, 1)).then(() => H().toast(T('تم النسخ', 'Copied'))); const cp = g('ccopy'); if (cp) cp.onclick = () => navigator.clipboard.writeText(script()).then(() => H().toast(T('تم النسخ', 'Copied')));
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };

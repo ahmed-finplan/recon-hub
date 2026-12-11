@@ -43,7 +43,7 @@
     A.BAD.n = 0; A.BAD.ex = []; Core.toNum.AMB.n = 0; Core.toNum.AMB.ex = [];
     const by = k => ST.files.filter(f => f.kind === k); const B = { pipes: [], err: [] };
     const run = (label, fn) => { try { return fn(); } catch (e) { B.err.push(label + ': ' + e.message); return null; } };
-    const tbF = by('tb')[0] || by('tbg')[0], coaF = by('coa')[0];
+    const tbAll = by('tb').concat(by('tbg')); const tbF = tbAll.find(f => /daftra-trial-balance\.csv$/i.test(f.name)) || tbAll.slice().sort((a, b) => ((b.name.match(/20\d\d/) || [0])[0]) - ((a.name.match(/20\d\d/) || [0])[0]))[0], coaF = by('coa')[0]; // cumulative TB for statements; year TBs (ميزان 2024/2025/2026) feed opening/comparison, not replace current
     if (tbF) {
       const tbP = run('ميزان المراجعة', () => tbF.kind === 'tb' ? A.pqTB(tbF.aoa) : A.genericTB(tbF.aoa));
       if (tbP) {

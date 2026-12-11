@@ -37,10 +37,10 @@
     const cu = client && X.custs[client] ? X.custs[client] : Object.values(X.custs).find(r => client && normA(r.key).indexOf(normA(client)) >= 0) || null;
     const cc = ccName && X.ccs[ccName] ? X.ccs[ccName] : null;
     // revenue: lines on the linked cost center + revenue lines with no cc in entries touching the linked client (sales invoice client-only)
-    let ccRev = 0; const byEk = {}; X.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEk[k] = byEk[k] || []).push(l); });
+    let ccRev = 0; const revLines = []; const byEk = {}; X.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEk[k] = byEk[k] || []).push(l); });
     X.L.forEach(l => { if (!/^4/.test(l.code)) return; const ccs = X.ccOf(l);
-      if (ccName && ccs.indexOf(ccName) >= 0) ccRev += l.cr - l.dr;
-      else if (!ccs.length && client) { const k = l.ek || (l.date + '|' + l.no); if ((byEk[k] || []).some(q => clientMatch({ client }, q.acct, q.code))) ccRev += l.cr - l.dr; } });
+      if (ccName && ccs.indexOf(ccName) >= 0) { ccRev += l.cr - l.dr; revLines.push(l); }
+      else if (!ccs.length && client) { const k = l.ek || (l.date + '|' + l.no); if ((byEk[k] || []).some(q => clientMatch({ client }, q.acct, q.code))) { ccRev += l.cr - l.dr; revLines.push(l); } } });
     // shared cost center (other customers also post to it): attribute only this client's own invoiced
     // revenue, not the whole center revenue. Cost stays the full center cost, flagged as unallocated.
     const sharedWith = ccName ? Object.values(X.custs).filter(r => r !== cu && (r.ccs || []).indexOf(ccName) >= 0).map(r => r.key) : [];
@@ -48,7 +48,42 @@
     const ownRev = cu ? cu.rev : null;
     const rev = shared && ownRev !== null ? ownRev : ccRev;
     const invoiced = cu ? cu.rev : rev, invInc = cu ? cu.dr : null, paid = cu ? cu.cr : null;
-    return { invoiced: R2(invoiced), invInc: invInc === null ? null : R2(invInc), paid: paid === null ? null : R2(paid), cost: R2(cc ? cc.cost : 0), rev: R2(rev), ccRev: R2(ccRev), ownRev: ownRev === null ? null : R2(ownRev), shared, sharedWith, ccName, client, mapped: !!map };
+    const costLines = ccName ? X.L.filter(l => /^5/.test(l.code) && X.ccOf(l).indexOf(ccName) >= 0) : [];
+    const payLines = cu ? (cu.lines || []).filter(l => (l.cr || 0) > 0) : [];
+    const billLines = shared && client ? revLines.filter(l => { const k = l.ek || (l.date + '|' + l.no); return (byEk[k] || []).some(q => clientMatch({ client }, q.acct, q.code)); }) : revLines;
+    return { invoiced: R2(invoiced), invInc: invInc === null ? null : R2(invInc), paid: paid === null ? null : R2(paid), cost: R2(cc ? cc.cost : 0), rev: R2(rev), ccRev: R2(ccRev), ownRev: ownRev === null ? null : R2(ownRev), shared, sharedWith, ccName, client, mapped: !!map, revLines: billLines, costLines, payLines };
+  }
+
+  // Project/contract profitability: ONE source for comprehensive report + financial analysis.
+  // Contract value ex-VAT (saved contracts only, never invented); billed = invoiced revenue ex-VAT;
+  // collected = client-account credits (deposits/collections, VAT-inclusive cash); cost = cost-center expenses.
+  function profitability() {
+    const X = data(); if (!X) return { rows: [], total: null };
+    const mk = o => { o.billed = R2(o.billed || 0); o.cost = R2(o.cost || 0); o.collected = o.collected === null || o.collected === undefined ? null : R2(o.collected);
+      o.profit = R2(o.billed - o.cost); o.margin = o.billed ? R2(o.profit / o.billed * 100) : null;
+      o.remaining = o.contract === null || o.contract === undefined ? null : R2(o.contract - o.billed);
+      o.progress = o.contract ? R2(o.billed / o.contract * 100) : null;
+      o.spendPct = o.contract ? R2(o.cost / o.contract * 100) : (o.billed ? R2(o.cost / o.billed * 100) : null);
+      return o; };
+    const rows = [], coveredCc = new Set();
+    C.items.forEach(c => { const a = actualFor(c, X); if (a.ccName) coveredCc.add(a.ccName);
+      rows.push(mk({ project: c.project, client: a.client || c.customer || '', cc: a.ccName || c.cc || '', contract: exVat(c), contractInc: incVat(c),
+        billed: a.rev, collected: a.paid, cost: a.cost, shared: a.shared, sharedWith: a.sharedWith,
+        revLines: a.revLines || [], costLines: a.costLines || [], payLines: a.payLines || [] })); });
+    Object.values(X.ccs).forEach(cc => { if (coveredCc.has(cc.name)) return;
+      const map = LM.find(m => m.cc === cc.name);
+      const clients = Object.values(X.custs).filter(r => (r.ccs || []).indexOf(cc.name) >= 0);
+      const cu = map ? Object.values(X.custs).find(r => normA(r.key).indexOf(normA(map.client)) >= 0) : (clients.length === 1 ? clients[0] : null);
+      rows.push(mk({ project: (map && map.contract) || cc.name, client: cu ? cu.key : (map ? map.client : ''), cc: cc.name, contract: null, contractInc: null,
+        billed: cc.rev, collected: cu ? cu.cr : null, cost: cc.cost, shared: clients.length > 1, sharedWith: clients.map(r => r.key),
+        revLines: X.L.filter(l => /^4/.test(l.code) && X.ccOf(l).indexOf(cc.name) >= 0),
+        costLines: X.L.filter(l => /^5/.test(l.code) && X.ccOf(l).indexOf(cc.name) >= 0),
+        payLines: cu ? (cu.lines || []).filter(l => (l.cr || 0) > 0) : [] })); });
+    rows.sort((a, b) => (b.billed + b.cost) - (a.billed + a.cost));
+    const sum = k => R2(rows.reduce((t, r) => t + (r[k] || 0), 0));
+    const total = mk({ project: 'الإجمالي', client: '', cc: '', contract: rows.some(r => r.contract !== null) ? sum('contract') : null,
+      billed: sum('billed'), collected: rows.some(r => r.collected !== null) ? sum('collected') : null, cost: sum('cost') });
+    return { rows, total };
   }
   const noData = () => '<div class="card"><h3>لا توجد بيانات بعد</h3><div class="hint">ارفع ملف قيود اليومية (أو اسحبه من Daftra) ثم عُد إلى هنا. الأرقام الفعلية تؤخذ من قيود اليومية: الإيراد والتكلفة حسب مركز التكلفة، والفوترة والمدفوعات حسب حساب العميل.</div></div>';
 
@@ -145,5 +180,5 @@
     Object.keys(X.custs).forEach(cu => { const ct = toks(cu); Object.keys(X.ccs).forEach(cc => { if (LM.some(m => m.cc === cc)) return; const hit = toks(cc).some(t => ct.indexOf(t) >= 0); if (hit) out.push({ client: cu, cc, contract: '' }); }); });
     return out.slice(0, 10); }
   window.__LINKMAP = { list: () => LM.slice(), add: m => { LM.push(m); saveLM(); }, del: i => { LM.splice(i, 1); saveLM(); }, ccForEntry, normA };
-  window.__CONTRACTS = { get: () => C, exVat, incVat, data, actualFor, suggestLinks, lists: () => { const X = data(); return X ? { clients: Object.keys(X.custs).sort(), ccs: Object.keys(X.ccs).sort(), contracts: C.items.map(c => c.project) } : { clients: [], ccs: [], contracts: C.items.map(c => c.project) }; } };
+  window.__CONTRACTS = { get: () => C, exVat, incVat, data, actualFor, profitability, suggestLinks, lists: () => { const X = data(); return X ? { clients: Object.keys(X.custs).sort(), ccs: Object.keys(X.ccs).sort(), contracts: C.items.map(c => c.project) } : { clients: [], ccs: [], contracts: C.items.map(c => c.project) }; } };
 })();
