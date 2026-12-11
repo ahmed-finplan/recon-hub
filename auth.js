@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20261211z15';
+  var CACHE = '20261211z16';
   var CDN = [
     ['https://cdn.jsdelivr.net/npm/@e965/xlsx@0.20.3/dist/xlsx.full.min.js', 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT'],
     ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e'],
@@ -43,12 +43,17 @@
   window.RH_AUTH = api;
 
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+  function lsSet(k, v) { try { if (v == null) { localStorage.removeItem(k); return true; } localStorage.setItem(k, v); return localStorage.getItem(k) === v; } catch (e) { return false; } }
+  function cookieGet(k) { try { var m = document.cookie.match(new RegExp('(?:^|; )' + k + '=([^;]*)')); return m ? decodeURIComponent(m[1]) : null; } catch (e) { return null; } }
+  function cookieSet(k, v) { try { document.cookie = k + '=' + (v == null ? '' : encodeURIComponent(v)) + '; path=/; max-age=' + (v == null ? 0 : 31536000) + '; SameSite=Lax' + (location.protocol === 'https:' ? '; Secure' : ''); return v == null || cookieGet(k) === v; } catch (e) { return false; } }
+  function storageOk() { var t = 'rh_storage_test'; var ok = lsSet(t, '1'); lsSet(t, null); return ok; }
+  function saveCred(c) { var v = JSON.stringify(c); var a = lsSet(CRED_KEY, v); var b = cookieSet(CRED_KEY, v); return a || b; }
+  function clearCred() { lsSet(CRED_KEY, null); cookieSet(CRED_KEY, null); }
   function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
   function ssSet(k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} }
   function langAr() { try { return (localStorage.getItem('lang') || 'ar') === 'ar'; } catch (e) { return true; } }
   function TT(ar, en) { return langAr() ? ar : en; }
-  function cred() { try { return JSON.parse(lsGet(CRED_KEY) || 'null'); } catch (e) { return null; } }
+  function cred() { try { var v = lsGet(CRED_KEY); if (!v) { v = cookieGet(CRED_KEY); if (v) lsSet(CRED_KEY, v); } var c = JSON.parse(v || 'null'); return (c && c.user && c.hash && c.salt) ? c : null; } catch (e) { return null; } }
   function unlocked() { var c = cred(); return !!(c && ssGet(SESS_KEY) === c.user); }
 
   var loaded = false;
@@ -114,6 +119,7 @@
       + '<button type="button" class="go" id="rh-auth-go">' + (first ? TT('إنشاء القفل والدخول', 'Create lock and sign in') : TT('دخول', 'Sign in')) + '</button>'
       + '<div class="err" id="rh-auth-err" role="alert"></div>'
       + (first ? '' : '<div class="note"><a href="#" id="rh-auth-reset">' + TT('نسيت كلمة السر؟ إعادة تعيين قفل هذا المتصفح', 'Forgot password? Reset this browser lock') + '</a> ' + TT('(البيانات المحمّلة مش هتتمسح، لكن أي حد معاه الجهاز يقدر يعمل كده، فخلي قفل الجهاز نفسه قوي).', '(Loaded data is not deleted, but anyone with the device can do this, so keep the device lock itself strong).') + '</div>')
+      + (storageOk() ? '' : '<div class="err">' + TT('⚠ المتصفح ده حاجب التخزين أو فاتح في وضع خاص/داخل تطبيق، فالقفل مش هيتخزن وهيطلب إنشاء كل مرة. افتح الرابط في متصفح الموبايل نفسه (Chrome) مش من جوه تطبيق، واقفل الوضع الخاص.', '⚠ This browser blocks storage or is private/in-app, so the lock cannot be saved and will ask to create it every time. Open the link in the phone browser itself (Chrome), not inside an app, and turn off private mode.') + '</div>')
       + '<div class="note">' + privacyTxt() + '</div></div>';
     document.body.appendChild(d);
     var user = d.querySelector('#rh-auth-user'), pass = d.querySelector('#rh-auth-pass'),
@@ -126,7 +132,8 @@
         if (pass.value.length < 8) { err.textContent = TT('كلمة السر لازم تكون 8 حروف أو أكتر.', 'Password must be at least 8 characters.'); return; }
         if (pass.value !== pass2.value) { err.textContent = TT('كلمتا السر مش متطابقتين.', 'Passwords do not match.'); return; }
         makeCred(user.value, pass.value).then(function (c) {
-          lsSet(CRED_KEY, JSON.stringify(c)); ssSet(SESS_KEY, c.user); loadApp();
+          if (!saveCred(c) || !cred()) { err.textContent = TT('⚠ مقدرناش نحفظ القفل: المتصفح حاجب التخزين. افتح الرابط في Chrome نفسه مش من جوه تطبيق، واقفل الوضع الخاص، وحاول تاني.', '⚠ Could not save the lock: this browser blocks storage. Open the link in Chrome itself, not inside an app, turn off private mode, and retry.'); return; }
+          ssSet(SESS_KEY, c.user); loadApp();
         });
       } else {
         verifyCred(cred(), user.value, pass.value).then(function (ok) {
@@ -141,7 +148,7 @@
     if (reset) reset.onclick = function (e) {
       e.preventDefault();
       if (confirm(TT('إعادة تعيين قفل هذا المتصفح؟ هتنشئ اسم مستخدم وكلمة سر جداد. البيانات المحمّلة والإعدادات مش هتتمسح.', 'Reset this browser lock? You will create a new username and password. Loaded data and settings are not deleted.'))) {
-        lsSet(CRED_KEY, null); ssSet(SESS_KEY, null); location.reload();
+        clearCred(); ssSet(SESS_KEY, null); location.reload();
       }
     };
     user.focus();
@@ -180,7 +187,8 @@
         if (np && np.length < 8) { err.textContent = TT('كلمة السر الجديدة لازم تكون 8 حروف أو أكتر.', 'New password must be at least 8 characters.'); return; }
         if (!nu && !np) { err.textContent = TT('اكتب اسم مستخدم جديد أو كلمة سر جديدة.', 'Enter a new username or password.'); return; }
         makeCred(nu || cred().user, np || cur).then(function (nc) {
-          lsSet(CRED_KEY, JSON.stringify(nc)); ssSet(SESS_KEY, nc.user);
+          if (!saveCred(nc)) { err.textContent = TT('⚠ مقدرناش نحفظ التغيير: التخزين محجوب في المتصفح ده.', '⚠ Could not save: storage is blocked in this browser.'); return; }
+          ssSet(SESS_KEY, nc.user);
           err.style.color = '#0a7a33'; err.textContent = TT('تم التغيير على هذا المتصفح ✔', 'Changed in this browser ✔');
           card.querySelector('b').textContent = nc.user;
         });
