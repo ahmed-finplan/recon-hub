@@ -25,6 +25,7 @@
     ['رصيد سالب / مبلغ صغير', 'بنك رصيده دائن، أو سطور بمبالغ أصغر من هللة بتتقرب لصفر.', 'راجع إشارة الرصيد والقيود العكسية، والمبالغ الصغيرة راجع مصدرها وتقريبها.']
   ];
   const MKEY = 'rh_audit_manual_v1';
+  let auType = ''; // selected finding type filter ('' = الكل)
   const manual = () => { try { const a = JSON.parse(localStorage.getItem(MKEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
   const saveManual = a => { try { localStorage.setItem(MKEY, JSON.stringify(a)); } catch (e) { } };
   function addManual(scope, entry, text) {
@@ -310,17 +311,30 @@
   const entryCell = n => (n.entries && n.entries.length)
     ? n.entries.slice(0, 6).map(e => '<button type="button" class="btn audit-entry-link" data-entry="' + esc(e) + '" title="' + T('افتح سطور القيد', 'Open entry lines') + '" style="padding:1px 8px;font-weight:700">🧾 ' + esc(e) + '</button>').join(' ') + (n.entries.length > 6 ? ' <span style="font-size:11px;color:#555">+' + (n.entries.length - 6) + ' ' + T('قيد آخر', 'more') + '</span>' : '')
     : '<span style="color:#888">—</span>';
-  function auditReport(D) {
-    const notes = auditNotes(D), S = summary(notes);
+  function auditReport(D, onlyType) {
+    const allNotes = auditNotes(D);
+    const notes = onlyType ? allNotes.filter(n => n.type === onlyType) : allNotes, S = summary(notes);
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">🔎 ' + T('تقرير Audit — خلاصة الملاحظات', 'Audit report — findings summary') + '</h1>' +
-      '<div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + ' · ' + T('تنبيهات للمراجعة وليست أخطاء مؤكدة', 'Review flags, not confirmed errors') + '</div>';
+      '<div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + ' · ' + T('تنبيهات للمراجعة وليست أخطاء مؤكدة', 'Review flags, not confirmed errors') + (onlyType ? ' · <b>' + T('بند واحد بس: ', 'Single section: ') + esc(onlyType) + ' (' + notes.length + ')</b>' : '') + '</div>';
+    if (!onlyType) { // الملاحظات فوق: اضغط النوع يفلتر ويمرر لقسمه
+      const byT = {}; allNotes.forEach(n => { (byT[n.type] = byT[n.type] || []).push(n); });
+      const types = Object.keys(byT).sort((a, b) => Math.max(...byT[b].map(n => SEV[n.sev][2])) - Math.max(...byT[a].map(n => SEV[n.sev][2])) || byT[b].length - byT[a].length);
+      const btn = (t, label, count, color) => '<button type="button" class="btn audit-type-btn" data-type="' + esc(t) + '" style="border:2px solid ' + color + ';border-radius:20px;padding:6px 14px;font-weight:700;background:' + (auType === t ? color : '#fff') + ';color:' + (auType === t ? '#fff' : '#14285a') + '">' + esc(label) + ' <span style="background:#14285a;color:#fff;border-radius:12px;padding:0 8px">' + count + '</span></button>';
+      h += '<style>@media print{.au-noprint{display:none!important}}</style>' +
+        '<div id="au-nav" class="au-noprint" style="position:sticky;top:0;z-index:6;background:#fff;border:2px solid #14285a;border-radius:12px;padding:10px;margin:10px 0;box-shadow:0 2px 10px rgba(20,40,90,.15)">' +
+        '<div style="font-weight:800;color:#14285a;margin-bottom:8px">📌 ' + T('الملاحظات: اضغط أي نوع يجيبلك البند ده بس', 'Findings: tap a type to jump to that section only') + ' · <span id="au-visible">' + allNotes.length + '</span>/' + allNotes.length + '</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' + btn('', T('الكل', 'All'), allNotes.length, '#14285a') +
+        types.map(t => btn(t, t, byT[t].length, SEV[byT[t].slice().sort((a, b) => SEV[b.sev][2] - SEV[a.sev][2])[0].sev][1])).join('') + '</div>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><input type="search" class="audit-search" placeholder="' + T('ابحث في الملاحظات: نوع أو حساب أو رقم قيد...', 'Search findings...') + '" style="flex:1;min-width:200px;padding:8px">' +
+        '<button type="button" class="btn audit-pdf-all" style="font-weight:800">🖨 ' + T('PDF التقرير كله', 'PDF whole report') + '</button></div></div>';
+    }
     h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' +
       card(T('إجمالي الملاحظات', 'Total findings'), notes.length, '#14285a') +
       card(T('عالية', 'High'), S.bySev.high, SEV.high[1]) + card(T('متوسطة', 'Medium'), S.bySev.med, SEV.med[1]) + card(T('منخفضة', 'Low'), S.bySev.low, SEV.low[1]) +
       card(T('مبلغ معرض تقريبي', 'Approx. amount at risk'), fmt(S.exposure), '#d62728') + '</div>';
     h += '<div style="font-size:12px;color:#555">' + T('المبلغ المعرض مجموع مبالغ الملاحظات وقد يتداخل بين الأنواع، فهو مؤشر أولوية مش رقم خسارة.', 'Exposure may overlap between types; it is a priority indicator.') + '</div>';
 
-    { const totDr = (D.L || []).reduce((t, l) => t + (l.dr || 0), 0), mat = r2(totDr * 0.01);
+    if (!onlyType) { const totDr = (D.L || []).reduce((t, l) => t + (l.dr || 0), 0), mat = r2(totDr * 0.01);
       const risk = (S.bySev.high >= 3 || (mat > 0 && S.exposure > mat * 5)) ? ['عالية', '#c2185b'] : (S.bySev.high >= 1 || S.bySev.med >= 5 || (mat > 0 && S.exposure > mat)) ? ['متوسطة', '#ff7f0e'] : ['منخفضة', '#0b6e4f'];
       const recs = [...new Set(S.top.map(n => n.action))].slice(0, 5);
       h += '<div style="border:2px solid ' + risk[1] + ';border-radius:10px;padding:10px 14px;margin:10px 0;line-height:1.9"><b>🧭 ' + T('الرأي التنفيذي للمراجعة', 'Executive Audit opinion') + '</b><br>' +
@@ -330,16 +344,16 @@
         (notes.length ? T('الخلاصة: في ' + notes.length + ' ملاحظة، أهمها ' + S.top.map(n => n.title).slice(0, 3).join('، ') + '. ابدأ بالعالية الخطورة قبل اعتماد الفترة.', 'Start with high-severity findings before approving the period.')
           : T('الخلاصة: لا ملاحظات جوهرية في الفحوص الآلية للفترة المحملة.', 'No material findings in automated checks.')) +
         (recs.length ? '<br><b>' + T('توصيات مرتبة بالأولوية:', 'Prioritised recommendations:') + '</b><ol style="margin:4px 0">' + recs.map(r => '<li>' + esc(r) + '</li>').join('') + '</ol>' : '') + '</div>'; }
-    if (S.top.length) h += '<h3 style="color:#14285a">' + T('أهم 5 ملاحظات', 'Top 5 findings') + '</h3><ol style="line-height:1.9">' +
+    if (!onlyType && S.top.length) h += '<h3 style="color:#14285a">' + T('أهم 5 ملاحظات', 'Top 5 findings') + '</h3><ol style="line-height:1.9">' +
       S.top.map(n => '<li><b style="color:' + SEV[n.sev][1] + '">' + esc(n.title) + '</b> · ' + T('رقم القيد: ', 'Entry no.: ') + entryCell(n) + ' — ' + esc(n.detail) + ' · ' + fmt(n.amt) + '<br><span style="font-size:12px;color:#444">' + esc(n.evidence) + ' ← ' + esc(n.action) + '</span></li>').join('') + '</ol>';
-    else h += '<p style="color:#0b6e4f;font-weight:700">' + T('لا ملاحظات Audit في الفترة المحمّلة. نظيف في الفحوص الآلية، وده مش بديل عن مراجعتك.', 'No Audit findings in loaded period.') + '</p>';
-    h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">' + Object.keys(S.byType).map(t => '<span style="border:1px solid #c7d2fe;background:#f5f7ff;border-radius:20px;padding:2px 10px;font-size:12px"><b>' + esc(t) + '</b>: ' + S.byType[t] + '</span>').join('') + '</div>';
+    else if (!onlyType) h += '<p style="color:#0b6e4f;font-weight:700">' + T('لا ملاحظات Audit في الفترة المحمّلة. نظيف في الفحوص الآلية، وده مش بديل عن مراجعتك.', 'No Audit findings in loaded period.') + '</p>';
     const groups = {}; notes.forEach(n => (groups[n.type] = groups[n.type] || []).push(n));
     Object.keys(groups).forEach(t => {
-      h += '<h3 style="color:#14285a">' + esc(t) + ' (' + groups[t].length + ')</h3><div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('الملاحظة', 'Finding') + '</th><th>' + T('الخطورة', 'Severity') + '</th><th>' + T('رقم القيد', 'Entry no.') + '</th><th>' + T('القيد / الحساب', 'Entry / account') + '</th><th>' + T('المبلغ', 'Amount') + '</th><th>' + T('الدليل', 'Evidence') + '</th><th>' + T('الإجراء المقترح', 'Recommended action') + '</th></tr></thead><tbody>' +
-        groups[t].map(n => '<tr class="audit-row"><td><b style="color:' + SEV[n.sev][1] + '">' + esc(n.title) + '</b></td><td>' + SEV[n.sev][0] + '</td><td>' + entryCell(n) + '</td><td>' + esc(n.detail) + (n.extra || '') + '</td><td>' + fmt(n.amt) + '</td><td>' + esc(n.evidence) + '</td><td>' + esc(n.action) + '</td></tr>').join('') + '</tbody></table></div>';
+      h += '<section class="audit-group" data-type="' + esc(t) + '"><h3 style="color:#14285a;display:flex;gap:10px;align-items:center;flex-wrap:wrap">' + esc(t) + ' (' + groups[t].length + ')' +
+        '<button type="button" class="btn audit-pdf-type au-noprint" data-type="' + esc(t) + '" style="font-size:12px;padding:3px 12px">🖨 ' + T('PDF البند ده بس', 'PDF this section only') + '</button></h3><div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('الملاحظة', 'Finding') + '</th><th>' + T('الخطورة', 'Severity') + '</th><th>' + T('رقم القيد', 'Entry no.') + '</th><th>' + T('القيد / الحساب', 'Entry / account') + '</th><th>' + T('المبلغ', 'Amount') + '</th><th>' + T('الدليل', 'Evidence') + '</th><th>' + T('الإجراء المقترح', 'Recommended action') + '</th></tr></thead><tbody>' +
+        groups[t].map(n => '<tr class="audit-row" data-type="' + esc(t) + '"><td><b style="color:' + SEV[n.sev][1] + '">' + esc(n.title) + '</b></td><td>' + SEV[n.sev][0] + '</td><td>' + entryCell(n) + '</td><td>' + esc(n.detail) + (n.extra || '') + '</td><td>' + fmt(n.amt) + '</td><td>' + esc(n.evidence) + '</td><td>' + esc(n.action) + '</td></tr>').join('') + '</tbody></table></div></section>';
     });
-    h += manualHtml() + examplesHtml() + '</div>';
+    h += (onlyType ? '' : manualHtml() + examplesHtml()) + '</div>';
     return h;
   }
   function auditXl(D) {
@@ -376,7 +390,26 @@
     const D = () => window.__EXPDATA && window.__EXPDATA();
     const p = document.getElementById('au-pdf'); if (p) p.onclick = () => { const d = D(); if (!d) return; const r = document.getElementById('printroot'); if (r) { r.innerHTML = auditReport(d); document.body.classList.add('printing'); setTimeout(() => { window.print(); document.body.classList.remove('printing'); }, 50); } };
     const x = document.getElementById('au-xl'); if (x) x.onclick = () => { const d = D(); if (d) auditXl(d); };
-    const q = document.getElementById('au-q'); if (q) q.oninput = () => { const v = q.value.trim(); document.querySelectorAll('#au-body .audit-row').forEach(r => { r.style.display = !v || r.textContent.includes(v) ? '' : 'none'; }); };
+    const printAu = type => { const d = D(); if (!d) return; const r = document.getElementById('printroot'); if (r) { r.innerHTML = auditReport(d, type || ''); document.body.classList.add('printing'); setTimeout(() => { window.print(); document.body.classList.remove('printing'); }, 50); } };
+    document.querySelectorAll('.audit-pdf-all').forEach(b => b.onclick = () => printAu(''));
+    document.querySelectorAll('.audit-pdf-type').forEach(b => b.onclick = () => printAu(b.dataset.type));
+    const applyAu = () => {
+      const inp = document.querySelector('.audit-search'), v = inp ? inp.value.trim() : '';
+      let vis = 0;
+      document.querySelectorAll('#au-body .audit-row').forEach(r => { const show = (!auType || r.dataset.type === auType) && (!v || r.textContent.includes(v)); r.style.display = show ? '' : 'none'; if (show) vis++; });
+      document.querySelectorAll('#au-body .audit-group').forEach(g => { g.style.display = [...g.querySelectorAll('.audit-row')].some(r => r.style.display !== 'none') ? '' : 'none'; });
+      const vc = document.getElementById('au-visible'); if (vc) vc.textContent = vis;
+      document.querySelectorAll('.audit-type-btn').forEach(b => { const on = (b.dataset.type || '') === auType; b.style.background = on ? '#14285a' : '#fff'; b.style.color = on ? '#fff' : '#14285a'; });
+    };
+    document.querySelectorAll('.audit-type-btn').forEach(b => b.onclick = () => {
+      auType = b.dataset.type || ''; applyAu();
+      const sec = auType ? [...document.querySelectorAll('#au-body .audit-group')].find(g => g.dataset.type === auType) : document.getElementById('au-nav');
+      if (sec && sec.scrollIntoView) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    const syncQ = src => { document.querySelectorAll('.audit-search, #au-q').forEach(i => { if (i !== src) i.value = src.value; }); applyAu(); };
+    document.querySelectorAll('.audit-search').forEach(i => i.oninput = () => syncQ(i));
+    const q = document.getElementById('au-q'); if (q) q.oninput = () => syncQ(q);
+    applyAu();
     const add = document.getElementById('au-add'); if (add) add.onclick = () => {
       const n = addManual((document.getElementById('au-scope') || {}).value, (document.getElementById('au-entry') || {}).value, (document.getElementById('au-text') || {}).value);
       if (n) { H().toast(T('اتحفظت ملاحظتك', 'Note saved')); window.__render(); } else H().toast(T('اكتب نص الملاحظة الأول', 'Write the note first'));
@@ -404,5 +437,5 @@
     });
     document.querySelectorAll('.audit-man-del').forEach(b => b.onclick = () => { saveManual(manual().filter(n => n.id !== b.dataset.id)); window.__render(); });
   };
-  window.__AUDIT = { notes: () => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditNotes(D) : []; }, summary, examples: EXAMPLES, manual, addManual, html: () => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditReport(D) : ''; } };
+  window.__AUDIT = { notes: () => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditNotes(D) : []; }, summary, examples: EXAMPLES, manual, addManual, html: t => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditReport(D, t || '') : ''; } };
 })();
