@@ -20,6 +20,7 @@
     ['مركز تكلفة / بيان / مرفق ناقص', 'مصروف مشروع بدون مركز تكلفة أو بيان أو مرفق.', 'أضف مركز التكلفة والبيان والمرفق عشان ربحية المشروع والمراجعة تبقى مظبوطة.', '1090'],
     ['مبلغ كبير دائري', 'مصروف 100,000 بالضبط بدون تفصيل.', 'اطلب المستند والتفصيل؛ المبالغ الدائرية الكبيرة محتاجة دليل أقوى.', '1100'],
     ['إقفال / افتتاحي مكرر', 'قيد إقفال 653,704.55 ورصيد افتتاحي بنفس المبلغ في اليوم اللي بعده.', 'تأكد إن الافتتاحي مش مكرر فوق الإقفال؛ الحركة الحقيقية لازم تنفصل عن الترحيل.', '303 / 304'],
+    ['عميل مكرر', 'عميل متكون مرتين: كود 12041088 عليه فواتير وكود 12041120 عليه تحصيلات، فالرصيد متقسم.', 'افتح «فين بالظبط» في الملحوظة، شوف قيود كل كود، وادمج المكرر في الأصلي واقفله.', '1075 / 1076'],
     ['دليل الحسابات', 'حساب «عملاء» بكود 2211001 تحت الموردين، أو كود مكرر باسمين مختلفين.', 'انقل الحساب للمجموعة الصحيحة بالكود المقترح، واعمل قيد تصحيح بالرصيد لو الحساب عليه حركة.', '— (حساب)'],
     ['رصيد سالب / مبلغ صغير', 'بنك رصيده دائن، أو سطور بمبالغ أصغر من هللة بتتقرب لصفر.', 'راجع إشارة الرصيد والقيود العكسية، والمبالغ الصغيرة راجع مصدرها وتقريبها.']
   ];
@@ -75,10 +76,53 @@
     Object.keys(codes).filter(c => c && new Set(codes[c].map(a => a.name)).size > 1).forEach(c =>
       push('دليل الحسابات', 'high', T('كود مكرر بأسماء مختلفة', 'Duplicate code, different names'), c + ': ' + codes[c].map(a => a.name).join(' / '), codes[c][0].bal,
         T('نفس الكود مستخدم لأكثر من حساب في ' + src, 'Same code used for several accounts'), T('وحّد الكود لحساب واحد وانقل الباقي لأكواد جديدة.', 'Keep one account per code.')));
-    const names = {}; list.forEach(a => { const k = a.name.trim(); if (k) (names[k] = names[k] || []).push(a); });
-    Object.keys(names).filter(n => new Set(names[n].map(a => a.code)).size > 1).forEach(n =>
-      push('دليل الحسابات', 'med', T('اسم حساب مكرر بأكواد مختلفة', 'Duplicate account name'), n + ': ' + names[n].map(a => a.code).join('، '), names[n].reduce((t, a) => t + Math.abs(a.bal), 0),
-        T('نفس الاسم على أكثر من كود يلخبط التقارير', 'Same name on several codes'), T('ادمج الحسابات أو ميّز الأسماء بوضوح.', 'Merge or rename clearly.')));
+    // Duplicate client/account: ONE grouped note per normalized name, showing exactly
+    // where: both codes, balance per code, and every composing entry (no/date/amount/desc).
+    const normName = x => String(x || '').replace(/[\u064B-\u0652]/g, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+      .replace(/^(شركه|شركة|مؤسسه|مؤسسة|موسسه)\s+/, '').replace(/[^\w\u0600-\u06FF]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    const allLines = [...((D && D.opnAll) || []), ...((D && D.L) || [])];
+    const names = {}; list.forEach(a => { const k = normName(a.name); if (k) (names[k] = names[k] || []).push(a); });
+    // Parent/type key: same name under DIFFERENT parents (e.g. مصروف تسويق تحت بيعي
+    // وكود تاني تحت إداري، أو عميل ومورد بنفس الاسم) is legitimate, NOT a duplicate.
+    const parentKey = code => { const c = String(code || '');
+      if (/^12041/.test(c)) return '12041'; if (/^1204/.test(c)) return '1204';
+      if (/^2211/.test(c)) return '2211'; if (/^1212/.test(c)) return '1212';
+      return c.length >= 3 ? c.slice(0, 2) : c; };
+    const parentLab = code => implicitParent(code) || (parentKey(code) + ' ' + (GROUP[String(code)[0]] || ''));
+    Object.values(names).forEach(group => {
+      const byCode = {}; group.forEach(a => { if (a.code && !byCode[a.code]) byCode[a.code] = a; });
+      const allAccts = Object.values(byCode); if (allAccts.length < 2) return;
+      const byParent = {}; allAccts.forEach(a => (byParent[parentKey(a.code)] = byParent[parentKey(a.code)] || []).push(a));
+      Object.values(byParent).filter(g => g.length >= 2).forEach(accts => {
+      const otherParent = allAccts.filter(a => parentKey(a.code) !== parentKey(accts[0].code));
+      const isClient = accts.some(a => /^1204/.test(a.code));
+      const isSupplier = accts.some(a => /^2211/.test(a.code));
+      const kindAr = isClient ? 'العميل' : isSupplier ? 'المورد' : 'الحساب';
+      const dispName = accts[0].name;
+      let totalEntries = 0; const entryNos = [], textParts = [];
+      const blocks = accts.map(a => {
+        const lines = allLines.filter(l => String(l.code || '') === a.code).slice().sort((x, y) => String(x.date).localeCompare(String(y.date)));
+        totalEntries += lines.length;
+        lines.forEach(l => { entryNos.push(l.no || ('سطر ' + l.row));
+          textParts.push(a.code + ' | قيد ' + (l.no || ('سطر ' + l.row)) + ' | ' + (l.date || '') + ' | مدين ' + fmt(l.dr || 0) + ' | دائن ' + fmt(l.cr || 0) + ' | ' + (l.ds || l.es || '')); });
+        const rows = lines.length ? lines.map(l => '<tr><td><b>🧾 ' + esc(l.no || ('سطر ' + l.row)) + '</b></td><td>' + esc(l.date || '-') + '</td><td>' + fmt(l.dr || 0) + '</td><td>' + fmt(l.cr || 0) + '</td><td>' + esc(l.ds || l.es || '-') + '</td></tr>').join('')
+          : '<tr><td colspan="5">' + T('لا قيود محملة على الكود ده في الفترة دي — الحساب موجود في الدليل بس.', 'No loaded entries on this code.') + '</td></tr>';
+        return '<div style="margin:6px 0"><b>' + esc(a.code) + ' - ' + esc(a.name) + '</b> · ' + T('الأب: ', 'Parent: ') + esc(parentLab(a.code)) + ' · ' + T('الرصيد', 'Balance') + ' <b>' + fmt(a.bal) + '</b> · ' + lines.length + ' ' + T('سطر قيد', 'entry lines') +
+          '<table style="width:100%;margin-top:4px"><thead><tr><th>' + T('رقم القيد', 'Entry no.') + '</th><th>' + T('التاريخ', 'Date') + '</th><th>' + T('مدين', 'Debit') + '</th><th>' + T('دائن', 'Credit') + '</th><th>' + T('الوصف', 'Description') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+      }).join('');
+      push(isClient ? 'عميل مكرر' : isSupplier ? 'مورد مكرر' : 'حساب مكرر', 'med',
+        isClient ? T('عميل متكون مرتين بأكواد مختلفة', 'Customer created twice with different codes')
+          : isSupplier ? T('مورد متكون مرتين بأكواد مختلفة', 'Supplier created twice with different codes')
+          : T('حساب مكرر: نفس الاسم ونفس الأب بأكواد مختلفة', 'Duplicate account: same name and parent, different codes'),
+        dispName + ': ' + accts.map(a => a.code + ' (' + T('الأب', 'parent') + ' ' + parentLab(a.code) + '، ' + T('رصيد', 'balance') + ' ' + fmt(a.bal) + ')').join('، '),
+        accts.reduce((t, a) => t + Math.abs(a.bal), 0),
+        T('نفس ' + kindAr + ' متسجل على ' + accts.length + ' أكواد (' + accts.map(a => a.code).join('، ') + ') وكلهم تحت نفس الأب (' + parentLab(accts[0].code) + ')، فده تكرار حقيقي والرصيد متقسم بينهم والتقارير بتتلخبط.' + (otherParent.length ? ' وفي نفس الاسم تحت أب مختلف (' + otherParent.map(a => a.code + ' ← ' + parentLab(a.code)).join('، ') + ') وده مش محسوب تكرار، غالبًا مشروع زي إداري وبيعي.' : '') + ' افتح «فين بالظبط» تحت عشان تشوف كل قيد مكون كل كود برقمه وتاريخه.', 'Same name and same parent on several codes; same name under a different parent is not counted.'),
+        T('ادمجهم: سيب الكود الأصلي، وانقل رصيد وقيود الكود المكرر ليه بقيد تصحيح، واقفل الكود المكرر في البرنامج عشان ما يتكونش تاني.', 'Merge into the original code and close the duplicate.'),
+        entryNos,
+        { html: '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700;color:#14285a">📍 ' + T('فين بالظبط؟ كل القيود المكونة لكل كود', 'Exactly where? Every composing entry per code') + ' (' + totalEntries + ' ' + T('سطر', 'lines') + ')</summary>' + blocks + '</details>',
+          text: textParts.join(' || ') });
+      });
+    });
     const codeSet = new Set(list.map(a => a.code)), implicit = [], orphans = [];
     list.forEach(a => {
       const exp = expectedGroup(a.name, a.code), first = String(a.code || '')[0];
@@ -118,7 +162,7 @@
   }
   function auditNotes(D) {
     const L = (D && D.L) || [], out = [];
-    const push = (type, sev, title, detail, amt, evidence, action, entries) => out.push({ type, sev, title, detail, amt: r2(Math.abs(amt || 0)), evidence: evidence || '', action: action || '', entries: [...new Set((entries || []).map(x => String(x == null ? '' : x).trim()).filter(Boolean))] });
+    const push = (type, sev, title, detail, amt, evidence, action, entries, extra) => out.push({ type, sev, title, detail, amt: r2(Math.abs(amt || 0)), evidence: evidence || '', action: action || '', entries: [...new Set((entries || []).map(x => String(x == null ? '' : x).trim()).filter(Boolean))], extra: (extra && extra.html) || '', detailText: (extra && extra.text) || '' });
     const byEnt = {}; L.forEach(l => { const k = l.ek || l.no || ('r' + l.row); (byEnt[k] = byEnt[k] || []).push(l); });
     const entLab = es => T('قيد ', 'Entry ') + (es[0].no || ('سطر ' + es[0].row)) + ' | ' + es[0].date;
     const entNos = (...groups) => groups.flatMap(es => es.map(l => l.no || ('سطر ' + l.row)));
@@ -293,7 +337,7 @@
     const groups = {}; notes.forEach(n => (groups[n.type] = groups[n.type] || []).push(n));
     Object.keys(groups).forEach(t => {
       h += '<h3 style="color:#14285a">' + esc(t) + ' (' + groups[t].length + ')</h3><div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('الملاحظة', 'Finding') + '</th><th>' + T('الخطورة', 'Severity') + '</th><th>' + T('رقم القيد', 'Entry no.') + '</th><th>' + T('القيد / الحساب', 'Entry / account') + '</th><th>' + T('المبلغ', 'Amount') + '</th><th>' + T('الدليل', 'Evidence') + '</th><th>' + T('الإجراء المقترح', 'Recommended action') + '</th></tr></thead><tbody>' +
-        groups[t].map(n => '<tr class="audit-row"><td><b style="color:' + SEV[n.sev][1] + '">' + esc(n.title) + '</b></td><td>' + SEV[n.sev][0] + '</td><td>' + entryCell(n) + '</td><td>' + esc(n.detail) + '</td><td>' + fmt(n.amt) + '</td><td>' + esc(n.evidence) + '</td><td>' + esc(n.action) + '</td></tr>').join('') + '</tbody></table></div>';
+        groups[t].map(n => '<tr class="audit-row"><td><b style="color:' + SEV[n.sev][1] + '">' + esc(n.title) + '</b></td><td>' + SEV[n.sev][0] + '</td><td>' + entryCell(n) + '</td><td>' + esc(n.detail) + (n.extra || '') + '</td><td>' + fmt(n.amt) + '</td><td>' + esc(n.evidence) + '</td><td>' + esc(n.action) + '</td></tr>').join('') + '</tbody></table></div>';
     });
     h += manualHtml() + examplesHtml() + '</div>';
     return h;
@@ -303,7 +347,7 @@
     const notes = auditNotes(D), S = summary(notes);
     const rows = [['تقرير Audit — خلاصة الملاحظات'], ['من', D.from, 'إلى', D.to], ['إجمالي', notes.length, 'عالية', S.bySev.high, 'متوسطة', S.bySev.med, 'منخفضة', S.bySev.low, 'مبلغ معرض تقريبي', S.exposure], [],
       ['النوع', 'الملاحظة', 'الخطورة', 'رقم القيد', 'القيد / الحساب', 'المبلغ', 'الدليل', 'الإجراء المقترح']];
-    notes.forEach(n => rows.push([n.type, n.title, SEV[n.sev][0], (n.entries || []).join('، '), n.detail, n.amt, n.evidence, n.action]));
+    notes.forEach(n => rows.push([n.type, n.title, SEV[n.sev][0], (n.entries || []).join('، '), n.detail + (n.detailText ? ' || ' + n.detailText : ''), n.amt, n.evidence, n.action]));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Audit');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['النوع', 'مثال', 'تعمل إيه', 'رقم القيد (مثال)'], ...EXAMPLES]), 'Examples');
