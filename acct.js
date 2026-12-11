@@ -154,8 +154,8 @@
     const curA = rows.filter(r => r['المستوى الثاني'] === 'الأصول المتداولة'), liabR = rows.filter(r => r['المستوى الأول'] === 'الخصوم');
     const rx = (arr, re, cre) => arr.filter(r => re.test(nm(r)) || (cre && cre.test(cd(r))));
     if (!inv) inv = rx(curA, /مخزون|بضاع|inventory|stock/i).reduce((a, r) => a + r.net, 0);
-    if (!partners) partners = rx(curA, /جاري\s*(ال)?(شرك|شريك|مالك|مدير)|partner|current account.*(owner|partner)/i).reduce((a, r) => a + r.net, 0);
-    if (!ar) ar = rx(curA, /عميل|عملاء|مدينو|customer|receivable/i, /^12041/).filter(r => r.net > 0 && !/جاري/.test(nm(r))).reduce((a, r) => a + r.net, 0);
+    if (!partners) partners = rx(curA, /(^|[\s\-:()\/])جاري\s+(ال)?(شرك|شريك|مالك|مدير)|partner|current account.*(owner|partner)/i).reduce((a, r) => a + r.net, 0);
+    if (!ar) ar = rx(curA, /عميل|عملاء|مدينو|customer|receivable/i, /^12041/).filter(r => r.net > 0 && !/(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])/.test(nm(r))).reduce((a, r) => a + r.net, 0);
     if (!ap) ap = -rx(liabR.filter(r => !/vat|ضريب|wage|salar|رواتب|أجور|اجور|accrued|مستحق/i.test(nm(r))), /مورد|دائنو|supplier|payable/i, /^2211/).reduce((a, r) => a + r.net, 0);
     const ca = bs.assetsCurrent.total, cl = bs.liabCurrent.total;
     const dblPL = eqCurPL && Math.abs(net) > 0.5; const eqTot = tot.equityBook - (dblPL ? eqCurPL : 0) + net;

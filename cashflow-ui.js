@@ -11,7 +11,7 @@
   const RX_ACC = /مجمع|اهلاك|إهلاك|استهلاك|accumulated|acc\.? ?dep/i;
   const RX_FIX = /أصول ثابتة|اصول ثابتة|أصل ثابت|معدات|آلات|الات|ماكينات|سيارات|مركبات|أثاث|اثاث|مباني|مبانى|أراضي|اراضي|عقار|أجهزة|اجهزة|حاسب|برمجيات|تحسينات|fixed|equipment|vehicle|machinery|furniture|building|land|property|plant|computer|software/i;
   const RX_LOAN = /قرض|قروض|تمويل|سلفة بنك|loan|borrow|financ/i;
-  const RX_PART = /شريك|شركاء|مالك|جاري|سحوبات|توزيعات|partner|owner|drawing|dividend/i;
+  const RX_PART = /شريك|شركاء|مالك|(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])|سحوبات|توزيعات|partner|owner|drawing|dividend/i; // whole word جاري only, never التجارية
   // ---- robust cash/bank detection: user list (names or codes), known bank names, and the parent group in the chart of accounts
   const RX_BANKN = /الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|(?:^|\s)ساب(?:\s|$)|الفرنسي|SNB|مدى|mada/i;
   const RX_LIKE = /منصة|منصه|محفظة|محفظه|wallet|paypal|stripe|بوابة|بوابه|gateway|stc ?pay|تمارا|تابي|tabby|tamara|نقاط بيع|pos|شبكة|حوالة|حواله|تحصيل|payment|pay\b|فاي|fi$/i;
@@ -31,7 +31,7 @@
   // classify one account into a cash-flow bucket
   function bucket(code, name) {
     const c = String(code || ''), f = c.charAt(0);
-    if ((f === '1' || f === '2') && /جاري\s*(ال)?(شريك|شركاء|مالك)|حساب\s*(ال)?(شريك|شركاء)|مسحوبات|partner.{0,12}(current|drawing)|drawings?/i.test(name)) return 'fin_e';
+    if ((f === '1' || f === '2') && /(^|[\s\-:()\/])جاري\s+(ال)?(شريك|شركاء|مالك)|حساب\s*(ال)?(شريك|شركاء)|مسحوبات|partner.{0,12}(current|drawing)|drawings?/i.test(name)) return 'fin_e';
     if (f === '1') {
       if (userHit(c, name) && !RX_ACC.test(name)) return 'cash';
       if (autoHit(c, name)) return 'cash';
@@ -191,7 +191,7 @@
     add(7, T('نفس الكود ما عليهوش أكتر من اسم', 'One name per account code'), T('كود واحد بأسماء مختلفة ممكن يخلط حسابين أو يكون تغيير اسم.', 'One code with several names may mix two accounts or be a rename.'), dn.length ? 'warn' : 'pass', dn.length, sm(dn, c => c + ' : ' + Object.keys(nm[c]).slice(0, 3).join(' / ')));
     // 8 abnormal balances
     const B = {}; L.forEach(l => { const k = String(l.code) + ' - ' + l.acct; B[k] = (B[k] || 0) + dr(l) - cr(l); });
-    const ab = Object.keys(B).filter(k => { const f = k.charAt(0), v = B[k]; if (Math.abs(v) < 0.5) return false; const c = window.__CF && window.__CF.bucket ? window.__CF.bucket(k.split(' - ')[0], k.split(' - ').slice(1).join(' - ')) : ''; return (f === '1' && v < 0 && !/جاري|شريك/.test(k)) || (f === '2' && v > 0) || (f === '4' && v > 0); });
+    const ab = Object.keys(B).filter(k => { const f = k.charAt(0), v = B[k]; if (Math.abs(v) < 0.5) return false; const c = window.__CF && window.__CF.bucket ? window.__CF.bucket(k.split(' - ')[0], k.split(' - ').slice(1).join(' - ')) : ''; return (f === '1' && v < 0 && !/(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])|شريك/.test(k)) || (f === '2' && v > 0) || (f === '4' && v > 0); });
     add(8, T('الأرصدة بتتجه الاتجاه الطبيعي', 'Balances in their normal direction'), T('أصل رصيده دائن، أو التزام/إيراد رصيده مدين، يستاهل مراجعة (مثلًا مبالغ مدفوعة زيادة أو قيد معكوس).', 'An asset with a credit balance or a liability/revenue with a debit balance deserves a look.'), ab.length ? 'warn' : 'pass', ab.length, sm(ab, k => k + ' = ' + fmt(r2(B[k]))));
     // 9 cash negative
     const cash = Object.keys(B).filter(k => { const c = k.split(' - ')[0], n = k.split(' - ').slice(1).join(' - '); return window.__CF && window.__CF.bucket && window.__CF.bucket(c, n) === 'cash' && B[k] < -0.5; });
