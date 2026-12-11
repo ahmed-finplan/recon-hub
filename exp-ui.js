@@ -875,8 +875,24 @@
     return { dr: Math.round(dr * 100) / 100, cr: Math.round(cr * 100) / 100, lines: seen.size };
   }
   // ---- fixed assets and depreciation checks (suggestions only; nothing is posted)
-  const ASSETW = /سيار|مركب|معدات|آلات|الات|اجهز|أجهز|حاسب|كمبيوتر|لابتوب|اثاث|أثاث|عقار|مبنى|مباني|اراضي|أراضي|تليفون|تلفون|هاتف|جوال|طابع|تحت التنفيذ|رأسمال|راسمال|vehicle|\bcar\b|equipment|machin|furniture|computer|laptop|building|mobile|phone|printer|under construction|\bwip\b|capital asset/i;
+  const ASSETW = /سيار|مركب|معدات|آلات|اجهز|أجهز|حاسب|كمبيوتر|لابتوب|اثاث|أثاث|عقار|مبنى|مباني|اراضي|أراضي|تليفون|تلفون|هاتف|جوال|طابع|تحت التنفيذ|رأسمال|راسمال|vehicle|\bcar\b|equipment|machin|furniture|computer|laptop|building|mobile|phone|printer|under construction|\bwip\b|capital asset/i;
   const RUNW = /صيانة|صيانه|اصلاح|إصلاح|قطع|وقود|بنزين|تأمين|تامين|ايجار|إيجار|رخصة|استمارة|غسيل|تأجير|مكالمات|شحن رصيد|فاتورة (تليفون|هاتف|جوال)|maintenance|repair|fuel|insurance|rent|licen|spare|phone bill/i;
+  // asset-expensed flags need real purchase evidence, never operating accounts:
+  // salaries/wages/COGS/materials/subscriptions/transport/fees are never assets,
+  // and a bare asset word in narration of such accounts must not flag.
+  const OPERW = /رواتب|أجور|اجور|تكلفة المبيعات|تكلفة مواد|مواد وخامات|مواد خام|اشتراك|نقل وتجهيز|نقل مواد|مصاريف نقل|أتعاب|اتعاب|تأمينات اجتماعية|تامينات|بدل|مكافأة|مكافات|سفر|إيجار|ايجار|كهرباء|مياه|اتصالات|بنزين|وقود|صيانة|دعاية|تسويق|عمولة|عمولات|فوائد|رسوم|غرامة|زكاة|ضريبة|salary|salaries|wage|payroll|cost of sales|cogs|subscription|transport|freight|professional fees/i;
+  const BUYW = /(شراء|اشتراء|اقتناء|توريد وتركيب|purchase|bought|acquisition)/i;
+  const ASSETNOUN = /(سيارة|سيارات|مركبة|معدات|آلات|أجهزة|اجهزة|حاسب آلي|كمبيوتر|لابتوب|أثاث|اثاث|عقار|مبنى|طابعة|هاتف|جوال|تليفون|أصل ثابت|اصل ثابت|أصول ثابتة|vehicle|equipment|machinery|furniture|computer|laptop|printer|fixed asset)/i;
+  function assetEvidence(l) { // returns keyword evidence or ''
+    if (OPERW.test(l.acct)) return '';
+    const ds = String(l.ds || ''), t = l.acct + ' ' + ds;
+    if (RUNW.test(t)) return '';
+    const m = ds.match(ASSETNOUN);
+    if (m && (BUYW.test(ds) || !OPERW.test(ds))) return m[1];
+    const ma = String(l.acct).match(ASSETNOUN);
+    if (ma && BUYW.test(ds)) return ma[1];
+    return '';
+  }
   const isAcc = l => /مجمع|accumulated/i.test(l.acct) && /إهلاك|اهلاك|استهلاك|deprec/i.test(l.acct);
   const isDepE = l => !isAcc(l) && /إهلاك|اهلاك|استهلاك|deprec|amortiz/i.test(l.acct) && !/^[1-3]/.test(l.code);
   let FXP = { ds: null, v: '' };
@@ -888,7 +904,7 @@
   // expected charge per asset item (straight line, purchase month full, capped at cost,
   // capitalisation limit honoured) and recorded depreciation allocated to the RIGHT asset
   // by keyword group (phone entries never land on the car), unmatched stays unmatched.
-  const DEPG = [['wip', /تحت التنفيذ|under construction|\bwip\b/i], ['land', /اراضي|أراضي|\bland\b/i], ['phone', /تليفون|تلفون|هاتف|جوال|mobile|phone/i], ['car', /سيار|مركب|vehicle|\bcar\b|truck|شاحن/i], ['printer', /طابع|طباع|printer/i], ['computer', /حاسب|كمبيوتر|لابتوب|computer|laptop|server|سيرفر/i], ['furniture', /اثاث|أثاث|furniture|ديكور|تجهيز/i], ['building', /مباني|مبنى|عقار|building/i], ['equipment', /معدات|آلات|الات|اجهز|أجهز|تكييف|مكيف|equipment|machin|device/i]];
+  const DEPG = [['wip', /تحت التنفيذ|under construction|\bwip\b/i], ['land', /اراضي|أراضي|\bland\b/i], ['phone', /تليفون|تلفون|هاتف|جوال|mobile|phone/i], ['car', /سيار|مركب|vehicle|\bcar\b|truck|شاحن/i], ['printer', /طابع|طباع|printer/i], ['computer', /حاسب|كمبيوتر|لابتوب|computer|laptop|server|سيرفر/i], ['furniture', /اثاث|أثاث|furniture|ديكور|تجهيز/i], ['building', /مباني|مبنى|عقار|building/i], ['equipment', /معدات|آلات|اجهز|أجهز|تكييف|مكيف|equipment|machin|device/i]];
   const depGroup = t => { const g = DEPG.find(x => x[1].test(String(t || ''))); return g ? g[0] : ''; };
   const depMi = d => { const p = String(d).slice(0, 7).split('-'); return (+p[0]) * 12 + (+p[1]) - 1; };
   function depCalc(D) {
@@ -940,11 +956,13 @@
     const L = D.L || [], out = [], r2 = v => Math.round(v * 100) / 100, net = l => (l.dr || 0) - (l.cr || 0);
     const key = l => (l.no || ('سطر ' + l.row)) + ' | ' + l.date + ' | ' + l.code + ' - ' + l.acct;
     // 1) bought as an expense
-    const g1 = {}; L.forEach(l => { if (!isExp(l) || isDepE(l) || net(l) < 1000) return; const t = l.acct + ' ' + (l.ds || ''); if (ASSETW.test(t) && !RUNW.test(t)) { const k = key(l); g1[k] = (g1[k] || 0) + net(l); } });
-    Object.keys(g1).forEach(k => out.push({ lvl: 'warn', t: T('أصل محتمل مسجل كمصروف', 'Possible asset booked as expense'), d: k, a: r2(g1[k]), n: T('يبدو شراء أصل (سيارة أو معدات...) لكنه مسجل في حساب مصروف. الأصل يُسجَّل في حساب الأصول الثابتة ثم يُهلَك على سنوات عمره.', 'Looks like an asset purchase booked in an expense account.') }));
+    let capT = 1000; try { if (typeof DPS !== 'undefined' && DPS && DPS.cap != null) capT = Math.max(0, +DPS.cap); } catch (e) { }
+    const recur = {}; L.forEach(l => { if (isExp(l) && net(l) > 0) { const k = l.code + '|' + Math.round(net(l)); recur[k] = (recur[k] || 0) + 1; } });
+    const g1 = {}; L.forEach(l => { if (!isExp(l) || isDepE(l) || net(l) < Math.max(1000, capT)) return; if ((recur[l.code + '|' + Math.round(net(l))] || 0) >= 3 && !BUYW.test(l.ds || '')) return; const ev = assetEvidence(l); if (ev) { const k = key(l); const o = g1[k] = g1[k] || { amt: 0, ev, ds: l.ds || '' }; o.amt += net(l); } });
+    Object.keys(g1).forEach(k => out.push({ lvl: 'warn', sev: T('متوسطة', 'Medium'), t: T('أصل محتمل مسجل كمصروف', 'Possible asset booked as expense'), d: k, a: r2(g1[k].amt), ev: g1[k].ev, n: T('الدليل: كلمة «' + g1[k].ev + '» في بيان القيد' + (g1[k].ds ? ' («' + g1[k].ds + '»)' : '') + ' والمبلغ فوق حد الرسملة، لكنه مسجل في حساب مصروف. لو ده شراء أصل فعلًا يُسجَّل في الأصول الثابتة ويُهلَك على عمره؛ لو مصروف تشغيل تجاهل التنبيه.', 'Evidence: keyword in narration, amount above capitalisation threshold, booked as expense.') }));
     // 2) bought under a non-fixed-asset balance sheet account
-    const g2 = {}; L.forEach(l => { if (!/^1/.test(l.code) || isFix(l) || isAcc(l) || isCust(l) || isPartner(l) || net(l) < 1000) return; if (/بنك|مصرف|نقد|صندوق|خزين|عملاء|عميل|ذمم|ضريب|مخزون|bank|cash|receivable|vat|tax|inventory/i.test(l.acct)) return; const t = l.acct + ' ' + (l.ds || ''); if (ASSETW.test(t) && !RUNW.test(t)) { const k = key(l); g2[k] = (g2[k] || 0) + net(l); } });
-    Object.keys(g2).forEach(k => out.push({ lvl: 'warn', t: T('أصل محتمل تحت حساب غير الأصول الثابتة', 'Possible asset under a non-fixed-asset account'), d: k, a: r2(g2[k]), n: T('الشراء ظاهر لكن ليس تحت حساب أصول ثابتة معروف. انقله إلى حساب الأصول الثابتة المناسب.', 'Purchase is not under a recognised fixed-asset account.') }));
+    const g2 = {}; L.forEach(l => { if (!/^1/.test(l.code) || isFix(l) || isAcc(l) || isCust(l) || isPartner(l) || net(l) < Math.max(1000, capT)) return; if (/بنك|مصرف|نقد|صندوق|خزين|عملاء|عميل|ذمم|ضريب|مخزون|bank|cash|receivable|vat|tax|inventory/i.test(l.acct)) return; const ev = assetEvidence(l); if (ev) { const k = key(l); const o = g2[k] = g2[k] || { amt: 0, ev, ds: l.ds || '' }; o.amt += net(l); } });
+    Object.keys(g2).forEach(k => out.push({ lvl: 'warn', sev: T('متوسطة', 'Medium'), t: T('أصل محتمل تحت حساب غير الأصول الثابتة', 'Possible asset under a non-fixed-asset account'), d: k, a: r2(g2[k].amt), ev: g2[k].ev, n: T('الدليل: كلمة «' + g2[k].ev + '» في بيان القيد. الشراء ظاهر لكن ليس تحت حساب أصول ثابتة معروف؛ انقله إلى حساب الأصول الثابتة المناسب لو كان أصلًا فعلًا.', 'Evidence keyword in narration; not under a recognised fixed-asset account.') }));
     // 3) fixed assets and depreciation
     const fix = {}, acc = {}; let depE = 0, accCr = 0, accNet = 0; L.forEach(l => { if (isFix(l)) { const k = l.code + ' - ' + l.acct; fix[k] = (fix[k] || 0) + net(l); } else if (isAcc(l)) { const k = l.code + ' - ' + l.acct; acc[k] = (acc[k] || 0) + net(l); accCr += (l.cr || 0) - (l.dr || 0); accNet += net(l); } else if (isDepE(l)) depE += net(l); });
     Object.keys(fix).filter(k => fix[k] > 0.005 && !/^1[1-5]/.test(k) && !(fixPfx() && k.startsWith(fixPfx()))).forEach(k => out.push({ lvl: 'warn', t: T('أصل ثابت بكود خارج مجموعة 11', 'Fixed asset with a code outside group 11'), d: k, a: r2(fix[k]), n: T('الحساب اتعرّف أصل ثابت من اسمه مش من كوده. اتحسب في جدول الإهلاك وإيضاح الأصول الثابتة، فراجع الكود أو انقله لمجموعة الأصول الثابتة.', 'Recognised as a fixed asset by name, not by code.') }));
@@ -970,7 +988,11 @@
     let b = '';
     if (!R.items.length && !R.prop.length) b = '<p style="color:#0b6e4f;font-weight:700;margin:0">' + T('لم أجد ملاحظات على الأصول الثابتة والإهلاك في الفترة المحمّلة (فحص آلي على الأسماء والأكواد، وليس بديلًا عن مراجعتك).', 'No fixed-asset or depreciation findings in the loaded period.') + '</p>';
     else {
-      if (R.items.length) b += tbl([T('الملاحظة', 'Finding'), T('القيد / الحساب', 'Entry / account'), T('المبلغ', 'Amount'), T('رأي المراجع', 'Reviewer note')], R.items.map(x => ['<b style="color:' + lc[x.lvl] + '">' + esc(x.t) + '</b>', esc(x.d), fmt(x.a), esc(x.n)]));
+      if (R.items.length) { const cnt = {}; R.items.forEach(x => cnt[x.t] = (cnt[x.t] || 0) + 1);
+        b += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">' + Object.keys(cnt).map(t => '<span style="border:1px solid #c7d2fe;background:#f5f7ff;border-radius:20px;padding:2px 10px;font-size:12px"><b>' + esc(t) + '</b>: ' + cnt[t] + '</span>').join('') + '</div>'
+        + '<div class="row" data-noflt="1" style="margin:6px 0"><input type="search" placeholder="' + T('ابحث في الملاحظات: اكتب نوع الملاحظة أو الحساب...', 'Filter notes: type note type or account...') + '" style="flex:1;min-width:220px;padding:8px" oninput="var q=this.value.trim();this.closest(\'section,div\').parentElement.querySelectorAll(\'.dep-note-row\').forEach(function(r){r.style.display=(!q||r.textContent.indexOf(q)>=0)?\'\':\'none\'})"></div>'
+        + '<table><thead><tr><th>' + T('الملاحظة', 'Finding') + '</th><th>' + T('الخطورة', 'Severity') + '</th><th>' + T('القيد / الحساب', 'Entry / account') + '</th><th>' + T('المبلغ', 'Amount') + '</th><th>' + T('رأي المراجع والدليل', 'Reviewer note & evidence') + '</th></tr></thead><tbody>'
+        + R.items.map(x => '<tr class="dep-note-row"><td><b style="color:' + lc[x.lvl] + '">' + esc(x.t) + '</b></td><td>' + esc(x.sev || (x.lvl === 'bad' ? T('عالية', 'High') : T('متوسطة', 'Medium'))) + '</td><td>' + esc(x.d) + '</td><td>' + fmt(x.a) + '</td><td>' + esc(x.n) + '</td></tr>').join('') + '</tbody></table>'; }
       R.prop.forEach(p => { b += '<div style="margin-top:10px;border:1px dashed #14285a;border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.9"><b>' + T('هل تعمل إهلاك؟', 'Record depreciation?') + '</b> ' + T('الأصل: ', 'Asset: ') + esc(p.asset) + T(' (التكلفة ', ' (cost ') + fmt(p.cost) + ')<br>' + T('قيد مقترح عن ', 'Proposed entry for ') + p.months + T(' شهر: مدين ', ' month(s): debit ') + esc(p.dr) + ' ' + fmt(p.amt) + T(' / دائن ', ' / credit ') + esc(p.cr) + ' ' + fmt(p.amt) + '<br><small>' + T('افتراضات: قسط ثابت، عمر ' + p.life + ' سنوات، بدون قيمة متبقية. قل لي العمر الصحيح لأعدّل المبلغ. لن أسجّل أي شيء بدون موافقتك الصريحة.', 'Assumptions: straight line, ' + p.life + ' years, no residual value. Nothing is posted without your explicit yes.') + '</small></div>'; });
     }
     return sec(T('فحص الأصول الثابتة والإهلاك', 'Fixed assets and depreciation check'), b + '<div style="font-size:11px;color:#555;margin-top:6px;line-height:1.7">' + T('الفحص يعتمد على أسماء الحسابات والبيان داخل الفترة المحمّلة فقط. هذه تنبيهات للمراجعة وليست أخطاء مؤكدة.', 'The check relies on account names and narration inside the loaded period only. These are review flags, not confirmed errors.') + '</div>');
@@ -1287,7 +1309,7 @@
   // ===== Depreciation schedule (notes): straight line per asset item, by class, with booked vs computed
   const DPK = 'rh_dep_v1', DPCLS = [
     ['أراضي', /اراضي|أراضي|land/i, 0], ['أعمال تحت التنفيذ', /تحت التنفيذ|under construction|wip/i, 0], ['سيارات', /سيار|مركب|vehicle|\bcar\b|truck|شاحن/i, 5],
-    ['هواتف', /تليفون|تلفون|هاتف|جوال|mobile|phone/i, 5], ['أجهزة حاسب وطابعات', /حاسب|كمبيوتر|لابتوب|طابع|طباع|printer|computer|laptop|server|سيرفر/i, 4], ['معدات وآلات وأجهزة', /معدات|آلات|الات|اجهز|أجهز|تكييف|مكيف|equipment|machin|device/i, 10],
+    ['هواتف', /تليفون|تلفون|هاتف|جوال|mobile|phone/i, 5], ['أجهزة حاسب وطابعات', /حاسب|كمبيوتر|لابتوب|طابع|طباع|printer|computer|laptop|server|سيرفر/i, 4], ['معدات وآلات وأجهزة', /معدات|آلات|اجهز|أجهز|تكييف|مكيف|equipment|machin|device/i, 10],
     ['أثاث وتجهيزات', /اثاث|أثاث|furniture|ديكور|تجهيز/i, 10], ['مباني', /مباني|مبنى|عقار|building/i, 33]];
   let DPS = (() => { try { const j = JSON.parse(localStorage.getItem(DPK)); if (j && j.life) return j; } catch (e) { } return { life: {}, cap: 1000, dec: {}, off: {}, view: '', q: '', avail: {} }; })();
   const dpSave = () => { try { localStorage.setItem(DPK, JSON.stringify(DPS)); } catch (e) { } };
