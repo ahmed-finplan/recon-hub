@@ -206,11 +206,12 @@
     h += sec(T('مراكز التكلفة (المبلغ والنسبة)', 'Cost centers (amount and share)'), '<div style="display:flex;gap:16px;flex-wrap:wrap"><div style="flex:1;min-width:300px">' + tbl([T('مركز التكلفة', 'Cost center'), T('المبلغ', 'Amount'), T('النسبة', 'Share')], ccs.map(x => [esc(x[0]), fmt(x[1]), pct(x[1], D.total)]).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(D.total) + '</b>', D.total > 0 ? '100%' : T('غير متاح','Not available')]])) + '</div><div>' + (D.total > 0 && ccs.every(x=>x[1]>=0) ? donut(ccs.slice(0, 10), D.total) : '') + '</div></div>');
     if (D.total > 0 && accs.every(x=>x[1]>=0)) h += sec(T('المصروفات حسب الحساب', 'Expenses by account'), hbars(accs.slice(0, 15), D.total));
     const nm = x => esc(x[1].name) + (x[1].code ? ' <span style="color:#777">(' + esc(x[1].code) + ')</span>' : '');
-    const accountHeads = [T('الحساب', 'Account'), T('رصيد افتتاحي (قبل الفترة)', 'Opening (before period)'), T('إجمالي مدين', 'Total debit'), T('إجمالي دائن', 'Total credit'), T('حركة الفترة', 'Period movement'), T('ختامي محسوب', 'Calculated closing')];
-    const movementRows = arr => arr.map(x=>[nm(x),fmt(x[1].open),fmt(x[1].dr),fmt(x[1].cr),fmt(x[1].move),fmt(x[1].close)]);
+    const accountHeads = [T('الحساب', 'Account'), T('رصيد افتتاحي', 'Opening'), T('مصدر الرصيد الافتتاحي', 'Opening source'), T('إجمالي مدين (حركة حقيقية)', 'Debit (real movement)'), T('إجمالي دائن (حركة حقيقية)', 'Credit (real movement)'), T('حركة الفترة', 'Period movement'), T('إقفال مستبعد من الحركة', 'Closing excluded'), T('ختامي محسوب', 'Calculated closing')];
+    const movementRows = (obj, sg) => acctMovement(D, obj, sg).map(x => [esc(x.name) + (x.code ? ' <span style="color:#777">(' + esc(x.code) + ')</span>' : ''), fmt(x.open), esc(x.src), fmt(x.dr), fmt(x.cr), fmt(x.move), fmt(x.excl), fmt(x.close)]);
+    const movementNote = '<div style="font-size:12px;color:#555;margin-top:6px;line-height:1.9">' + T('الختامي = الافتتاحي + حركة الفترة + الإقفال المستبعد. الافتتاحي مصدره مكتوب جنب كل حساب: قيد رصيد افتتاحي، أو قيود قبل بداية الفترة، أو ميزان المراجعة (افتتاحي سنة الفترة أو ختامي السنة اللي قبلها). قيود الإقفال والرصيد الافتتاحي مستبعدة من مجاميع المدين والدائن عشان ما تنفخش الحركة ولا تتضاعف. لو مكتوب «افترضنا صفرًا» فمفيش مصدر افتتاحي محمّل والختامي حركة الفترة بس لحد ما تسحب الميزان أو قيود أقدم.', 'Closing = opening + period movement + excluded closing. Opening source is labelled per account (opening entry, pre-period entries, or trial balance). Opening/closing entries are excluded from gross debit/credit so movement is never doubled. Assumed zero means no opening source was loaded.') + '</div>';
     h += '<p role="note">' + T('وجود حساب شريك أو عهدة في نفس قيد المصروف لا يثبت مين دفع. أي تقسيم تقديري للمصروفات حسب الدافع موقوف.', 'A partner or custody account in an expense journal does not establish who paid. Estimated allocation by payer is withheld.') + '</p>';
-    if (pa.length) h += sec(T('حركة حسابات الشركاء من القيود', 'Partner account movements from journals'), tbl(accountHeads,movementRows(pa)));
-    if (cu.length) h += sec(T('حركة حسابات العهد من القيود', 'Custody account movements from journals'), tbl(accountHeads,movementRows(cu)));
+    if (pa.length) h += sec(T('حركة حسابات الشركاء من القيود', 'Partner account movements from journals'), '<div style="overflow-x:auto">' + tbl(accountHeads, movementRows(D.partners, -1)) + '</div>' + movementNote);
+    if (cu.length) h += sec(T('حركة حسابات العهد من القيود', 'Custody account movements from journals'), '<div style="overflow-x:auto">' + tbl(accountHeads, movementRows(D.custodies, 1)) + '</div>' + movementNote);
     h += sec(T('إجمالي المصروفات لكل حساب', 'Totals per account'), byAccount(D));
     h += '<div style="font-size:10px;color:#777;margin-top:10px">' + T('الأرقام من القيود المحمّلة للفترة، والتصنيف من كود الحساب (مع تنبيه أعلى التقرير لو فيه سطور بدون تصنيف معتمد). حركة الحساب لوحدها مش إثبات دفع أو تسوية.', 'Figures use the loaded journal lines for the period, classified by account code (with a warning above if lines lack verified classification). Account movements alone do not prove payment or settlement.') + '</div>' + foot() + '</div>';
     return h;
@@ -465,7 +466,37 @@
       return [label.code+' - '+label.acct, open, C100(mv), Math.round((open + debits - credits) * 100) / 100, st, debits, credits, src];
     });
   };
-  function tbForPartner(p) { // trial balances by year (ميزان 2024/2025/2026...): opening/movement/closing per account; partner sign = credit - debit
+
+  // Generic movement table (partners / custodies / any account group): SAME opening logic as cash.
+  // Opening = opening entry inside the period, or loaded entries before the period, or the trial
+  // balance (period-year opening, prior-year closing, cumulative). Opening/closing entries are
+  // excluded from gross debit/credit so they never double the movement (الحوت debit was 28m).
+  // Closing = opening + real movement + excluded closing net, with the opening source labelled.
+  const ocKindOf = l => { const txt = String(l.es || '') + ' ' + String(l.ds || '');
+    if (/قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية|الحسابات)|إغلاق\s+(?:السنة|نهاية)|closing\s+entry|year[- ]end\s+closing/i.test(txt) || /^\s*(?:قيد\s+)?(?:ال)?إقفال\s*$/i.test(String(l.es || ''))) return 'close';
+    if (isOpeningEntry(l) || /الرصيد الافتتاحي|قيد افتتاحي|رصيد أول المدة|opening balance/i.test(txt)) return 'open';
+    return ''; };
+  function acctMovement(D, obj, sg) {
+    const r2 = v => Math.round(v * 100) / 100;
+    return Object.keys(obj || {}).map(k => { const p = obj[k];
+      const inP = (D.L || []).filter(l => D.accountKey(l) === k), pre = (D.opnAll || []).filter(l => D.accountKey(l) === k);
+      const net = a => sg * a.reduce((t, l) => t + (l.drc || 0) - (l.crc || 0), 0) / 100;
+      const openEnt = inP.filter(l => ocKindOf(l) === 'open'), closeEnt = inP.filter(l => ocKindOf(l) === 'close');
+      const real = inP.filter(l => !ocKindOf(l));
+      const dr = r2(real.reduce((t, l) => t + (l.drc || 0), 0) / 100), cr = r2(real.reduce((t, l) => t + (l.crc || 0), 0) / 100);
+      const move = r2(sg * (dr - cr)), excl = r2(net(closeEnt));
+      const srcs = []; let open = 0, tbOnly = false;
+      if (pre.length) { open = r2(open + net(pre)); srcs.push(T('قيود قبل بداية الفترة المحمّلة', 'loaded entries before period start')); }
+      if (openEnt.length) { open = r2(open + net(openEnt)); srcs.push(T('قيد الرصيد الافتتاحي بتاريخ ', 'opening entry dated ') + [...new Set(openEnt.map(l => l.date))].join('، ')); }
+      const tb = tbForPartner(p, sg);
+      if (!srcs.length && tb && tb.open != null && Math.abs(tb.open) > 0.005) { open = tb.open; tbOnly = true; srcs.push(tb.src || T('ميزان المراجعة', 'trial balance')); }
+      else if (tb && tb.open != null && Math.abs(tb.open) > 0.005) srcs.push(T('ومطابق لافتتاحي ', 'matches opening of ') + (tb.src || T('ميزان المراجعة', 'trial balance')) + ' ' + fmt(tb.open));
+      if (!srcs.length) srcs.push(T('لا مصدر افتتاحي محمّل: افترضنا صفرًا، فالختامي = حركة الفترة فقط. اسحب ميزان سنة الفترة أو قيودًا أقدم وهيتعدل الرقم', 'no opening source loaded: assumed zero, closing = period movement only; pull the trial balance or earlier entries'));
+      return { name: p.name, code: p.code, open: r2(open), dr, cr, move, excl, close: r2(open + move + excl), src: srcs.join(' + '), tbOnly };
+    });
+  }
+  function tbForPartner(p, sg) { // trial balances by year: opening/closing per account; sg=-1 partner (credit-debit), sg=+1 custody/cash (debit-credit)
+    const sgn = sg || -1;
     try {
       const code = String(p.code || '').trim(), ds = (H().S && H().S.ds) || [], cand = [];
       for (const d of ds) { const hd = d.headers || [], ix = n => hd.findIndex(h => String(h).trim() === n);
@@ -474,9 +505,9 @@
         const nameYr = String(d.name || '').match(/(20\d\d)/);
         for (const r of (d.rows || [])) { const c = iCode >= 0 ? String(r[iCode] == null ? '' : r[iCode]).trim() : '', nm = iName >= 0 ? String(r[iName] || '').trim() : '';
           if ((code && c === code) || (!code && nm && nm === p.name)) { const yr = (iYr >= 0 && +r[iYr]) || (nameYr ? +nameYr[1] : 0);
-            cand.push({ year: yr, open: Math.round(((+r[iBC] || 0) - (+r[iB] || 0)) * 100) / 100, close: (iD >= 0 && iC >= 0) ? Math.round(((+r[iC] || 0) - (+r[iD] || 0)) * 100) / 100 : null }); break; } } }
+            cand.push({ year: yr, open: Math.round(sgn * ((+r[iB] || 0) - (+r[iBC] || 0)) * 100) / 100, close: (iD >= 0 && iC >= 0) ? Math.round(sgn * ((+r[iD] || 0) - (+r[iC] || 0)) * 100) / 100 : null }); break; } } }
       if (!cand.length) { const AC = window.__ACCT, rows = AC && AC.built && AC.built.merged && AC.built.merged.t && AC.built.merged.t.rows; let close = null;
-        if (rows) { const x = rows.find(r => String(r['كود الحساب']).trim() === code); if (x) close = Math.round(-(x.net || 0) * 100) / 100; }
+        if (rows) { const x = rows.find(r => String(r['كود الحساب']).trim() === code); if (x) close = Math.round(sgn * (x.net || 0) * 100) / 100; }
         return close == null ? null : { open: null, close, years: [] }; }
       const fy = F.from ? +F.from.slice(0, 4) : 0;
       let pick = null, pickKind = '';
@@ -982,8 +1013,8 @@
         ['مراكز التكلفة', [['مركز التكلفة', 'المبلغ', 'النسبة %']].concat(cc.map(r => [r[0], r[1], D.total ? +(100 * r[1] / D.total).toFixed(2) : 0])), [34, 16, 12]],
         ['حسب الحساب', [['الحساب', 'المبلغ', 'النسبة %']].concat(ac.map(r => [r[0], r[1], D.total ? +(100 * r[1] / D.total).toFixed(2) : 0])), [40, 16, 12]],
         ['شهري', [['الشهر', 'المصروفات']].concat(mo.map(k => [k, D.byMonth[k]])), [14, 16]],
-        ['الشركاء', [['الشريك', 'الكود', 'رصيد افتتاحي', 'مدين', 'دائن', 'حركة الفترة', 'رصيد ختامي']].concat(Object.keys(D.partners).map(k => { const p = D.partners[k]; return [p.name, String(p.code), p.open, p.dr, p.cr, p.move, p.close]; })), [30, 10, 14, 14, 14, 14, 14]],
-        ['العهد', [['حساب العهدة', 'الكود', 'رصيد افتتاحي', 'مدين', 'دائن', 'حركة الفترة', 'رصيد ختامي']].concat(Object.keys(D.custodies).map(k => { const p = D.custodies[k]; return [p.name, String(p.code), p.open, p.dr, p.cr, p.move, p.close]; })), [30, 10, 14, 14, 14, 14, 14]],
+        ['الشركاء', [['الشريك', 'الكود', 'رصيد افتتاحي', 'مصدر الافتتاحي', 'مدين', 'دائن', 'حركة الفترة', 'إقفال مستبعد', 'رصيد ختامي']].concat(acctMovement(D, D.partners, -1).map(p => [p.name, String(p.code), p.open, p.src, p.dr, p.cr, p.move, p.excl, p.close])), [30, 10, 14, 34, 14, 14, 14, 14, 14]],
+        ['العهد', [['حساب العهدة', 'الكود', 'رصيد افتتاحي', 'مصدر الافتتاحي', 'مدين', 'دائن', 'حركة الفترة', 'إقفال مستبعد', 'رصيد ختامي']].concat(acctMovement(D, D.custodies, 1).map(p => [p.name, String(p.code), p.open, p.src, p.dr, p.cr, p.move, p.excl, p.close])), [30, 10, 14, 34, 14, 14, 14, 14, 14]],
         ['كل بنود المصروف', [['التاريخ', 'القيد', 'الحساب', 'البيان', 'مركز التكلفة', 'المبلغ']].concat(D.big.map(x => [x.date, x.no, x.acct, x.ds, x.cc, x.v])), [12, 10, 36, 40, 26, 14]]]
   }
 
@@ -1074,10 +1105,10 @@
     const sg = (c, sg2) => FM('SUMIFS(' + R('G') + ',' + R('I') + ',"' + c + '")-SUMIFS(' + R('H') + ',' + R('I') + ',"' + c + '")', 0);
     const bs = [['أرصدة حسابات المركز المالي (تراكمية حتى نهاية الفترة) وحركة الفترة'], ['البند', 'المبلغ'], ['إجمالي الأصول (تراكمي حتى نهاية الفترة)', F2.as.t], ['صافي حركة الأصول في الفترة', FM('SUMIFS(' + R('G') + ',' + R('I') + ',"أصل")-SUMIFS(' + R('H') + ',' + R('I') + ',"أصل")', F2.asMv)], ['إجمالي الالتزامات (تراكمي حتى نهاية الفترة)', F2.li.t], ['صافي حركة الالتزامات في الفترة', FM('SUMIFS(' + R('H') + ',' + R('I') + ',"التزام")-SUMIFS(' + R('G') + ',' + R('I') + ',"التزام")', F2.liMv)], ['حقوق الملكية (قبل ربح الفترة، تراكمية)', F2.eq.t], ['ربح الفترة', FM('Dashboard!B6', F2.ni)], ['فرق حسابي داخلي (ليس مطابقة)', FM('B3-B5-B7-B8', F2.as.t - F2.li.t - F2.eq.t - F2.ni)]];
     const pj = [['المشروع / المركز', 'الإيراد المسجل', 'التكلفة', 'الربح', 'هامش الربح (الربح ÷ الإيراد)', 'حصته من إجمالي الربح (الربح ÷ مجموع الأرباح)', 'مشتريات أصول/رأسمالية (خارج التكلفة والربح)']], tp = PR.reduce((t, x) => t + x[1].rev - x[1].cost, 0); PR.forEach(x => { const r = pj.length + 1; pj.push([x[0], FM('SUMIFS(' + R('L') + ',' + R('F') + ',' + criteria(r) + ')', x[1].rev), FM('SUMIFS(' + R('J') + ',' + R('F') + ',' + criteria(r) + ')', x[1].cost), FM('B' + r + '-C' + r, x[1].rev - x[1].cost), ratio('B'+r+'=0','D'+r+'/B'+r,!!x[1].rev,(x[1].rev-x[1].cost)/x[1].rev), ratio('SUM(D$2:D$'+(PR.length+1)+')<=0','D'+r+'/SUM(D$2:D$'+(PR.length+1)+')',tp>0,(x[1].rev-x[1].cost)/tp), x[1].cap]); });
-    const pc = (O, lab, sg) => { const t = [[lab, 'الكود', 'صافي ما قبل الفترة من القيود المحمّلة', 'مدين', 'دائن', 'حركة الفترة', 'صافي القيود حتى نهاية الفترة']]; Object.keys(O).forEach(k => { const r = t.length + 1, p = O[k]; t.push([p.name, String(p.code || ''), p.open, p.dr, p.cr, FM(sg > 0 ? 'D' + r + '-E' + r : 'E' + r + '-D' + r, p.move), FM('C' + r + '+F' + r, p.close)]); }); return t; };
+    const pc = (O, lab, sg) => { const t = [[lab, 'الكود', 'رصيد افتتاحي', 'مصدر الافتتاحي', 'مدين', 'دائن', 'حركة الفترة', 'إقفال مستبعد', 'رصيد ختامي']]; acctMovement(D, O, sg).forEach(p => { const r = t.length + 1; t.push([p.name, String(p.code || ''), p.open, p.src, p.dr, p.cr, FM(sg > 0 ? 'E' + r + '-F' + r : 'F' + r + '-E' + r, p.move), p.excl, FM('C' + r + '+G' + r + '+H' + r, p.close)]); }); return t; };
     const wb = XLSX.utils.book_new(), add = (name, aoa, w, filt) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = w.map(x => ({ wch: x })); if (filt) ws['!autofilter'] = { ref: filt }; ws['!freeze'] = { xSplit: 0, ySplit: 1 }; XLSX.utils.book_append_sheet(wb, ws, name); };
     add('Dashboard', dash, [34, 18, 18, 18, 18]); add('IncomeStatement', inc, [14, 40, 18]); add('BalanceSheet', bs, [36, 18]); add('Projects', pj, [34, 16, 16, 16, 18, 22, 20], 'A1:G' + pj.length);
-    add('Partners', pc(D.partners, 'الشريك', -1), [30, 10, 14, 14, 14, 14, 14]); add('Custodies', pc(D.custodies, 'حساب العهدة', 1), [30, 10, 14, 14, 14, 14, 14]);
+    add('Partners', pc(D.partners, 'الشريك', -1), [30, 10, 14, 34, 14, 14, 14, 14, 14]); add('Custodies', pc(D.custodies, 'حساب العهدة', 1), [30, 10, 14, 34, 14, 14, 14, 14, 14]);
     add('Data', data, [12, 10, 12, 34, 40, 26, 14, 14, 10, 14, 10, 14], 'A1:L' + last); add('ReviewNotes', [[T('التغطية: غير مؤكدة','Coverage: unverified')], [fullReviewNote()], [depHold()], [ageHold()], [cashHold()], [T('الأعمدة المصنفة حسب العرض ثابتة؛ أعد تصدير التقرير لو تغيّر المصدر.', 'Source classifications are fixed to match this report; re-export if source data changes.')]], [95]); try { partnerSheets(D).filter(x => x[0] !== 'PartnersDetail').forEach(x => add(x[0], x[1], x[2])); } catch (e) { } try { const O = ownerData(D), oa = [['ملخص لصاحب المال'], ['من', D.from, 'إلى', D.to], ['إعداد: أحمد المغازي ومحمد اللواتي'], CO() ? ['الشركة: ' + CO()] : [], []].concat(ownerLines(O, D).map(x => [String(x[0]).replace(/<[^>]*>/g, ''), String(x[1]).replace(/<[^>]*>/g, '')])); oa.push([], [ageHold()], ['العملاء', 'الرصيد من المصدر']); O.cli.forEach(x => oa.push([x.k,x.bal])); oa.push([], ['الموردون', 'الرصيد من المصدر']); O.sup.forEach(x => oa.push([x.k,x.bal])); oa.push([], ['حسابات المخزون', 'صافي حركة الفترة']); Object.keys(O.inv).forEach(k => oa.push([k, O.r2(O.inv[k])])); oa.push([], [cashHold()]); oa.push([], ['النوع', 'الحساب', 'الرصيد', 'الحالة', 'الملاحظة']); if (O.U) O.U.rows.forEach(x => oa.push([x.type, x.acct, x.bal, x.st, x.nt])); add('OwnerSummary', oa, [34, 60, 18, 18, 50]); } catch (e) { }
     const cashRows=reportCashMovements(D);
     const cashStatus={verified:T('قيد افتتاحي','Opening entry'),partial:T('قيود قبل الفترة','Pre-period entries'),tb:T('ميزان مراجعة (افتتاحي)','Trial balance opening'),tbclose:T('ميزان مراجعة (ختامي مشتق)','Trial balance closing derived'),assumed0:T('افتراض صفر لعدم وجود مصدر','Assumed zero, no source')};
