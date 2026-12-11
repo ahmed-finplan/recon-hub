@@ -56,25 +56,37 @@
     if (META.badDates) D.warn.push(T(META.badDates + ' سطر بتاريخ غير مفهوم تم استبعاده. التواريخ تُقرأ بصيغة يوم/شهر/سنة أو سنة-شهر-يوم.', META.badDates + ' lines with an unreadable date were excluded. Dates are read as day/month/year or year-month-day.'));
     if (META.unclassified) D.warn.push(T('تنبيه: ' + META.unclassified + ' سطر بدون كود حساب مصنّف (الكود لازم يبدأ بـ 1 أصول، 2 التزامات، 3 حقوق ملكية، 4 إيرادات، 5 أو 6 مصروفات). الأعمدة المعتمدة: التاريخ، رقم القيد، كود الحساب، الحساب، مدين، دائن، مركز التكلفة.', 'Warning: ' + META.unclassified + ' lines have no classified account code (codes start 1 assets, 2 liabilities, 3 equity, 4 revenue, 5/6 expenses). Expected columns: date, entry no., account code, account, debit, credit, cost center.'));
     if (hidden) D.warn.push(T(hidden + ' قيد تمتد أسطره على حدّ الفترة: الأرقام الرئيسية تحسب الأسطر داخل الفترة فقط، وأسطر ما قبل الفترة تدخل الرصيد الافتتاحي؛ نطاق التقرير لا يثبت اكتمال المصدر.', hidden + ' entries have lines across the period edge: headline numbers count only lines inside the period, earlier lines go to the opening balance; the period does not establish completeness.'));
-    let tot = 0; const exA = {}, exM = {}, exC = {}, exK = { op: 0, adj: 0 }, exMK = {}; let noCCv = 0, noCCn = 0;
-    const closingKeys = new Set(closing.map(c => c.key));
-    // P&L lines whose entry counterpart is equity (retained earnings) = closing to equity, even without a description
+    let tot = 0; const exA = {}, exM = {}, exC = {}, exK = { op: 0, close: 0, adj: 0 }, exMK = {}; let noCCv = 0, noCCn = 0;
+    // Expense kind: OPERATING IS THE DEFAULT. A credit expense line (discount, allocation, partner-paid,
+    // accrual reversal inside a normal entry) stays operating net. Closing is ONLY an entry explicitly
+    // named/described as closing (قيد إقفال / إغلاق السنة / ترحيل الأرباح) with an equity/retained-earnings
+    // counter at year end, or an entry whose name itself is closing. Settlements/reversals are separate
+    // ONLY when explicitly described عكسي/تسوية/إلغاء. Evidence phrase is kept for the drill-down.
+    const entKind = {};
     { const byEnt = {}; L.forEach(l => { (byEnt[jkey(l)] = byEnt[jkey(l)] || []).push(l); });
-      Object.keys(byEnt).forEach(k => { const es = byEnt[k]; if (es.some(l => /^3/.test(l.code)) && es.some(l => /^4/.test(l.code) || isExp(l))) closingKeys.add(k); }); }
-    // Operating expense vs closing/adjustment/reversal: a closing entry credits expense accounts to zero
-    // them at year end, so its month looks hugely negative. Split it out instead of hiding it in the net.
-    const expKindOf = l => { const txt = String(l.es || '') + ' ' + String(l.ds || '');
-      if (closingKeys.has(jkey(l))) return ['adj', 'close'];
-      if (/قيد الإقفال|إقفال|اقفال|إغلاق|اغلاق|closing|ترحيل\s*(?:الأرباح|الخسائر|المصروفات|الإيرادات|الارباح)|عكسي|reversal/i.test(txt)) return ['adj', 'closeTxt'];
-      if (/تسوية|تقفيل|تصفية|adjustment|settlement/i.test(txt)) return ['adj', 'adjTxt'];
-      if (((l.drc || 0) - (l.crc || 0)) < 0) return ['adj', 'credit'];
-      return ['op', 'op']; };
+      const closeNameRe = /^\s*(?:قيد\s+)?(?:ال)?(?:إقفال|اقفال)(?:\s|$|[-:])|^\s*(?:closing(?:\s+entry)?|year[- ]end\s+closing)\s*$/i;
+      const closeTxtRe = /(قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية\s+السنة|الحسابات)|إغلاق\s+(?:السنة|نهاية\s+السنة)|ترحيل\s+(?:الأرباح|الارباح|الخسائر)|closing\s+entry|year[- ]end\s+closing)/i;
+      const adjTxtRe = /(عكسي|تسوية|إلغاء|الغاء|\breversal\b|\bcancel(?:lation|led)?\b)/i;
+      Object.keys(byEnt).forEach(k => { const es = byEnt[k];
+        const entryName = es.map(l => String(l.es || '')).join(' ');
+        const allTxt = es.map(l => String(l.es || '') + ' ' + String(l.ds || '')).join(' ');
+        const counterEquity = es.some(l => /^3/.test(l.code) || /أرباح\s+(?:مبقاة|محتجزة|مرحلة)|retained\s+earnings/i.test(l.acct || ''));
+        const yearEnd = es.some(l => /-12(?:-|$)/.test(String(l.date || '')) || /-01-01$/.test(String(l.date || '')));
+        const nameHit = entryName.match(closeNameRe), txtHit = allTxt.match(closeTxtRe), adjHit = allTxt.match(adjTxtRe);
+        if (nameHit) entKind[k] = ['close', 'closeName', nameHit[0].trim()];
+        else if (txtHit && counterEquity && yearEnd) entKind[k] = ['close', 'closeExplicit', txtHit[1]];
+        else if (adjHit) entKind[k] = ['adj', 'adjTxt', adjHit[1]];
+        else entKind[k] = ['op', 'op', ''];
+      }); }
+    const expKindOf = l => { const kd = entKind[jkey(l)] || ['op', 'op', ''];
+      if (kd[0] === 'op' && ((l.drc || 0) - (l.crc || 0)) < 0) return ['op', 'opCredit', ''];
+      return kd; };
     L.forEach(l => { if (isExp(l)) { const v = (l.drc || 0) - (l.crc || 0); tot += v; D.n++; const a = l.code + ' - ' + l.acct; exA[a] = (exA[a] || 0) + v; const m = String(l.date).slice(0, 7); exM[m] = (exM[m] || 0) + v; const c = l.cc || NOCC(); exC[c] = (exC[c] || 0) + v;
-      const kd = expKindOf(l); if (!l.cc && kd[0] === 'op') { noCCv += v; noCCn++; } // no-cost-center share is about operating spend, closing lines excluded
-      exK[kd[0]] += v; const mk = exMK[m] = exMK[m] || { op: 0, adj: 0 }; mk[kd[0]] += v;
-      D.big.push({ date: l.date, no: l.no || '', acct: a, ds: l.ds, es: l.es || '', cc: l.cc || '', v: v / 100, row: l.row, src: l.src, kind: kd[0], why: kd[1] }); } });
-    D.expKind = { op: C100(exK.op), adj: C100(exK.adj), net: C100(exK.op + exK.adj) };
-    D.byMonthKind = {}; Object.keys(exMK).forEach(m => D.byMonthKind[m] = { op: C100(exMK[m].op), adj: C100(exMK[m].adj), net: C100(exMK[m].op + exMK[m].adj) });
+      const kd = expKindOf(l); if (!l.cc && kd[0] === 'op') { noCCv += v; noCCn++; } // no-cost-center share is about operating spend, closing/settlement lines excluded
+      exK[kd[0]] += v; const mk = exMK[m] = exMK[m] || { op: 0, close: 0, adj: 0 }; mk[kd[0]] += v;
+      D.big.push({ date: l.date, no: l.no || '', acct: a, ds: l.ds, es: l.es || '', cc: l.cc || '', v: v / 100, row: l.row, src: l.src, kind: kd[0], why: kd[1], ev: kd[2] || '' }); } });
+    D.expKind = { op: C100(exK.op), close: C100(exK.close), adj: C100(exK.adj), net: C100(exK.op + exK.close + exK.adj) };
+    D.byMonthKind = {}; Object.keys(exMK).forEach(m => D.byMonthKind[m] = { op: C100(exMK[m].op), close: C100(exMK[m].close), adj: C100(exMK[m].adj), net: C100(exMK[m].op + exMK[m].close + exMK[m].adj) });
     D.noCC = { amt: C100(noCCv), n: noCCn };
     { const ck = new Set(closing.map(c => c.key)); let ar = 0, ae = 0; L.forEach(l => { if (ck.has(jkey(l))) return; if (/^4/.test(l.code)) ar += (l.crc || 0) - (l.drc || 0); else if (isExp(l)) ae += (l.drc || 0) - (l.crc || 0); });
       let br = 0; L.forEach(l => { if (/^4/.test(l.code)) br += (l.crc || 0) - (l.drc || 0); });
@@ -150,32 +162,33 @@
 
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif">';
     h += '<h2 style="color:#14285a;margin:0">' + T('تقرير المصروفات', 'Expenses report') + '</h2><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + isoNum(esc(D.from)+' → '+esc(D.to)) + '</div>' + warnBox(D);
-    const EK = D.expKind || { op: D.total, adj: 0, net: D.total }, MK = D.byMonthKind || {};
-    const WHY = { close: T('قيد إقفال نهاية سنة: بيصفّر حسابات المصروفات فبيظهر دائن كبير', 'Year-end closing entry zeroing expense accounts'), closeTxt: T('بيانه إقفال/ترحيل/عكسي', 'Described as closing/transfer/reversal'), adjTxt: T('تسوية أو تقفيل', 'Adjustment or settlement'), credit: T('سطر دائن بيقلل المصروف (عكس أو استرداد أو تسوية)', 'Credit line reducing expense (reversal/refund/adjustment)'), op: T('مصروف تشغيلي عادي', 'Normal operating expense') };
+    const EK = D.expKind || { op: D.total, close: 0, adj: 0, net: D.total }, MK = D.byMonthKind || {};
+    const WHY = { closeName: T('اسم القيد نفسه إقفال', 'Entry name is closing'), closeExplicit: T('بيانه إقفال/إغلاق سنة/ترحيل أرباح وطرفه المقابل حقوق ملكية آخر السنة', 'Explicit closing text with equity counter at year end'), adjTxt: T('بيانه صراحة عكسي/تسوية/إلغاء', 'Explicitly described reversal/settlement/cancellation'), opCredit: T('سطر دائن عادي بيقلل المصروف (خصم/توزيع/دفعه الشريك/عكس استحقاق) ويفضل تشغيلي صافي', 'Ordinary credit line reducing expense; stays operating net'), op: T('مصروف تشغيلي عادي (الأصل)', 'Normal operating expense (default)') };
     const noCCpct = EK.op > 0 && D.noCC ? Math.round(1000 * D.noCC.amt / EK.op) / 10 : null;
     const monK = Object.keys(MK).sort().map(m => [m, MK[m]]);
     const topOpMon = monK.length ? monK.reduce((a, x) => x[1].op > a[1].op ? x : a, monK[0]) : null;
     const negMon = monK.filter(x => x[1].net < -0.005);
-    // plain interpretation first: what the numbers mean, especially a negative month
     let sum = '<div style="background:#eef6ff;border:1px solid #93c5fd;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:13.5px;line-height:2"><b>🧾 ' + T('الخلاصة ببساطة', 'In plain words') + '</b><ul style="margin:4px 0;padding-inline-start:20px">';
-    sum += '<li>' + T('مصروفاتك التشغيلية الحقيقية في الفترة <b>' + fmt(EK.op) + '</b> في ' + D.n + ' بند مصروف.', 'Real operating expenses <b>' + fmt(EK.op) + '</b> across ' + D.n + ' expense lines.') + '</li>';
-    if (Math.abs(EK.adj) > 0.005) sum += '<li>' + T('وفيه قيود إقفال وتسويات وعكس بصافي <b>' + fmt(EK.adj) + '</b>، فالصافي اللي بيظهر في التقرير <b>' + fmt(EK.net) + '</b>. قيود الإقفال مش مصروف جديد، دي بتصفّر حسابات المصروفات آخر السنة.', 'Closing/adjustment/reversal entries net <b>' + fmt(EK.adj) + '</b>, so the reported net is <b>' + fmt(EK.net) + '</b>. Closing entries are not new spending.') + '</li>';
+    sum += '<li>' + T('مصروفاتك التشغيلية الحقيقية في الفترة <b>' + fmt(EK.op) + '</b> في ' + D.n + ' بند مصروف. التشغيلية هي الأصل: أي سطر دائن عادي (خصم أو توزيع أو مصروف دفعه الشريك) بيقلل التشغيلية ويفضل جواها.', 'Real operating expenses <b>' + fmt(EK.op) + '</b> across ' + D.n + ' expense lines. Operating is the default; ordinary credit lines stay inside it.') + '</li>';
+    if (Math.abs(EK.close || 0) > 0.005) sum += '<li>' + T('قيود <b>إقفال</b> صريحة بصافي <b>' + fmt(EK.close) + '</b>: دي مش مصروف جديد، دي بتصفّر حسابات المصروفات آخر السنة. الإقفال ما بيتحسبش إلا لو اسم القيد أو بيانه إقفال صراحة وطرفه حقوق ملكية آخر السنة.', 'Explicit <b>closing</b> entries net <b>' + fmt(EK.close) + '</b>; not new spending.') + '</li>';
+    if (Math.abs(EK.adj) > 0.005) sum += '<li>' + T('قيود <b>تسويات وعكس</b> مكتوب في بيانها صراحة عكسي/تسوية/إلغاء بصافي <b>' + fmt(EK.adj) + '</b>.', 'Explicit <b>settlement/reversal</b> entries net <b>' + fmt(EK.adj) + '</b>.') + '</li>';
+    sum += '<li>' + T('الصافي اللي بيظهر في التقرير <b>' + fmt(EK.net) + '</b> = تشغيلية + إقفال + تسويات وعكس.', 'Reported net <b>' + fmt(EK.net) + '</b> = operating + closing + settlements/reversals.') + '</li>';
     if (topOpMon) sum += '<li>' + T('أعلى شهر مصروفات تشغيلية: <b>' + esc(topOpMon[0]) + '</b> بمبلغ <b>' + fmt(topOpMon[1].op) + '</b>.', 'Highest operating month: <b>' + esc(topOpMon[0]) + '</b> at <b>' + fmt(topOpMon[1].op) + '</b>.') + '</li>';
-    negMon.forEach(x => { sum += '<li>⚠ ' + T('شهر <b>' + esc(x[0]) + '</b> صافيّه سالب <b>' + fmt(x[1].net) + '</b> لأن قيود الإقفال والتسويات فيه <b>' + fmt(x[1].adj) + '</b> أكبر من مصروفاته التشغيلية <b>' + fmt(x[1].op) + '</b>. ده طبيعي مع قيد إقفال، مش معناه إنك كسبت مصروفات. دوس على مبلغ الشهر في الجدول تحت عشان تشوف القيود وسبب كل قيد.', 'Month <b>' + esc(x[0]) + '</b> is negative (<b>' + fmt(x[1].net) + '</b>) because closing/adjustments (<b>' + fmt(x[1].adj) + '</b>) exceed its operating expenses (<b>' + fmt(x[1].op) + '</b>). Tap the month amount below to see the entries.') + '</li>'; });
-    if (D.noCC && D.noCC.n) sum += '<li>' + T('مصروفات <b>بدون مركز تكلفة</b>: <b>' + fmt(D.noCC.amt) + '</b>' + (noCCpct != null ? ' (' + noCCpct + '% من التشغيلية)' : '') + ' في ' + D.noCC.n + ' بند. دي مش هتظهر في ربحية أي مشروع. الإجراء: اربط العميل بمركز التكلفة والعقد من صفحة العقود/الإعدادات، أو راجع القيود دي في دفترة وحط لها مركز تكلفة.', 'Expenses <b>without a cost center</b>: <b>' + fmt(D.noCC.amt) + '</b>' + (noCCpct != null ? ' (' + noCCpct + '% of operating)' : '') + ' in ' + D.noCC.n + ' lines; they will not appear in any project profitability. Link client/cost center/contract, or add cost centers in Daftra.') + '</li>';
+    negMon.forEach(x => { sum += '<li>⚠ ' + T('شهر <b>' + esc(x[0]) + '</b> صافيّه سالب <b>' + fmt(x[1].net) + '</b> لأن الإقفال فيه <b>' + fmt(x[1].close || 0) + '</b> والتسويات والعكس <b>' + fmt(x[1].adj) + '</b> أكبر من مصروفاته التشغيلية <b>' + fmt(x[1].op) + '</b>. ده طبيعي مع قيد إقفال، مش معناه إنك كسبت مصروفات. دوس على مبلغ الشهر في الجدول تحت عشان تشوف القيود ودليل تصنيف كل قيد.', 'Month <b>' + esc(x[0]) + '</b> is negative (<b>' + fmt(x[1].net) + '</b>) because closing (<b>' + fmt(x[1].close || 0) + '</b>) and settlements (<b>' + fmt(x[1].adj) + '</b>) exceed operating (<b>' + fmt(x[1].op) + '</b>).') + '</li>'; });
+    if (D.noCC && D.noCC.n) sum += '<li>' + T('مصروفات <b>بدون مركز تكلفة</b>: <b>' + fmt(D.noCC.amt) + '</b>' + (noCCpct != null ? ' (' + noCCpct + '% من التشغيلية)' : '') + ' في ' + D.noCC.n + ' بند. دي مش هتظهر في ربحية أي مشروع. الإجراء: اربط العميل بمركز التكلفة والعقد من صفحة العقود/الإعدادات، أو راجع القيود دي في دفترة وحط لها مركز تكلفة.', 'Expenses <b>without a cost center</b>: <b>' + fmt(D.noCC.amt) + '</b>' + (noCCpct != null ? ' (' + noCCpct + '% of operating)' : '') + ' in ' + D.noCC.n + ' lines. Link client/cost center/contract, or add cost centers in Daftra.') + '</li>';
     sum += '</ul></div>';
     h += sum;
-    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('مصروفات تشغيلية', 'Operating expenses'), fmt(EK.op), '#d62728') + card(T('قيود إقفال وتسويات وعكس', 'Closing / adjustments / reversals'), fmt(EK.adj), '#7c3aed') + card(T('صافي المصروفات (الإجمالي)', 'Net expenses (total)'), fmt(EK.net), '#14285a') + card(T('بدون مركز تكلفة', 'No cost center'), D.noCC ? fmt(D.noCC.amt) + (noCCpct != null ? ' · ' + noCCpct + '%' : '') : '-', '#ff7f0e') + card(T('عدد بنود المصروف', 'Expense lines'), D.n, '#1f77b4') + '</div>';
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('مصروفات تشغيلية', 'Operating expenses'), fmt(EK.op), '#d62728') + card(T('قيود إقفال', 'Closing entries'), fmt(EK.close || 0), '#7c3aed') + card(T('تسويات وعكس', 'Settlements / reversals'), fmt(EK.adj), '#0b6e4f') + card(T('صافي المصروفات (الإجمالي)', 'Net expenses (total)'), fmt(EK.net), '#14285a') + card(T('بدون مركز تكلفة', 'No cost center'), D.noCC ? fmt(D.noCC.amt) + (noCCpct != null ? ' · ' + noCCpct + '%' : '') : '-', '#ff7f0e') + card(T('عدد بنود المصروف', 'Expense lines'), D.n, '#1f77b4') + '</div>';
     if (monK.length) {
       const drill = (m, kind, val) => { const es = D.big.filter(x => String(x.date).slice(0, 7) === m && (kind === 'net' || x.kind === kind)).sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
         const shown = es.slice(0, 60), totEs = Math.round(es.reduce((t, x) => t + x.v, 0) * 100) / 100;
         return '<details data-exp-drill="' + esc(m) + '-' + kind + '"><summary style="cursor:pointer;font-weight:700;color:#14285a" title="' + T('دوس عشان تشوف القيود', 'Tap to see entries') + '">' + fmt(val) + ' ▾</summary>'
-          + '<div style="font-size:12px;margin:6px 0">' + T('قيود ' + m + ' (' + es.length + ' بند، مجموعها ' + fmt(totEs) + (Math.abs(totEs - val) < 0.01 ? ' ✔ مطابق للمبلغ' : ' ⚠ لا يطابق') + '). السبب مكتوب جنب كل قيد.', 'Entries for ' + m + ' (' + es.length + ' lines, total ' + fmt(totEs) + '). Reason shown per entry.') + (es.length > shown.length ? T(' معروضة أكبر ' + shown.length + ' بند.', ' Largest ' + shown.length + ' shown.') : '') + '</div>'
-          + '<div style="overflow-x:auto">' + tbl([T('التاريخ', 'Date'), T('القيد', 'Entry'), T('الحساب', 'Account'), T('البيان', 'Description'), T('مركز التكلفة', 'Cost center'), T('المبلغ', 'Amount'), T('ليه؟', 'Why?')], shown.map(x => [esc(x.date), esc(x.no), esc(x.acct), esc(x.ds || x.es || ''), esc(x.cc || NOCC()), fmt(x.v), esc(WHY[x.why] || WHY.op)])) + '</div></details>'; };
-      const mrows = monK.map(x => [esc(x[0]), drill(x[0], 'op', x[1].op), drill(x[0], 'adj', x[1].adj), drill(x[0], 'net', x[1].net)]);
-      mrows.push(['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(EK.op) + '</b>', '<b>' + fmt(EK.adj) + '</b>', '<b>' + fmt(EK.net) + '</b>']);
-      h += sec(T('المصروفات الشهرية: تشغيلية وإقفال وصافي (دوس على أي مبلغ عشان تشوف قيوده)', 'Monthly expenses: operating, closing/adjustments, net (tap any amount for its entries)'), '<div style="overflow-x:auto">' + tbl([T('الشهر', 'Month'), T('مصروفات تشغيلية', 'Operating'), T('قيود إقفال وتسويات وعكس', 'Closing / adjustments'), T('الصافي', 'Net')], mrows) + '</div>'
-        + '<div style="font-size:12px;color:#555;margin-top:6px">' + T('الصافي = التشغيلية + الإقفال والتسويات. الشهر السالب معناه قيود إقفال/عكس أكبر من مصروفات الشهر، مش ربح.', 'Net = operating + closing/adjustments. A negative month means closing/reversals exceed that month\'s spending, not profit.') + '</div>');
+          + '<div style="font-size:12px;margin:6px 0">' + T('قيود ' + m + ' (' + es.length + ' بند، مجموعها ' + fmt(totEs) + (Math.abs(totEs - val) < 0.01 ? ' ✔ مطابق للمبلغ' : ' ⚠ لا يطابق') + '). دليل التصنيف مكتوب جنب كل قيد.', 'Entries for ' + m + ' (' + es.length + ' lines, total ' + fmt(totEs) + '). Classification evidence shown per entry.') + (es.length > shown.length ? T(' معروضة أكبر ' + shown.length + ' بند.', ' Largest ' + shown.length + ' shown.') : '') + '</div>'
+          + '<div style="overflow-x:auto">' + tbl([T('التاريخ', 'Date'), T('القيد', 'Entry'), T('الحساب', 'Account'), T('البيان', 'Description'), T('مركز التكلفة', 'Cost center'), T('المبلغ', 'Amount'), T('ليه؟ (دليل التصنيف)', 'Why? (evidence)')], shown.map(x => [esc(x.date), esc(x.no), esc(x.acct), esc(x.ds || x.es || ''), esc(x.cc || NOCC()), fmt(x.v), esc((WHY[x.why] || WHY.op) + (x.ev ? ' — «' + x.ev + '»' : ''))])) + '</div></details>'; };
+      const mrows = monK.map(x => [esc(x[0]), drill(x[0], 'op', x[1].op), drill(x[0], 'close', x[1].close || 0), drill(x[0], 'adj', x[1].adj), drill(x[0], 'net', x[1].net)]);
+      mrows.push(['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(EK.op) + '</b>', '<b>' + fmt(EK.close || 0) + '</b>', '<b>' + fmt(EK.adj) + '</b>', '<b>' + fmt(EK.net) + '</b>']);
+      h += sec(T('المصروفات الشهرية: تشغيلية وإقفال وتسويات وعكس وصافي (دوس على أي مبلغ عشان تشوف قيوده)', 'Monthly expenses: operating, closing, settlements/reversals, net (tap any amount for its entries)'), '<div style="overflow-x:auto">' + tbl([T('الشهر', 'Month'), T('مصروفات تشغيلية', 'Operating'), T('قيود إقفال', 'Closing'), T('تسويات وعكس', 'Settlements / reversals'), T('الصافي', 'Net')], mrows) + '</div>'
+        + '<div style="font-size:12px;color:#555;margin-top:6px">' + T('الصافي = التشغيلية + الإقفال + التسويات والعكس. التشغيلية هي الأصل، والإقفال للقيود الصريحة بس، والتسويات للي مكتوب في بيانها عكسي/تسوية/إلغاء بس. الشهر السالب معناه إقفال أكبر من مصروفات الشهر، مش ربح.', 'Net = operating + closing + settlements/reversals. Operating is the default; closing and settlements require explicit wording.') + '</div>');
     }
     h += sec(T('مراكز التكلفة (المبلغ والنسبة)', 'Cost centers (amount and share)'), '<div style="display:flex;gap:16px;flex-wrap:wrap"><div style="flex:1;min-width:300px">' + tbl([T('مركز التكلفة', 'Cost center'), T('المبلغ', 'Amount'), T('النسبة', 'Share')], ccs.map(x => [esc(x[0]), fmt(x[1]), pct(x[1], D.total)]).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(D.total) + '</b>', D.total > 0 ? '100%' : T('غير متاح','Not available')]])) + '</div><div>' + (D.total > 0 && ccs.every(x=>x[1]>=0) ? donut(ccs.slice(0, 10), D.total) : '') + '</div></div>');
     if (D.total > 0 && accs.every(x=>x[1]>=0)) h += sec(T('المصروفات حسب الحساب', 'Expenses by account'), hbars(accs.slice(0, 15), D.total));
