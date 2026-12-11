@@ -4,7 +4,7 @@
   const A = window.Acct, H = () => window.__H, esc = s => H().esc(s), fmt = n => H().fmt(n), $ = id => document.getElementById(id);
   const en = () => !!(window.I18N && I18N.en && I18N.en());
   const T = (a, e) => en() ? e : a;
-  const D = { loanPct: 0, loanRate: 8, loanYears: 5, loanGrace: 0, name: '', years: 5, rev1: 1000000, growth: 5, varPct: 50, fixed: 200000, infl: 3, capex: 800000, depYears: 5, salvagePct: 10, wcPct: 10, tax: 20, disc: 12, ramp1: 70 };
+  const D = { loanPct: 0, loanRate: 8, loanYears: 5, loanGrace: 0, loanType: 'annuity', name: '', years: 5, rev1: 1000000, growth: 5, varPct: 50, fixed: 200000, infl: 3, capex: 800000, depYears: 5, salvagePct: 10, wcPct: 10, tax: 20, disc: 12, ramp1: 70 };
   // realistic starting templates (SAR-scale assumptions, all editable) - not a promise of results
   const PRESETS = {
     restaurant: { name: 'مطعم', years: 5, rev1: 1800000, growth: 6, varPct: 55, fixed: 480000, infl: 3, capex: 900000, depYears: 7, salvagePct: 10, wcPct: 8, tax: 2.5, disc: 12, ramp1: 65 },
@@ -29,7 +29,7 @@
     distribution: ['الاستثمار سيارات ومخزن، والمتغيرة 82% تكلفة منتج وتوصيل، ورأس المال العامل 22% مخزون وذمم عملاء، والثابتة إيجار مخزن ورواتب. الخطر الأكبر تأخير تحصيل العملاء.', 'Capex: vehicles and warehouse; variable 82% is product cost and delivery; working capital 22% is inventory plus receivables; fixed is warehouse rent and salaries. Biggest risk: slow customer collection.'],
     franchise: ['الاستثمار رسوم توكيل وتجهيز وتسويق افتتاح. المتغيرة 58% = بضاعة 51 + إتاوة 5 + صندوق تسويق 2. الثابتة إيجار ورواتب. راجع مدة العقد ورسوم التجديد قبل الاعتماد.', 'Capex: franchise fee, fit-out, opening marketing. Variable 58% = COGS 51 + royalty 5 + marketing fund 2. Fixed: rent and salaries. Check contract term and renewal fees before relying on this.']
   };
-  let presetQuery = ''; try { const lf = JSON.parse(localStorage.getItem('rh-loan-feas') || 'null'); if (lf) { D.loanRate = lf.rate; D.loanYears = lf.years; D.loanGrace = lf.grace; if (!D.loanPct) D.loanPct = 50; } } catch (e) { }
+  let presetQuery = ''; try { const lf = JSON.parse(localStorage.getItem('rh-loan-feas') || 'null'); if (lf) { D.loanRate = lf.rate; D.loanYears = lf.years; D.loanGrace = lf.grace; if (lf.type) D.loanType = lf.type; if (!D.loanPct) D.loanPct = 50; } } catch (e) { }
   try { const rf = JSON.parse(localStorage.getItem('rh-rev-feas') || 'null'); if (rf && rf.rev1 > 0) { D.rev1 = rf.rev1; if (rf.ramp1 >= 0 && rf.ramp1 <= 100) D.ramp1 = rf.ramp1; if (rf.varPct >= 0 && rf.varPct <= 100) D.varPct = rf.varPct; localStorage.removeItem('rh-rev-feas'); } } catch (e) { }
   const F = [['rev1', 'إيراد السنة الأولى (عند التشغيل الكامل)', 'Year-1 revenue (full run-rate)'], ['growth', 'نمو الإيراد السنوي %', 'Annual revenue growth %'], ['varPct', 'التكاليف المتغيرة % من الإيراد', 'Variable costs % of revenue'], ['fixed', 'التكاليف الثابتة السنوية', 'Annual fixed costs'], ['infl', 'تضخم التكاليف الثابتة %', 'Fixed cost inflation %'], ['capex', 'الاستثمار الرأسمالي (سنة 0)', 'Capex (year 0)'], ['depYears', 'عمر الإهلاك (سنوات)', 'Depreciation years'], ['salvagePct', 'قيمة الخردة % من الاستثمار', 'Salvage % of capex'], ['wcPct', 'رأس المال العامل % من الإيراد', 'Working capital % of revenue'], ['tax', 'الضريبة / الزكاة % على الربح', 'Tax / zakat % on profit'], ['disc', 'معدل الخصم %', 'Discount rate %'], ['ramp1', 'نسبة تشغيل السنة الأولى %', 'Year-1 ramp %'], ['years', 'عدد السنوات', 'Years']];
   const RANGE = { rev1: [0, 1e12], growth: [-90, 200], varPct: [0, 200], fixed: [0, 1e12], infl: [-50, 100], capex: [0, 1e12], depYears: [1, 50], salvagePct: [0, 100], wcPct: [0, 100], tax: [0, 100], disc: [0, 200], ramp1: [0, 100], years: [1, 30] };
@@ -72,12 +72,12 @@
     if (window.__LOAN) {
       const LF = [['loanPct', T('تمويل بقرض % من الاستثمار', 'Loan financing % of capex')], ['loanRate', T('نسبة فائدة القرض %', 'Loan rate %')], ['loanYears', T('مدة القرض (سنوات)', 'Loan term (years)')], ['loanGrace', T('سماح (شهور)', 'Grace (months)')]];
       h += '<div class="card"><h3>🏦 ' + T('التمويل بقرض في دراسة الجدوى', 'Loan financing in this feasibility study') + '</h3><div class="hint">' + T('لو المشروع هيتمول بقرض دخّل نسبته وشروطه، وقارن العائد على فلوس صاحب العمل (بعد خدمة الدين) بالمشروع من غير قرض.', 'If the project is loan-financed, enter its terms and compare equity return after debt service vs unlevered.') + '</div>'
-        + '<div class="grid3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px">' + LF.map(f => '<label>' + f[1] + '<input type="number" step="any" min="0" data-lf2="' + f[0] + '" value="' + D[f[0]] + '"></label>').join('') + '</div>';
+        + '<div class="grid3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px">' + LF.map(f => '<label>' + f[1] + '<input type="number" step="any" min="0" data-lf2="' + f[0] + '" value="' + D[f[0]] + '"></label>').join('') + '<label>' + T('نوع السداد', 'Repayment type') + '<select data-loantype="1"><option value="annuity"' + (D.loanType !== 'declining' ? ' selected' : '') + '>' + T('قسط ثابت', 'Fixed installment') + '</option><option value="declining"' + (D.loanType === 'declining' ? ' selected' : '') + '>' + T('قسط متناقص (أصل ثابت)', 'Declining (equal principal)') + '</option></select></label></div>';
       if (D.loanPct > 0) {
-        const FF = window.__LOAN.feasFinancing(R, D.loanPct, D.loanRate, D.loanYears, D.loanGrace, D.tax);
+        const FF = window.__LOAN.feasFinancing(R, D.loanPct, D.loanRate, D.loanYears, D.loanGrace, D.tax, D.loanType);
         const eqIrr = A.irr ? A.irr(FF.eqCf) : null;
         h += '<div class="kpis">' + kpi(T('مبلغ القرض', 'Loan amount'), fmt(FF.amount)) + kpi(T('فلوس صاحب العمل المطلوبة', 'Equity required'), fmt(FF.equityIn), 'ok')
-          + kpi(T('القسط الشهري', 'Monthly installment'), fmt(FF.loan.installment)) + kpi(T('إجمالي فوائد القرض', 'Total loan interest'), fmt(FF.loan.totalInterest), 'bad')
+          + kpi(FF.loan.type === 'declining' ? T('أول قسط شهري (متناقص)', 'First monthly installment (declining)') : T('القسط الشهري الثابت', 'Fixed monthly installment'), fmt(FF.loan.firstInstallment)) + (FF.loan.type === 'declining' ? kpi(T('آخر قسط شهري', 'Last monthly installment'), fmt(FF.loan.lastInstallment)) : '') + kpi(T('إجمالي فوائد القرض', 'Total loan interest'), fmt(FF.loan.totalInterest), 'bad')
           + kpi('NPV ' + T('على فلوس صاحب العمل', 'on equity'), fmt(FF.equityNpv), FF.equityNpv >= 0 ? 'ok' : 'bad')
           + kpi('IRR ' + T('على فلوس صاحب العمل', 'on equity'), eqIrr === null ? T('غير متاح', 'n/a') : r2(eqIrr * 100) + '%')
           + kpi(T('استرداد فلوس صاحب العمل (سنة)', 'Equity payback (years)'), FF.equityPayback === null ? T('لا يُسترد', 'Never') : r2(FF.equityPayback))
@@ -86,6 +86,10 @@
             [['NPV', fmt(R.npv), fmt(FF.equityNpv)], ['IRR', R.irr === null ? '-' : r2(R.irr * 100) + '%', eqIrr === null ? '-' : r2(eqIrr * 100) + '%'],
              [T('فترة الاسترداد', 'Payback'), R.payback === null ? '-' : r2(R.payback), FF.equityPayback === null ? '-' : r2(FF.equityPayback)],
              [T('فلوس صاحب العمل في البداية', 'Owner cash at start'), fmt(D.capex), fmt(FF.equityIn)]])
+          + H().tbl([T('مقارنة نوع السداد', 'Repayment type comparison'), T('قسط ثابت', 'Fixed'), T('قسط متناقص', 'Declining')],
+            [[T('أول قسط شهري', 'First monthly installment'), (FF.loan.type === 'declining' ? FF.loanAlt : FF.loan).firstInstallment, (FF.loan.type === 'declining' ? FF.loan : FF.loanAlt).firstInstallment],
+             [T('آخر قسط شهري', 'Last monthly installment'), (FF.loan.type === 'declining' ? FF.loanAlt : FF.loan).lastInstallment, (FF.loan.type === 'declining' ? FF.loan : FF.loanAlt).lastInstallment],
+             [T('إجمالي الفوائد', 'Total interest'), (FF.loan.type === 'declining' ? FF.loanAlt : FF.loan).totalInterest, (FF.loan.type === 'declining' ? FF.loan : FF.loanAlt).totalInterest]], { num: [1, 2] })
           + '<div class="hint">' + T('القرض بيرفع عائد صاحب العمل لو عائد المشروع أعلى من فائدة القرض، لكنه بيضيف التزام سداد ثابت: لو DSCR أقل من 1 في أي سنة المشروع مش هيغطي القسط من تدفقه. الفوائد بعد الضريبة في التدفق.', 'Leverage lifts equity return if project return exceeds loan rate, but adds fixed repayment; DSCR below 1 means cash flow cannot cover installments.') + '</div>';
       }
       h += '</div>';
@@ -97,6 +101,7 @@
     document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => { Object.assign(D, PRESETS[b.dataset.preset]); window.__render(); });
     const pq = $('presetq'); if (pq) pq.oninput = () => { presetQuery = pq.value; const y = scrollY; window.__render(); scrollTo(0, y); const nq = $('presetq'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
     document.querySelectorAll('input[data-f]').forEach(i => { i.onchange = () => { const k = i.dataset.f, v = +i.value, rg = RANGE[k]; if (!isFinite(v) || v < rg[0] || v > rg[1]) { i.setAttribute('aria-invalid', 'true'); i.style.borderColor = '#c2185b'; H().toast(T('قيمة غير صالحة: لازم تكون بين ' + rg[0] + ' و' + rg[1] + '.', 'Invalid value: must be between ' + rg[0] + ' and ' + rg[1] + '.')); i.value = D[k]; return; } i.removeAttribute('aria-invalid'); i.style.borderColor = ''; D[k] = (k === 'years') ? Math.round(v) : Math.round(v * 10000) / 10000; const y = scrollY; window.__render(); scrollTo(0, y); }; });
+    document.querySelectorAll('[data-loantype]').forEach(i => { i.onchange = () => { D.loanType = i.value; const y = scrollY; window.__render(); scrollTo(0, y); }; });
     document.querySelectorAll('input[data-lf2]').forEach(i => { i.onchange = () => { const v = +i.value; if (!isFinite(v) || v < 0 || v > 600) { H().toast(T('قيمة غير صالحة.', 'Invalid value.')); i.value = D[i.dataset.lf2]; return; } D[i.dataset.lf2] = i.dataset.lf2 === 'loanPct' ? Math.min(100, v) : v; const y = scrollY; window.__render(); scrollTo(0, y); }; });
     const n = $('fname'); if (n) n.onchange = () => D.name = n.value;
     const x = $('fx'); if (x) x.onclick = () => { const R = A.feasibility(D); const rd = v => v === null || v === undefined ? '' : Math.round(v * 100) / 100; H().download([[T('الافتراضات', 'Assumptions'), [[T('المشروع', 'Project'), D.name || '-']].concat(F.map(f => [en() ? f[2] : f[1], D[f[0]]]))], [T('المؤشرات', 'KPIs'), [['NPV', rd(R.npv)], ['IRR %', R.irr === null ? '' : rd(R.irr * 100)], ['MIRR %', R.mirr === null ? '' : rd(R.mirr * 100)], ['PI', rd(R.pi)], [T('فترة الاسترداد (سنة)', 'Payback (years)'), rd(R.payback)], [T('الاسترداد المخصوم (سنة)', 'Discounted payback (years)'), rd(R.dpayback)], [T('نقطة التعادل (إيراد)', 'Break-even revenue'), rd(R.breakEvenRev)], [T('التعادل % من الإيراد', 'Break-even % of revenue'), rd(R.breakEvenPct)], [T('هامش الأمان %', 'Margin of safety %'), rd(R.marginOfSafety)], [T('الحكم', 'Verdict'), R.verdict ? T('مجدٍ', 'Viable') : T('غير مجدٍ', 'Not viable')]]], [T('السيناريوهات', 'Scenarios'), [[T('السيناريو', 'Scenario'), 'NPV', 'IRR %', T('الاسترداد (سنة)', 'Payback (years)')]].concat(scenarios().map(s => [s.n, rd(s.npv), s.irr === null ? '' : rd(s.irr * 100), rd(s.payback)]))], ['Cash flow', [['Year', 'Revenue', 'Variable', 'Fixed', 'EBITDA', 'Dep', 'Tax', 'WC', 'Capex', 'FCF', 'Cum', 'DiscCum']].concat(R.rows.map(r => [r.y, r.rev, r.var, r.fixed, r.ebitda, r.dep, r.tax, r.wc, r.capex, r.fcf, r.cum, r.dcum].map(v => typeof v === 'number' ? rd(v) : v)))]], 'feasibility.xlsx'); };
@@ -104,5 +109,5 @@
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   EXT.tabs.push(['feas', '١١. دراسات الجدوى']); EXT.views.feas = view; EXT.binds.feas = bind;
-  window.__FEASPRESETS = PRESETS;
+  window.__FEASPRESETS = PRESETS; window.__FEASPRESETLIST = PRESET_LIST;
 })();

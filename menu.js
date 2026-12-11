@@ -9,6 +9,6 @@
   set(!mobile()); fit(); window.addEventListener('resize', fit); setInterval(fit, 1500);
   b.onclick = () => set(!document.body.classList.contains('menu-open'));
   document.getElementById('tabs').addEventListener('click', e => { if (e.target.closest('button') && mobile()) setTimeout(() => set(false), 0); });
-  document.getElementById('lang').addEventListener('click', () => setTimeout(() => set(document.body.classList.contains('menu-open')), 0));
+  document.addEventListener('change', e => { if (e.target && (e.target.id === 'lang' || e.target.id === 'set-lang')) setTimeout(() => set(document.body.classList.contains('menu-open')), 0); });
   window.addEventListener('resize', () => { if (mobile()) set(false); });
 })();

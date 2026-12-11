@@ -432,8 +432,24 @@
 
   // ------------------------------------------------------------ projects
   function projData() {
-    const B = ST.built; const names = (B.cust || []).map(c => c.name); const links = A.linkProjects(B.proj, names, ST.link);
-    return A.profitability(B.proj, links, B.cust || []).map(p => { const ex = +ST.extra[p.project] || 0; const cost = p.cost + ex; return Object.assign(p, { extra: ex, costAll: cost, profitAll: p.sales - cost, marginAll: p.sales ? (p.sales - cost) / p.sales * 100 : null }); });
+    const B = ST.built || {};
+    let base = B.proj;
+    if (!base || !base.length) {
+      // journal cost-center data (same source as comprehensive report profitability)
+      try { const pp = window.__CONTRACTS && window.__CONTRACTS.profitability();
+        if (pp && pp.rows && pp.rows.length) base = pp.rows.map(r => ({ project: r.project, sales: r.billed, cost: r.cost, byAcc: {}, customer: r.client || '', invoiced: r.billed, collected: r.collected, custBalance: null, contract: r.contract, margin: r.margin }));
+      } catch (e) { }
+    }
+    if (!base || !base.length) {
+      const D = ccData();
+      if (D && D.names.length) base = D.names.map(n => { const L = D.L.filter(l => l.cc === n);
+        return { project: n, sales: R2(L.reduce((t, l) => t + (/^4/.test(l.code) ? l.cr - l.dr : 0), 0)),
+          cost: R2(L.reduce((t, l) => t + (/^[5-9]/.test(l.code) ? l.dr - l.cr : 0), 0)), byAcc: {} }; });
+    }
+    if (!base) return [];
+    const names = (B.cust || []).map(c => c.name); const links = A.linkProjects(base, names, ST.link);
+    const baseMap = {}; base.forEach(x => baseMap[x.project] = x);
+    return A.profitability(base, links, B.cust || []).map(p => { const bx = baseMap[p.project] || {}; if (!p.customer && bx.customer) p.customer = bx.customer; if (p.invoiced === null && bx.invoiced !== undefined) p.invoiced = bx.invoiced; if (p.collected === null && bx.collected !== undefined) p.collected = bx.collected; const ex = +ST.extra[p.project] || 0; const cost = p.cost + ex; return Object.assign(p, { extra: ex, costAll: cost, profitAll: p.sales - cost, marginAll: p.sales ? (p.sales - cost) / p.sales * 100 : null }); });
   }
   // ------------------------------------------------------------ cost-center report from journal lines
   function ccData() {
@@ -471,16 +487,16 @@
   }
   function ccExport() { const D = ccData(); if (!D) return; const L = D.L.filter(l => l.cc === ST.ccSel); H().download([['قيود المركز', [['التاريخ', 'رقم القيد', 'كود الحساب', 'الحساب', 'البيان', 'مدين', 'دائن', 'نوع المصدر']].concat(L.map(l => [l.date, l.no, l.code, l.acct, l.ds, R2(l.dr), R2(l.cr), l.src])), [14, 12, 12, 26, 36, 14, 14, 14]]], 'مركز-تكلفة-' + String(ST.ccSel).replace(/[\\/:*?"<>|]/g, '_') + '.xlsx'); }
   function proj() {
-    const B = ST.built; if (!B || !B.proj) return drop() + noData('ارفع تقرير مراكز التكلفة.'); const P = projData(); const names = (B.cust || []).map(c => c.name).sort();
+    const B = ST.built || {}; const P = projData(); if (!P.length) return drop() + noData('ارفع تقرير مراكز التكلفة أو قيود يومية فيها مركز تكلفة.'); const names = (B.cust || []).map(c => c.name).sort();
     const tot = k => P.reduce((a, p) => a + (p[k] || 0), 0); const win = P.filter(p => p.profitAll > 0).length;
     let h = '<div class="kpis">' + kpi('عدد المشاريع', P.length) + kpi('إجمالي المبيعات', fmt(tot('sales'))) + kpi('إجمالي التكاليف', fmt(tot('costAll'))) + kpi('صافي الربح', fmt(tot('profitAll')), tot('profitAll') >= 0 ? 'ok' : 'bad') + kpi('هامش الربح', pct(tot('sales') ? tot('profitAll') / tot('sales') * 100 : null)) + kpi('رابحة / خاسرة', win + ' / ' + (P.length - win)) + '</div>';
     h += '<div class="card"><h3>لوحة ربحية المشاريع</h3><div class="hint">المبيعات والتكاليف من أستاذ مراكز التكلفة (حسابات 4 مبيعات و5 تكاليف). ربط المشروع بالعميل يتم تلقائيًا بتشابه الاسم ويمكنك تغييره. «تكاليف غير مسجلة» تضيفها يدويًا مثل ورقتك (تكاليف لم تسجل تخص الملا).</div>';
     h += '<div class="tbl"><table><thead><tr><th>المشروع</th><th>العميل (ربط)</th><th>مبيعات</th><th>تكاليف مسجلة</th><th>تكاليف غير مسجلة</th><th>صافي الربح</th><th>هامش %</th><th>فواتير العميل</th><th>تحصيل</th><th>رصيد العميل</th></tr></thead><tbody>' + P.map((p, i) => '<tr class="' + (p.profitAll < 0 ? 'neg' : '') + '"><td>' + esc(p.project) + '</td><td><select data-lk="' + i + '" style="min-width:150px;max-width:220px"><option value="">—</option>' + names.map(n => '<option' + (n === p.customer ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select></td><td class="n">' + fmt(p.sales) + '</td><td class="n">' + fmt(p.cost) + '</td><td><input type="number" data-ex="' + i + '" value="' + (p.extra || '') + '" style="min-width:90px"></td><td class="n">' + fmt(p.profitAll) + '</td><td class="n">' + (p.marginAll === null ? '' : p.marginAll.toFixed(1)) + '</td><td class="n">' + (p.invoiced === null ? '' : fmt(p.invoiced)) + '</td><td class="n">' + (p.collected === null ? '' : fmt(p.collected)) + '</td><td class="n">' + (p.custBalance === null ? '' : fmt(p.custBalance)) + '</td></tr>').join('') + '</tbody></table></div></div>';
     h += '<div class="grid2"><div class="card"><h3>أعلى المشاريع ربحًا</h3>' + bars(P.slice().sort((a, b) => b.profitAll - a.profitAll).slice(0, 8).map(p => [p.project, p.profitAll])) + '</div><div class="card"><h3>أضعف المشاريع</h3>' + bars(P.slice().sort((a, b) => a.profitAll - b.profitAll).slice(0, 8).map(p => [p.project, p.profitAll])) + '</div></div>';
-    h += '<div class="card"><h3>تكلفة المشروع حسب البند</h3><div class="row"><label>المشروع<select id="pj">' + P.map((p, i) => '<option value="' + i + '"' + (+ST.pj === i ? ' selected' : '') + '>' + esc(p.project) + '</option>').join('') + '</select></label></div>' + tbl(['البند', 'المبلغ'], Object.entries(P[+ST.pj || 0].byAcc).sort((a, b) => b[1] - a[1]).map(x => [x[0], R2(x[1])]), { num: [1] }) + '</div>';
+    h += '<div class="card"><h3>تكلفة المشروع حسب البند</h3><div class="row"><label>المشروع<select id="pj">' + P.map((p, i) => '<option value="' + i + '"' + (+ST.pj === i ? ' selected' : '') + '>' + esc(p.project) + '</option>').join('') + '</select></label></div>' + tbl(['البند', 'المبلغ'], Object.entries((P[+ST.pj || 0] || {}).byAcc || {}).sort((a, b) => b[1] - a[1]).map(x => [x[0], R2(x[1])]), { num: [1] }) + '</div>';
     return h;
   }
-  window.__projData = () => ST.built && ST.built.proj ? projData() : [];
+  window.__projData = () => projData();
 
   // ------------------------------------------------------------ sales
   function groupSum(rows, kf, vf) { const m = {}; rows.forEach(r => { const k = kf(r) || '—'; const o = m[k] || (m[k] = { k, v: 0, n: 0 }); o.v += vf(r); o.n++; }); return Object.values(m).sort((a, b) => b.v - a.v); }

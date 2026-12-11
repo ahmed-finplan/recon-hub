@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20261211z9';
+  var CACHE = '20261211z10';
   var CDN = [
     ['https://cdn.jsdelivr.net/npm/@e965/xlsx@0.20.3/dist/xlsx.full.min.js', 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT'],
     ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e'],
@@ -46,6 +46,8 @@
   function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
   function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
   function ssSet(k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} }
+  function langAr() { try { return (localStorage.getItem('lang') || 'ar') === 'ar'; } catch (e) { return true; } }
+  function TT(ar, en) { return langAr() ? ar : en; }
   function cred() { try { return JSON.parse(lsGet(CRED_KEY) || 'null'); } catch (e) { return null; } }
   function unlocked() { var c = cred(); return !!(c && ssGet(SESS_KEY) === c.user); }
 
@@ -77,7 +79,7 @@
     if (document.getElementById('rh-lock-btn')) return;
     var h = document.querySelector('header'); if (!h) return;
     var b = document.createElement('button'); b.id = 'rh-lock-btn'; b.type = 'button';
-    b.textContent = '🔒 قفل / خروج'; b.title = 'قفل الأداة وتسجيل الخروج من هذا المتصفح';
+    b.textContent = TT('🔒 قفل / خروج', '🔒 Lock / sign out'); b.title = TT('قفل الأداة وتسجيل الخروج من هذا المتصفح', 'Lock the tool and sign out of this browser');
     b.style.cssText = 'margin:6px;padding:6px 14px;border-radius:8px;border:1px solid #d4a72c;background:#14285a;color:#fff;cursor:pointer;font:inherit';
     b.onclick = lock; h.appendChild(b);
     var idle = setTimeout(lock, 30 * 60 * 1000);
@@ -86,7 +88,7 @@
     });
   }
 
-  var PRIVACY = 'تنبيه صريح: الأداة مستضافة على GitHub Pages، وملفات أي موقع ثابت عامة وقابلة للتنزيل مهما كان القفل. قفل الدخول ده بيمنع فتح الأداة وبيانات هذا المتصفح من غير اسم المستخدم وكلمة السر، لكنه مش إخفاء للكود. إخفاء الكود فعليًا يحتاج استضافة خاصة بتحقق من جهة الخادم (Cloudflare Access أو خادم خاص)، وخطوات النقل موجودة في الإعدادات بعد الدخول.';
+  function privacyTxt() { return TT('تنبيه صريح: الأداة مستضافة على GitHub Pages، وملفات أي موقع ثابت عامة وقابلة للتنزيل مهما كان القفل. قفل الدخول ده بيمنع فتح الأداة وبيانات هذا المتصفح من غير اسم المستخدم وكلمة السر، لكنه مش إخفاء للكود. إخفاء الكود فعليًا يحتاج استضافة خاصة بتحقق من جهة الخادم (Cloudflare Access أو خادم خاص)، وخطوات النقل موجودة في الإعدادات بعد الدخول.', 'Explicit notice: this tool is hosted on GitHub Pages, and static site files are public and downloadable whatever the lock. This login lock prevents opening the tool and this browser data without the username and password, but it does not hide the code. Truly hiding code needs private hosting with server-side authentication (Cloudflare Access or a private server); migration steps are in Settings after sign-in.'); }
   function gate() {
     document.body.classList.add('rh-locked');
     var st = document.createElement('style');
@@ -101,35 +103,35 @@
     document.head.appendChild(st);
     var first = !cred();
     var d = document.createElement('div'); d.id = 'rh-auth-gate';
-    d.innerHTML = '<div class="card" role="dialog" aria-modal="true" aria-label="تسجيل الدخول">'
-      + '<h2>🔐 النخبة — مطابقة وتحليل</h2>'
+    d.innerHTML = '<div class="card" role="dialog" aria-modal="true" aria-label="' + TT('تسجيل الدخول', 'Sign in') + '">'
+      + '<h2>🔐 ' + TT('النخبة — مطابقة وتحليل', 'Elite — Reconcile and Analyze') + '</h2>'
       + '<div>' + (first
-        ? 'أول مرة على هذا المتصفح: أنشئ اسم مستخدم وكلمة سر خاصة بك. هتتخزن بصمة مشفرة منها في هذا المتصفح فقط، ومش هتتبعت لأي مكان. كل جهاز أو متصفح جديد هيطلب إنشاءها من جديد.'
-        : 'سجّل الدخول باسم المستخدم وكلمة السر اللي أنشأتها على هذا المتصفح.') + '</div>'
-      + '<label for="rh-auth-user">اسم المستخدم</label><input id="rh-auth-user" autocomplete="username" dir="auto">'
-      + '<label for="rh-auth-pass">كلمة السر</label><input id="rh-auth-pass" type="password" autocomplete="' + (first ? 'new-password' : 'current-password') + '">'
-      + (first ? '<label for="rh-auth-pass2">تأكيد كلمة السر</label><input id="rh-auth-pass2" type="password" autocomplete="new-password">' : '')
-      + '<button type="button" class="go" id="rh-auth-go">' + (first ? 'إنشاء القفل والدخول' : 'دخول') + '</button>'
+        ? TT('أول مرة على هذا المتصفح: أنشئ اسم مستخدم وكلمة سر خاصة بك. هتتخزن بصمة مشفرة منها في هذا المتصفح فقط، ومش هتتبعت لأي مكان. كل جهاز أو متصفح جديد هيطلب إنشاءها من جديد.', 'First time in this browser: create your own username and password. Only a hashed fingerprint is stored in this browser; it is sent nowhere. Each new device or browser asks you to create it again.')
+        : TT('سجّل الدخول باسم المستخدم وكلمة السر اللي أنشأتها على هذا المتصفح.', 'Sign in with the username and password you created in this browser.')) + '</div>'
+      + '<label for="rh-auth-user">' + TT('اسم المستخدم', 'Username') + '</label><input id="rh-auth-user" autocomplete="username" dir="auto">'
+      + '<label for="rh-auth-pass">' + TT('كلمة السر', 'Password') + '</label><input id="rh-auth-pass" type="password" autocomplete="' + (first ? 'new-password' : 'current-password') + '">'
+      + (first ? '<label for="rh-auth-pass2">' + TT('تأكيد كلمة السر', 'Confirm password') + '</label><input id="rh-auth-pass2" type="password" autocomplete="new-password">' : '')
+      + '<button type="button" class="go" id="rh-auth-go">' + (first ? TT('إنشاء القفل والدخول', 'Create lock and sign in') : TT('دخول', 'Sign in')) + '</button>'
       + '<div class="err" id="rh-auth-err" role="alert"></div>'
-      + (first ? '' : '<div class="note"><a href="#" id="rh-auth-reset">نسيت كلمة السر؟ إعادة تعيين قفل هذا المتصفح</a> (البيانات المحمّلة مش هتتمسح، لكن أي حد معاه الجهاز يقدر يعمل كده، فخلي قفل الجهاز نفسه قوي).</div>')
-      + '<div class="note">' + PRIVACY + '</div></div>';
+      + (first ? '' : '<div class="note"><a href="#" id="rh-auth-reset">' + TT('نسيت كلمة السر؟ إعادة تعيين قفل هذا المتصفح', 'Forgot password? Reset this browser lock') + '</a> ' + TT('(البيانات المحمّلة مش هتتمسح، لكن أي حد معاه الجهاز يقدر يعمل كده، فخلي قفل الجهاز نفسه قوي).', '(Loaded data is not deleted, but anyone with the device can do this, so keep the device lock itself strong).') + '</div>')
+      + '<div class="note">' + privacyTxt() + '</div></div>';
     document.body.appendChild(d);
     var user = d.querySelector('#rh-auth-user'), pass = d.querySelector('#rh-auth-pass'),
         pass2 = d.querySelector('#rh-auth-pass2'), err = d.querySelector('#rh-auth-err');
     function submit() {
       err.textContent = '';
-      if (!subtle()) { err.textContent = 'المتصفح ده مش بيدعم التشفير المطلوب (لازم اتصال HTTPS).'; return; }
+      if (!subtle()) { err.textContent = TT('المتصفح ده مش بيدعم التشفير المطلوب (لازم اتصال HTTPS).', 'This browser does not support the required encryption (HTTPS needed).'); return; }
       if (first) {
-        if (!user.value.trim()) { err.textContent = 'اكتب اسم مستخدم.'; return; }
-        if (pass.value.length < 8) { err.textContent = 'كلمة السر لازم تكون 8 حروف أو أكتر.'; return; }
-        if (pass.value !== pass2.value) { err.textContent = 'كلمتا السر مش متطابقتين.'; return; }
+        if (!user.value.trim()) { err.textContent = TT('اكتب اسم مستخدم.', 'Enter a username.'); return; }
+        if (pass.value.length < 8) { err.textContent = TT('كلمة السر لازم تكون 8 حروف أو أكتر.', 'Password must be at least 8 characters.'); return; }
+        if (pass.value !== pass2.value) { err.textContent = TT('كلمتا السر مش متطابقتين.', 'Passwords do not match.'); return; }
         makeCred(user.value, pass.value).then(function (c) {
           lsSet(CRED_KEY, JSON.stringify(c)); ssSet(SESS_KEY, c.user); loadApp();
         });
       } else {
         verifyCred(cred(), user.value, pass.value).then(function (ok) {
           if (ok) { ssSet(SESS_KEY, cred().user); loadApp(); }
-          else { err.textContent = 'اسم المستخدم أو كلمة السر غلط.'; pass.value = ''; pass.focus(); }
+          else { err.textContent = TT('اسم المستخدم أو كلمة السر غلط.', 'Wrong username or password.'); pass.value = ''; pass.focus(); }
         });
       }
     }
@@ -138,7 +140,7 @@
     var reset = d.querySelector('#rh-auth-reset');
     if (reset) reset.onclick = function (e) {
       e.preventDefault();
-      if (confirm('إعادة تعيين قفل هذا المتصفح؟ هتنشئ اسم مستخدم وكلمة سر جداد. البيانات المحمّلة والإعدادات مش هتتمسح.')) {
+      if (confirm(TT('إعادة تعيين قفل هذا المتصفح؟ هتنشئ اسم مستخدم وكلمة سر جداد. البيانات المحمّلة والإعدادات مش هتتمسح.', 'Reset this browser lock? You will create a new username and password. Loaded data and settings are not deleted.'))) {
         lsSet(CRED_KEY, null); ssSet(SESS_KEY, null); location.reload();
       }
     };
@@ -147,26 +149,26 @@
 
   /* Settings card: change username/password + privacy/migration plan */
   function settingsCard() {
-    if (document.getElementById('rh-auth-settings')) return;
+    var oldCard = document.getElementById('rh-auth-settings'); if (oldCard && oldCard.dataset.lang === (langAr() ? 'ar' : 'en')) return; if (oldCard) oldCard.remove();
     var host = document.querySelector('main'); if (!host || !/الإعدادات|Settings/.test(host.textContent.slice(0, 4000))) return;
     var c = cred(); if (!c) return;
     var card = document.createElement('section'); card.id = 'rh-auth-settings';
-    card.style.cssText = 'background:#fff;border:1px solid #d7deee;border-radius:12px;padding:16px;margin:14px 0;line-height:1.9;color:#14285a';
-    card.innerHTML = '<h3 style="margin:0 0 8px">🔐 قفل الدخول والخصوصية</h3>'
-      + '<div>اسم المستخدم الحالي على هذا المتصفح: <b></b>. كلمة السر متخزنة كبصمة مشفرة (PBKDF2) في هذا المتصفح فقط، ومش موجودة في الكود ولا بتتبعت لأي مكان. القفل بيقفل تلقائيًا بعد 30 دقيقة بدون استخدام، وزر «قفل / خروج» فوق.</div>'
+    card.dataset.lang = langAr() ? 'ar' : 'en'; card.style.cssText = 'background:#fff;border:1px solid #d7deee;border-radius:12px;padding:16px;margin:14px 0;line-height:1.9;color:#14285a';
+    card.innerHTML = '<h3 style="margin:0 0 8px">🔐 ' + TT('قفل الدخول والخصوصية', 'Login lock & privacy') + '</h3>'
+      + '<div>' + TT('اسم المستخدم الحالي على هذا المتصفح: ', 'Current username in this browser: ') + '<b></b>. ' + TT('كلمة السر متخزنة كبصمة مشفرة (PBKDF2) في هذا المتصفح فقط، ومش موجودة في الكود ولا بتتبعت لأي مكان. القفل بيقفل تلقائيًا بعد 30 دقيقة بدون استخدام، وزر «قفل / خروج» فوق.', 'The password is stored only as a PBKDF2 hash in this browser, is not in the code and is sent nowhere. It auto-locks after 30 idle minutes; use Lock / sign out above.') + '</div>'
       + '<div style="display:grid;gap:8px;max-width:430px;margin-top:10px">'
-      + '<input id="rh-ch-cur" type="password" placeholder="كلمة السر الحالية" autocomplete="current-password">'
-      + '<input id="rh-ch-user" placeholder="اسم مستخدم جديد (اختياري)" autocomplete="username">'
-      + '<input id="rh-ch-pass" type="password" placeholder="كلمة سر جديدة (8 حروف أو أكتر)" autocomplete="new-password">'
-      + '<button type="button" id="rh-ch-go" style="padding:10px;border:0;border-radius:8px;background:#14285a;color:#fff;font:inherit;font-weight:700;cursor:pointer">تغيير اسم المستخدم / كلمة السر</button>'
+      + '<input id="rh-ch-cur" type="password" placeholder="' + TT('كلمة السر الحالية', 'Current password') + '" autocomplete="current-password">'
+      + '<input id="rh-ch-user" placeholder="' + TT('اسم مستخدم جديد (اختياري)', 'New username (optional)') + '" autocomplete="username">'
+      + '<input id="rh-ch-pass" type="password" placeholder="' + TT('كلمة سر جديدة (8 حروف أو أكتر)', 'New password (8+ characters)') + '" autocomplete="new-password">'
+      + '<button type="button" id="rh-ch-go" style="padding:10px;border:0;border-radius:8px;background:#14285a;color:#fff;font:inherit;font-weight:700;cursor:pointer">' + TT('تغيير اسم المستخدم / كلمة السر', 'Change username / password') + '</button>'
       + '<div id="rh-ch-err" style="color:#b00020"></div></div>'
-      + '<h4>الكود مش مخفي على GitHub Pages — إزاي يبقى خاص فعلًا؟</h4>'
-      + '<div>' + PRIVACY + '</div>'
+      + '<h4>' + TT('الكود مش مخفي على GitHub Pages — إزاي يبقى خاص فعلًا؟', 'Code is not hidden on GitHub Pages — how to make it truly private?') + '</h4>'
+      + '<div>' + privacyTxt() + '</div>'
       + '<ol style="margin:8px 0;padding-inline-start:22px">'
-      + '<li><b>Cloudflare Access (الأسهل):</b> دومين خاص + Cloudflare Pages/Workers لنفس الملفات + Access policy بإيميلك أو Google، فمحدش يوصل للملفات أصلًا من غير تسجيل دخول عند Cloudflare. الخطة المجانية تكفي عادة.</li>'
-      + '<li><b>مستودع خاص + استضافة بتحقق:</b> نقل الكود لمستودع GitHub خاص ونشره على Cloudflare Pages أو Netlify أو Vercel مع حماية وصول، وإيقاف GitHub Pages العامة.</li>'
-      + '<li><b>خادم خاص (VPS):</b> استضافة الملفات خلف Nginx/Apache باسم مستخدم وكلمة سر من جهة الخادم أو VPN.</li></ol>'
-      + '<div>قبل أي نقل: نسخة احتياطية كاملة، تجربة على رابط خاص، التأكد إن بيانات المتصفح والمفاتيح مش هتتنقل لوحدها (كل نطاق جديد = إعداد من جديد)، وبعدها إيقاف الرابط العام. النقل مش هيتم من غير موافقتك.</div>';
+      + '<li><b>' + TT('Cloudflare Access (الأسهل):</b> دومين خاص + Cloudflare Pages/Workers لنفس الملفات + Access policy بإيميلك أو Google، فمحدش يوصل للملفات أصلًا من غير تسجيل دخول عند Cloudflare. الخطة المجانية تكفي عادة.', 'Cloudflare Access (easiest):</b> custom domain + Cloudflare Pages/Workers for the same files + an Access policy with your email or Google, so nobody reaches the files without signing in at Cloudflare. The free plan usually suffices.') + '</li>'
+      + '<li><b>' + TT('مستودع خاص + استضافة بتحقق:</b> نقل الكود لمستودع GitHub خاص ونشره على Cloudflare Pages أو Netlify أو Vercel مع حماية وصول، وإيقاف GitHub Pages العامة.', 'Private repo + authenticated hosting:</b> move code to a private GitHub repo and publish on Cloudflare Pages, Netlify or Vercel with access protection, and stop public GitHub Pages.') + '</li>'
+      + '<li><b>' + TT('خادم خاص (VPS):</b> استضافة الملفات خلف Nginx/Apache باسم مستخدم وكلمة سر من جهة الخادم أو VPN.', 'Private server (VPS):</b> host files behind Nginx/Apache with server-side username/password or VPN.') + '</li></ol>'
+      + '<div>' + TT('قبل أي نقل: نسخة احتياطية كاملة، تجربة على رابط خاص، التأكد إن بيانات المتصفح والمفاتيح مش هتتنقل لوحدها (كل نطاق جديد = إعداد من جديد)، وبعدها إيقاف الرابط العام. النقل مش هيتم من غير موافقتك.', 'Before any move: full backup, trial on a private link, note browser data/keys do not move by themselves (new domain = new setup), then stop the public link. No move without your approval.') + '</div>';
     card.querySelector('b').textContent = c.user;
     host.appendChild(card);
     card.querySelector('#rh-ch-go').onclick = function () {
@@ -174,12 +176,12 @@
           np = card.querySelector('#rh-ch-pass').value, err = card.querySelector('#rh-ch-err');
       err.textContent = '';
       verifyCred(cred(), cred().user, cur).then(function (ok) {
-        if (!ok) { err.textContent = 'كلمة السر الحالية غلط.'; return; }
-        if (np && np.length < 8) { err.textContent = 'كلمة السر الجديدة لازم تكون 8 حروف أو أكتر.'; return; }
-        if (!nu && !np) { err.textContent = 'اكتب اسم مستخدم جديد أو كلمة سر جديدة.'; return; }
+        if (!ok) { err.textContent = TT('كلمة السر الحالية غلط.', 'Current password is wrong.'); return; }
+        if (np && np.length < 8) { err.textContent = TT('كلمة السر الجديدة لازم تكون 8 حروف أو أكتر.', 'New password must be at least 8 characters.'); return; }
+        if (!nu && !np) { err.textContent = TT('اكتب اسم مستخدم جديد أو كلمة سر جديدة.', 'Enter a new username or password.'); return; }
         makeCred(nu || cred().user, np || cur).then(function (nc) {
           lsSet(CRED_KEY, JSON.stringify(nc)); ssSet(SESS_KEY, nc.user);
-          err.style.color = '#0a7a33'; err.textContent = 'تم التغيير على هذا المتصفح ✔';
+          err.style.color = '#0a7a33'; err.textContent = TT('تم التغيير على هذا المتصفح ✔', 'Changed in this browser ✔');
           card.querySelector('b').textContent = nc.user;
         });
       });

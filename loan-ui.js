@@ -7,35 +7,43 @@
 
   // ---------- pure engine (testable) ----------
   function amortize(raw) {
+    raw = raw || {};
+    const type = ['declining', 'equalPrincipal', 'equal-principal', 'متناقص'].includes(raw.type || raw.repayType) ? 'declining' : 'annuity';
     const a = {
-      amount: clamp(raw && raw.amount, 0, 1e12, 0),
-      rate: clamp(raw && raw.rate, 0, 100, 0),            // nominal annual %
-      months: Math.round(clamp(raw && raw.months, 1, 600, 60)),
-      grace: Math.round(clamp(raw && raw.grace, 0, 120, 0)), // interest-only months
-      feePct: clamp(raw && raw.feePct, 0, 50, 0),
-      feeFixed: clamp(raw && raw.feeFixed, 0, 1e12, 0),
-      freq: [1, 3, 6, 12].includes(+raw.freq) ? +raw.freq : 1, // months per payment
-      start: (raw && /^\d{4}-\d{2}-\d{2}$/.test(raw.start || '')) ? raw.start : new Date().toISOString().slice(0, 10)
+      amount: clamp(raw.amount, 0, 1e12, 0),
+      rate: clamp(raw.rate, 0, 100, 0),
+      months: Math.round(clamp(raw.months, 1, 600, 60)),
+      grace: Math.round(clamp(raw.grace, 0, 120, 0)),
+      feePct: clamp(raw.feePct, 0, 50, 0),
+      feeFixed: clamp(raw.feeFixed, 0, 1e12, 0),
+      freq: [1, 3, 6, 12].includes(+raw.freq) ? +raw.freq : 1,
+      type,
+      start: (/^\d{4}-\d{2}-\d{2}$/.test(raw.start || '')) ? raw.start : new Date().toISOString().slice(0, 10)
     };
     if (a.grace >= a.months) a.grace = Math.max(0, a.months - a.freq);
     const per = a.freq, nPay = Math.ceil(a.months / per), gracePay = Math.floor(a.grace / per);
     const i = a.rate / 100 * per / 12;
     const amortN = Math.max(1, nPay - gracePay);
-    const pmt = a.amount <= 0 ? 0 : (i > 0 ? a.amount * i / (1 - Math.pow(1 + i, -amortN)) : a.amount / amortN);
-    const fees = a.amount * a.feePct / 100 + a.feeFixed;
-    const rows = []; let bal = a.amount, totInt = 0, totPrin = 0;
+    // exact cent arithmetic: principal sums to the loan amount to the cent, final balance 0.00
+    const amtC = Math.round(a.amount * 100);
+    const pmtC = amtC <= 0 ? 0 : Math.round(i > 0 ? amtC * i / (1 - Math.pow(1 + i, -amortN)) : amtC / amortN);
+    const prinBaseC = Math.floor(amtC / amortN), prinRemC = amtC - prinBaseC * amortN;
+    const feesC = Math.round(amtC * a.feePct / 100) + Math.round(a.feeFixed * 100);
+    const rows = []; let balC = amtC, totIntC = 0, totPrinC = 0, amortIdx = 0;
     const d0 = new Date(a.start + 'T00:00:00');
-    for (let k = 1; k <= nPay && bal > 0.004; k++) {
-      const interest = bal * i;
-      let principal, pay;
-      if (k <= gracePay) { principal = 0; pay = interest; }
-      else if (k === nPay || pmt - interest >= bal) { principal = bal; pay = bal + interest; }
-      else { principal = pmt - interest; pay = pmt; }
-      bal = Math.max(0, bal - principal); totInt += interest; totPrin += principal;
+    for (let k = 1; k <= nPay && balC > 0; k++) {
+      const interestC = Math.round(balC * i);
+      let principalC;
+      if (k <= gracePay) principalC = 0;
+      else if (k === nPay) principalC = balC;
+      else if (type === 'declining') { principalC = Math.min(balC, prinBaseC + (amortIdx < prinRemC ? 1 : 0)); }
+      else principalC = Math.min(balC, Math.max(0, pmtC - interestC));
+      if (k > gracePay) amortIdx++;
+      const payC = principalC + interestC;
+      balC -= principalC; totIntC += interestC; totPrinC += principalC;
       const d = new Date(d0); d.setMonth(d.getMonth() + k * per);
-      rows.push({ n: k, date: d.toISOString().slice(0, 10), pay: r2(pay), principal: r2(principal), interest: r2(interest), balance: r2(bal), grace: k <= gracePay });
+      rows.push({ n: k, date: d.toISOString().slice(0, 10), pay: payC / 100, principal: principalC / 100, interest: interestC / 100, balance: balC / 100, grace: k <= gracePay });
     }
-    // yearly aggregation (loan years of 12 months from start)
     const years = [];
     rows.forEach((r, idx) => {
       const y = Math.floor(idx * per / 12);
@@ -44,27 +52,33 @@
       years[y].interest = r2(years[y].interest + r.interest); years[y].balance = r.balance;
     });
     const first12 = rows.filter((r, idx) => idx * per < 12);
-    const currentPortion = r2(first12.reduce((s, r) => s + r.principal, 0));
-    // effective annual cost: IRR of borrower cash flows per payment period, annualised
+    const currentPortion = r2(first12.reduce((s2, r) => s2 + r.principal, 0));
     let eff = null;
-    if (a.amount > 0) {
-      const net = a.amount - fees;
-      const f = x => net - rows.reduce((s, r, idx) => s + r.pay / Math.pow(1 + x, idx + 1), 0);
+    if (amtC > 0) {
+      const net = (amtC - feesC) / 100;
+      const f = x => net - rows.reduce((s2, r, idx) => s2 + r.pay / Math.pow(1 + x, idx + 1), 0);
       let lo = -0.9, hi = 5;
       if (f(lo) * f(hi) <= 0) { for (let k = 0; k < 200; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; } eff = (Math.pow(1 + (lo + hi) / 2, 12 / per) - 1) * 100; }
     }
-    return { inputs: a, rows, years, installment: r2(pmt), totalInterest: r2(totInt), totalPrincipal: r2(totPrin),
-      totalPay: r2(totInt + totPrin), fees: r2(fees), netProceeds: r2(a.amount - fees),
-      currentPortion, nonCurrent: r2(a.amount - currentPortion), effectiveRate: eff === null ? null : r2(eff),
-      termType: a.months <= 12 ? 'short' : 'long', firstYearDebtService: r2(first12.reduce((s, r) => s + r.pay, 0)),
-      firstYearInterest: r2(first12.reduce((s, r) => s + r.interest, 0)) };
+    const amortRows = rows.filter(r => !r.grace);
+    const firstInst = amortRows.length ? amortRows[0].pay : 0;
+    const lastInst = amortRows.length ? amortRows[amortRows.length - 1].pay : 0;
+    return { inputs: a, type, rows, years,
+      installment: type === 'annuity' ? pmtC / 100 : firstInst,
+      firstInstallment: firstInst, lastInstallment: lastInst,
+      totalInterest: totIntC / 100, totalPrincipal: totPrinC / 100,
+      totalPay: (totIntC + totPrinC) / 100, fees: feesC / 100, netProceeds: (amtC - feesC) / 100,
+      currentPortion, nonCurrent: r2(amtC / 100 - currentPortion), effectiveRate: eff === null ? null : r2(eff),
+      termType: a.months <= 12 ? 'short' : 'long', firstYearDebtService: r2(first12.reduce((s2, r) => s2 + r.pay, 0)),
+      firstYearInterest: r2(first12.reduce((s2, r) => s2 + r.interest, 0)) };
   }
 
   // levered feasibility: equity cash flows = project FCF + drawdown - debt service (interest after tax)
-  function feasFinancing(feas, loanPct, rate, years, graceMonths, taxPct) {
+  function feasFinancing(feas, loanPct, rate, years, graceMonths, taxPct, type) {
     const capex = feas.capex || 0;
     const amount = capex * clamp(loanPct, 0, 100, 0) / 100;
-    const L = amortize({ amount, rate, months: Math.round(clamp(years, 0, 50, 5) * 12), grace: graceMonths || 0, freq: 1 });
+    const L = amortize({ amount, rate, months: Math.round(clamp(years, 0, 50, 5) * 12), grace: graceMonths || 0, freq: 1, type });
+    const Lalt = amortize({ amount, rate, months: Math.round(clamp(years, 0, 50, 5) * 12), grace: graceMonths || 0, freq: 1, type: L.type === 'declining' ? 'annuity' : 'declining' });
     const tax = clamp(taxPct, 0, 100, 0) / 100;
     const eqCf = feas.cf.map((c, idx) => {
       if (idx === 0) return c + amount - L.fees;
@@ -79,7 +93,7 @@
       const y = L.years[idx]; if (!y || y.pay <= 0) return null;
       return (r.ebitda - r.tax) / y.pay;
     }).filter(x => x !== null);
-    return { amount: r2(amount), equityIn: r2(capex - amount + L.fees), loan: L, eqCf: eqCf.map(r2),
+    return { amount: r2(amount), equityIn: r2(capex - amount + L.fees), loan: L, loanAlt: Lalt, eqCf: eqCf.map(r2),
       equityNpv: r2(npv), equityPayback: payback === null ? null : r2(payback),
       minDscr: dscrs.length ? r2(Math.min.apply(null, dscrs)) : null,
       avgDscr: dscrs.length ? r2(dscrs.reduce((s, x) => s + x, 0) / dscrs.length) : null };
@@ -121,7 +135,7 @@
   const H = () => window.__H, esc = s => H().esc(s), fmt = n => H().fmt(n), $ = id => document.getElementById(id);
   const en = () => !!(window.I18N && I18N.en && I18N.en());
   const T = (a, e) => en() ? e : a;
-  const D = { amount: 1000000, rate: 8, years: 5, monthsExtra: 0, term: 'long', start: new Date().toISOString().slice(0, 10),
+  const D = { amount: 1000000, rate: 8, years: 5, monthsExtra: 0, term: 'long', repayType: 'annuity', start: new Date().toISOString().slice(0, 10),
     grace: 0, feePct: 1, feeFixed: 0, freq: 1, use: 'assets', useAssetPct: 80,
     extraRev: 600000, marginPct: 35, extraFixed: 60000, depYears: 7, taxPct: 2.5,
     bAssets: 0, bLiab: 0, bEquity: 0, bCurrA: 0, bCurrL: 0, bRev: 0, bExp: 0, bCash: 0, bEbitda: 0, fromData: false, revSource: '',
@@ -147,7 +161,10 @@
 
   function calc() {
     const months = Math.max(1, Math.round(D.years * 12 + (+D.monthsExtra || 0)));
-    const L = amortize({ amount: D.amount, rate: D.rate, months, grace: D.grace, feePct: D.feePct, feeFixed: D.feeFixed, freq: D.freq, start: D.start });
+    const loanArgs = { amount: D.amount, rate: D.rate, months, grace: D.grace, feePct: D.feePct, feeFixed: D.feeFixed, freq: D.freq, start: D.start };
+    const L = amortize(Object.assign({}, loanArgs, { type: D.repayType }));
+    const Lfixed = amortize(Object.assign({}, loanArgs, { type: 'annuity' }));
+    const Ldecl = amortize(Object.assign({}, loanArgs, { type: 'declining' }));
     const net = L.netProceeds;
     const assetUse = D.use === 'assets' ? net * clamp(D.useAssetPct, 0, 100, 80) / 100 : 0;
     const cashUse = net - assetUse; // working capital / project cash stays in current assets at drawdown
@@ -176,7 +193,7 @@
       currA: bs1.currA + cashChange, currL: D.bCurrL + (L.years[1] ? L.years[1].principal : bal1) };
     const is0 = { rev: D.bRev, exp: D.bExp, ni: D.bRev - D.bExp };
     const is1 = { rev: D.bRev + D.extraRev, exp: D.bExp + (D.extraRev - grossAdd) + D.extraFixed + dep + int1 + taxAdd, ni: is0.ni + niAdd };
-    return { L, months, assetUse, cashUse, dep, grossAdd, ebitdaAdd, int1, taxAdd, niAdd, ds1, opCashAdd,
+    return { L, Lfixed, Ldecl, months, assetUse, cashUse, dep, grossAdd, ebitdaAdd, int1, taxAdd, niAdd, ds1, opCashAdd,
       dscrAdd, dscrTotal, baseEbitda, beExtraRev, beRevForDs, bs0, bs1, bsY1, is0, is1, bal1 };
   }
 
@@ -224,7 +241,7 @@
       + en_('optPct', T('السيناريو المتفائل % من الأساسي', 'Optimistic % of base'))
       + '</div>'
       + '<div class="hint" style="margin-top:8px">' + T('الحساب: ', 'Calculation: ') + '<b>' + estFormula(E) + ' = ' + fmt(E.fullAnnual) + '</b> ' + T('إيراد سنوي عند التشغيل الكامل، والسنة الأولى مع التدرج (' + E.rampMonths + ' شهر من ' + E.rampStartPct + '%) = ', 'full annual revenue; first year with ramp = ') + '<b>' + fmt(E.firstYear) + '</b>.</div>'
-      + H().tbl([T('السيناريو', 'Scenario'), T('إيراد سنوي كامل', 'Full annual revenue'), T('إيراد السنة الأولى', 'First-year revenue'), T('مجمل ربح السنة الأولى', 'First-year gross profit'), 'DSCR', ''], scenRows, { num: [1, 2, 3] })
+      + H().tbl([T('السيناريو', 'Scenario'), T('إيراد سنوي كامل', 'Full annual revenue'), T('إيراد السنة الأولى', 'First-year revenue'), T('مجمل ربح السنة الأولى', 'First-year gross profit'), 'DSCR', ''], scenRows, { num: [1, 2, 3], raw: [5] })
       + '<div class="hint">' + T('زرار «استخدم ده» بيحط إيراد السنة الأولى في خانة الإيراد الإضافي فوق مع الهامش، وبيكتب مصدر الرقم في الخلاصة. ولو الإيراد جاي من أكتر من مصدر، احسب كل مصدر لوحده واجمعهم يدويًا في الخانة. قارن الإيراد بنقطة التعادل تحت: لو المتحفظ أقل منها القرض خطر.', '“Use this” fills the extra-revenue field with first-year revenue and margin, and records the source in the summary. Multiple sources: estimate each and add manually. Compare with break-even below.') + '</div>'
       + (D.revSource ? '<div class="hint">✅ ' + T('مصدر الإيراد الحالي: ', 'Current revenue source: ') + esc(D.revSource) + '</div>' : '')
       + '<div style="margin-top:8px"><button class="btn" id="est-feas">' + T('📐 ابعت الإيراد ده لدراسة الجدوى', 'Send this revenue to feasibility study') + '</button></div></div>';
@@ -240,6 +257,7 @@
       + num('amount', T('مبلغ القرض', 'Loan amount')) + num('rate', T('نسبة الفائدة السنوية %', 'Annual interest rate %'))
       + num('years', T('المدة (سنوات)', 'Term (years)')) + num('monthsExtra', T('وشهور إضافية', 'Extra months'))
       + '<label>' + T('نوع القرض', 'Loan type') + '<select data-lf="term"><option value="long"' + (D.term === 'long' ? ' selected' : '') + '>' + T('طويل الأجل (أكتر من سنة)', 'Long-term (>1 year)') + '</option><option value="short"' + (D.term === 'short' ? ' selected' : '') + '>' + T('قصير الأجل (سنة أو أقل)', 'Short-term (≤1 year)') + '</option></select></label>'
+      + '<label>' + T('نوع السداد', 'Repayment type') + '<select data-lf="repayType"><option value="annuity"' + (D.repayType !== 'declining' ? ' selected' : '') + '>' + T('قسط ثابت (أصل + فوائد ثابت كل قسط)', 'Fixed installment (annuity)') + '</option><option value="declining"' + (D.repayType === 'declining' ? ' selected' : '') + '>' + T('قسط متناقص (أصل ثابت والفوائد تقل)', 'Declining installment (equal principal)') + '</option></select></label>'
       + '<label>' + T('تاريخ البداية', 'Start date') + '<input type="date" data-lf="start" value="' + esc(D.start) + '"></label>'
       + num('grace', T('فترة سماح (شهور، فوائد فقط)', 'Grace (months, interest only)'))
       + '<label>' + T('السداد كل', 'Repayment every') + '<select data-lf="freq">' + [[1, T('شهر', 'Month')], [3, T('3 شهور', 'Quarter')], [6, T('6 شهور', 'Half year')], [12, T('سنة', 'Year')]].map(o => '<option value="' + o[0] + '"' + (+D.freq === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>'
@@ -266,7 +284,7 @@
 
     const canPay = C.dscrTotal === null ? null : C.dscrTotal >= 1.25 ? 'ok' : C.dscrTotal >= 1 ? 'warn' : 'bad';
     h += '<div class="kpis">'
-      + kpi(T('القسط', 'Installment'), fmt(L.installment)) + kpi(T('إجمالي الفوائد', 'Total interest'), fmt(L.totalInterest), 'bad')
+      + kpi(L.type === 'declining' ? T('أول قسط (متناقص)', 'First installment (declining)') : T('القسط الثابت', 'Fixed installment'), fmt(L.firstInstallment)) + (L.type === 'declining' ? kpi(T('آخر قسط', 'Last installment'), fmt(L.lastInstallment)) : '') + kpi(T('إجمالي الفوائد', 'Total interest'), fmt(L.totalInterest), 'bad')
       + kpi(T('إجمالي اللي هتدفعه', 'Total repayment'), fmt(L.totalPay)) + kpi(T('صافي اللي هيوصلك بعد الرسوم', 'Net proceeds after fees'), fmt(L.netProceeds), 'ok')
       + kpi(T('التكلفة الفعلية السنوية', 'Effective annual cost'), L.effectiveRate === null ? '-' : L.effectiveRate + '%')
       + kpi(T('جزء متداول (أصل أول سنة)', 'Current portion (year-1 principal)'), fmt(L.currentPortion))
@@ -275,6 +293,17 @@
       + kpi('DSCR ' + T('تغطية خدمة الدين', 'debt service coverage'), C.dscrTotal === null ? '-' : r2(C.dscrTotal) + 'x', canPay || '')
       + '</div>';
 
+    h += '<div class="card"><h3>' + T('مقارنة قسط ثابت ولا متناقص', 'Fixed vs declining installment') + '</h3>'
+      + '<div class="hint">' + T('القسط الثابت: نفس المبلغ كل مرة، أخف في الأول وأصله بيتسدد أبطأ ففوائده الإجمالية أعلى. القسط المتناقص: أصل ثابت كل قسط والفوائد تقل، فأول قسط أكبر وآخر قسط أصغر وفوائده الإجمالية أقل، لكنه بيضغط السيولة في الأول. الجداول والتقارير تحت على النوع المختار فوق.', 'Fixed: same payment, lighter at first, principal repaid slower so total interest is higher. Declining: equal principal, interest falls, first payment largest and total interest lower, but heavier on early cash flow. Reports below follow the selected type.') + '</div>'
+      + H().tbl([T('المقارنة', 'Comparison'), T('قسط ثابت', 'Fixed'), T('قسط متناقص', 'Declining'), T('الفرق (متناقص − ثابت)', 'Difference (declining - fixed)')],
+        [[T('أول قسط', 'First installment'), C.Lfixed.firstInstallment, C.Ldecl.firstInstallment, r2(C.Ldecl.firstInstallment - C.Lfixed.firstInstallment)],
+         [T('آخر قسط', 'Last installment'), C.Lfixed.lastInstallment, C.Ldecl.lastInstallment, r2(C.Ldecl.lastInstallment - C.Lfixed.lastInstallment)],
+         [T('إجمالي الفوائد', 'Total interest'), C.Lfixed.totalInterest, C.Ldecl.totalInterest, r2(C.Ldecl.totalInterest - C.Lfixed.totalInterest)],
+         [T('إجمالي اللي هتدفعه', 'Total repayment'), C.Lfixed.totalPay, C.Ldecl.totalPay, r2(C.Ldecl.totalPay - C.Lfixed.totalPay)],
+         [T('خدمة الدين أول سنة', 'Year-1 debt service'), C.Lfixed.firstYearDebtService, C.Ldecl.firstYearDebtService, r2(C.Ldecl.firstYearDebtService - C.Lfixed.firstYearDebtService)],
+         [T('أصل مسدد أول سنة (جزء متداول)', 'Year-1 principal (current portion)'), C.Lfixed.currentPortion, C.Ldecl.currentPortion, r2(C.Ldecl.currentPortion - C.Lfixed.currentPortion)]],
+        { num: [1, 2, 3] })
+      + '<div class="hint"><b>' + T('المختار حاليًا: ', 'Currently selected: ') + (L.type === 'declining' ? T('قسط متناقص', 'Declining installment') : T('قسط ثابت', 'Fixed installment')) + '</b> — ' + T('المتناقص بيوفر فوائد ' + fmt(r2(C.Lfixed.totalInterest - C.Ldecl.totalInterest)) + ' لكن أول قسط أكبر بـ' + fmt(r2(C.Ldecl.firstInstallment - C.Lfixed.firstInstallment)) + '.', 'Declining saves interest ' + fmt(r2(C.Lfixed.totalInterest - C.Ldecl.totalInterest)) + ' but its first installment is higher by ' + fmt(r2(C.Ldecl.firstInstallment - C.Lfixed.firstInstallment)) + '.') + '</div></div>';
     const useTxt = D.use === 'assets' ? T('أصول ومعدات/مشروع بمبلغ ' + fmt(C.assetUse) + ' وسيولة ورأس مال عامل ' + fmt(C.cashUse), 'assets ' + fmt(C.assetUse) + ' and liquidity ' + fmt(C.cashUse))
       : D.use === 'wc' ? T('رأس مال عامل ومخزون وسيولة بمبلغ ' + fmt(C.cashUse), 'working capital ' + fmt(C.cashUse))
       : T('سداد التزامات وموردين وسيولة بمبلغ ' + fmt(C.cashUse) + ' (راجع إن الالتزامات القديمة هتنقص فعلًا)', 'paying suppliers/refinancing ' + fmt(C.cashUse));
@@ -283,7 +312,7 @@
       : C.dscrTotal >= 1 ? T('القرض على الحافة: التغطية ' + r2(C.dscrTotal) + ' مرة بس، أي هبوط إيراد هيضغط السيولة. فكّر في مدة أطول أو مبلغ أقل أو فترة سماح.', 'Marginal: coverage only ' + r2(C.dscrTotal) + 'x. Consider longer term, smaller amount or grace.')
       : T('خطر: التدفق التشغيلي مش بيغطي خدمة الدين (التغطية ' + r2(C.dscrTotal) + ' مرة). القرض بهذه الشروط هياكل السيولة، لازم إيراد أعلى أو مبلغ أقل أو مدة أطول.', 'Risky: operating cash flow does not cover debt service (' + r2(C.dscrTotal) + 'x).');
     h += '<div class="card"><h3>' + T('الخلاصة ببساطة: رايح فين وجاي منين', 'Plain summary: where it goes, where it comes from') + '</h3><b>' + verdict + '</b><ul>'
-      + '<li>' + T('الفلوس جاية من البنك: قرض ' + fmt(D.amount) + ' بنسبة ' + D.rate + '% على ' + C.months + ' شهر (' + (L.termType === 'long' ? 'طويل الأجل' : 'قصير الأجل') + ')، رسومه ' + fmt(L.fees) + ' فاللي هيوصلك فعليًا ' + fmt(L.netProceeds) + '، وتكلفته الفعلية ' + (L.effectiveRate === null ? '-' : L.effectiveRate + '%') + ' سنويًا.', 'Money comes from the bank: ' + fmt(D.amount) + ' at ' + D.rate + '% over ' + C.months + ' months; net proceeds ' + fmt(L.netProceeds) + '.') + '</li>'
+      + '<li>' + T('الفلوس جاية من البنك: قرض ' + fmt(D.amount) + ' بنسبة ' + D.rate + '% على ' + C.months + ' شهر (' + (L.termType === 'long' ? 'طويل الأجل' : 'قصير الأجل') + '، ' + (L.type === 'declining' ? 'قسط متناقص أوله ' + fmt(L.firstInstallment) + ' وآخره ' + fmt(L.lastInstallment) : 'قسط ثابت ' + fmt(L.installment)) + ')، رسومه ' + fmt(L.fees) + ' فاللي هيوصلك فعليًا ' + fmt(L.netProceeds) + '، وتكلفته الفعلية ' + (L.effectiveRate === null ? '-' : L.effectiveRate + '%') + ' سنويًا.', 'Money comes from the bank: ' + fmt(D.amount) + ' at ' + D.rate + '% over ' + C.months + ' months; net proceeds ' + fmt(L.netProceeds) + '.') + '</li>'
       + '<li>' + T('الفلوس رايحة: ' + useTxt + '.', 'Money goes to: ' + useTxt + '.') + '</li>'
       + '<li>' + T('الإيراد جاي من تشغيل الفلوس دي' + (D.revSource ? ' (' + D.revSource + ')' : '') + ': إيراد إضافي متوقع ' + fmt(D.extraRev) + ' سنويًا بهامش ' + D.marginPct + '% يعني مجمل ربح ' + fmt(C.grossAdd) + '، وبعد مصروفات إضافية ' + fmt(D.extraFixed) + ' وإهلاك ' + fmt(C.dep) + ' وفوائد أول سنة ' + fmt(C.int1) + ' صافي الربح الإضافي ' + fmt(C.niAdd) + '.', 'Extra revenue ' + fmt(D.extraRev) + ' at ' + D.marginPct + '% margin; extra net profit ' + fmt(C.niAdd) + ' after costs, depreciation and interest.') + '</li>'
       + '<li>' + T('السداد جاي من التدفق التشغيلي: خدمة الدين أول سنة ' + fmt(C.ds1) + ' (أصل ' + fmt(L.currentPortion) + ' + فوائد ' + fmt(C.int1) + ')، والتدفق المتاح ' + fmt(C.baseEbitda + C.opCashAdd) + ' فالتغطية DSCR = ' + (C.dscrTotal === null ? '-' : r2(C.dscrTotal) + ' مرة') + ' (المريح فوق 1.25).', 'Year-1 debt service ' + fmt(C.ds1) + '; DSCR ' + (C.dscrTotal === null ? '-' : r2(C.dscrTotal) + 'x') + '.') + '</li>'
@@ -326,7 +355,7 @@
     // sensitivity
     const sens = [];
     [-2, 0, 2].forEach(dr => [-20, 0, 20].forEach(dv => {
-      const Lx = amortize({ amount: D.amount, rate: Math.max(0, D.rate + dr), months: C.months, grace: D.grace, feePct: D.feePct, feeFixed: D.feeFixed, freq: D.freq, start: D.start });
+      const Lx = amortize({ amount: D.amount, rate: Math.max(0, D.rate + dr), months: C.months, grace: D.grace, feePct: D.feePct, feeFixed: D.feeFixed, freq: D.freq, start: D.start, type: D.repayType });
       const revX = D.extraRev * (1 + dv / 100), ebX = revX * D.marginPct / 100 - D.extraFixed;
       const niX = ebX - C.dep - Lx.firstYearInterest;
       sens.push([T('فائدة ' + (D.rate + dr) + '% وإيراد ' + (dv >= 0 ? '+' : '') + dv + '%', 'Rate ' + (D.rate + dr) + '%, revenue ' + dv + '%'),
@@ -341,7 +370,7 @@
         L.rows.map(r => [r.n + (r.grace ? ' (' + T('سماح', 'grace') + ')' : ''), r.date, r.pay, r.principal, r.interest, r.balance]), { num: [2, 3, 4, 5] })
       + '</div><div style="margin-top:8px"><button class="btn" id="loan-x">' + T('تحميل Excel', 'Download Excel') + '</button> <button class="btn" id="loan-p">' + T('طباعة / PDF', 'Print / PDF') + '</button> '
       + '<button class="btn" id="loan-feas">' + T('📐 شوف أثر التمويل في دراسة الجدوى', 'See financing in feasibility study') + '</button></div>'
-      + '<div class="hint">' + T('منهج: قسط ثابت، السماح فوائد فقط، الرسوم تُخصم من صافي المستلم وتُحمّل على حقوق الملكية عند الأخذ، أرقام السنة الأولى تقديرية على افتراضاتك. راجع عرض البنك الفعلي (APR والرسوم والتأمين) قبل التوقيع.', 'Method: fixed installment, interest-only grace, fees deducted from proceeds. Check the bank actual APR/fees/insurance before signing.') + '</div></div>';
+      + '<div class="hint">' + T('منهج: ' + (L.type === 'declining' ? 'قسط متناقص (أصل ثابت)' : 'قسط ثابت') + '، السماح فوائد فقط, الرسوم تُخصم من صافي المستلم وتُحمّل على حقوق الملكية عند الأخذ، أرقام السنة الأولى تقديرية على افتراضاتك. راجع عرض البنك الفعلي (APR والرسوم والتأمين) قبل التوقيع.', ('Method: ' + (L.type === 'declining' ? 'declining installment (equal principal)' : 'fixed installment') + ', interest-only grace, fees deducted from proceeds. Check the bank actual APR/fees/insurance before signing.')) + '</div></div>';
     return h;
   }
   function bind() {
@@ -349,7 +378,7 @@
       i.onchange = () => {
         const k = i.dataset.lf;
         if (k === 'term') { D.term = i.value; if (i.value === 'short' && D.years * 12 + D.monthsExtra > 12) { D.years = 1; D.monthsExtra = 0; } if (i.value === 'long' && D.years * 12 + D.monthsExtra <= 12) D.years = 5; }
-        else if (['use', 'start'].includes(k)) D[k] = i.value;
+        else if (['use', 'start', 'repayType'].includes(k)) D[k] = i.value;
         else { const v = +i.value; if (!isFinite(v) || v < 0) { H().toast(T('قيمة غير صالحة.', 'Invalid value.')); i.value = D[k]; return; } D[k] = v; if (k === 'years' || k === 'monthsExtra') D.term = (D.years * 12 + D.monthsExtra) <= 12 ? 'short' : 'long'; }
         save(); const y = scrollY; window.__render(); scrollTo(0, y);
       };
@@ -373,9 +402,9 @@
       else H().toast(T('افتح دراسة الجدوى من البحث.', 'Open feasibility from search.'));
     };
     const lb = $('loan-load'); if (lb) lb.onclick = () => { if (loadBaseline()) { save(); window.__render(); H().toast(T('اتجابت أرقام شركتك من التقارير المحمّلة.', 'Loaded your company numbers.')); } else H().toast(T('مفيش بيانات محمّلة لسه: اسحب من البرنامج أو حمّل ملفات، أو دخّل الأرقام يدويًا.', 'No loaded data yet: pull/upload first, or enter manually.')); };
-    const fb = $('loan-feas'); if (fb) fb.onclick = () => { try { localStorage.setItem('rh-loan-feas', JSON.stringify({ rate: D.rate, years: Math.max(1, Math.round((D.years * 12 + D.monthsExtra) / 12)), grace: D.grace })); } catch (e) { } const b = document.querySelector('#tabs button[data-t="feas"]'); if (b) b.click(); else H().toast(T('افتح دراسة الجدوى من البحث أو كل التقارير.', 'Open feasibility from search.')); };
+    const fb = $('loan-feas'); if (fb) fb.onclick = () => { try { localStorage.setItem('rh-loan-feas', JSON.stringify({ rate: D.rate, years: Math.max(1, Math.round((D.years * 12 + D.monthsExtra) / 12)), grace: D.grace, type: D.repayType })); } catch (e) { } const b = document.querySelector('#tabs button[data-t="feas"]'); if (b) b.click(); else H().toast(T('افتح دراسة الجدوى من البحث أو كل التقارير.', 'Open feasibility from search.')); };
     const x = $('loan-x'); if (x) x.onclick = () => { const C = calc(), L = C.L;
-      H().download([[T('القرض', 'Loan'), [[T('المبلغ', 'Amount'), D.amount], [T('النسبة %', 'Rate %'), D.rate], [T('المدة شهور', 'Months'), C.months], [T('القسط', 'Installment'), L.installment], [T('إجمالي فوائد', 'Total interest'), L.totalInterest], [T('صافي مستلم', 'Net proceeds'), L.netProceeds], ['DSCR', C.dscrTotal === null ? '' : r2(C.dscrTotal)]]],
+      H().download([[T('القرض', 'Loan'), [[T('المبلغ', 'Amount'), D.amount], [T('النسبة %', 'Rate %'), D.rate], [T('المدة شهور', 'Months'), C.months], [T('نوع السداد', 'Repayment type'), L.type === 'declining' ? T('قسط متناقص', 'Declining') : T('قسط ثابت', 'Fixed')], [T('أول قسط', 'First installment'), L.firstInstallment], [T('آخر قسط', 'Last installment'), L.lastInstallment], [T('فوائد الثابت', 'Fixed total interest'), C.Lfixed.totalInterest], [T('فوائد المتناقص', 'Declining total interest'), C.Ldecl.totalInterest], [T('إجمالي فوائد', 'Total interest'), L.totalInterest], [T('صافي مستلم', 'Net proceeds'), L.netProceeds], ['DSCR', C.dscrTotal === null ? '' : r2(C.dscrTotal)]]],
         [T('جدول السداد', 'Schedule'), [['#', T('التاريخ', 'Date'), T('القسط', 'Payment'), T('أصل', 'Principal'), T('فوائد', 'Interest'), T('الرصيد', 'Balance')]].concat(L.rows.map(r => [r.n, r.date, r.pay, r.principal, r.interest, r.balance]))],
         [T('ميزانية مع/بدون', 'BS with/without'), [[T('البند', 'Item'), T('بدون', 'Without'), T('بعد الأخذ', 'After'), T('نهاية سنة 1', 'End Y1')],
           [T('أصول', 'Assets'), C.bs0.assets, C.bs1.assets, C.bsY1.assets], [T('التزامات', 'Liabilities'), C.bs0.liab, C.bs1.liab, C.bsY1.liab], [T('حقوق ملكية', 'Equity'), C.bs0.equity, C.bs1.equity, C.bsY1.equity]]],
