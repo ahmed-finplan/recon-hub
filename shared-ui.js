@@ -279,3 +279,66 @@ const enhance=()=>document.querySelectorAll('select:not([data-rhsearch]):not([da
  sel.addEventListener('change',()=>{if(document.activeElement!==inp)sync();});
  sync();});
 try{new MutationObserver(enhance).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(enhance,300);})();
+
+/* rh-zero-hide: Ahmed — أي حساب في صفر مش يظهر في التقرير.
+   Zero-balance/zero-amount account rows hidden by default in ALL report tables;
+   toggle «إظهار الحسابات الصفرية» (off by default, remembered) reveals them.
+   Totals/closing rows always kept for reconciliation; totals themselves unchanged
+   (computed before display). Hidden count shown on the toggle. */
+(function(){
+ const parseNum=s=>{s=String(s==null?'':s).trim().replace(/,/g,'').replace(/%$/,'');let neg=false;
+   if(/^\(.*\)$/.test(s)){neg=true;s=s.slice(1,-1);} if(/^-/.test(s)){neg=true;s=s.slice(1);} if(/-$/.test(s)){neg=true;s=s.slice(0,-1);}
+   if(!/^\d+(\.\d+)?$/.test(s))return null; const v=parseFloat(s); return neg?-v:v;};
+ const CODEHDR=/كود|code|رقم القيد|رقم المستند|العدد|عدد|^\s*#\s*$|\bid\b|سطر/i;
+ const KEEP=/إجمالي|ختامي|total|closing/i;
+ function isZeroRow(texts,headers){
+   const label=texts.join(' ');
+   if(KEEP.test(label))return false;
+   let nums=0;
+   for(let j=0;j<texts.length;j++){
+     if(headers&&headers[j]&&CODEHDR.test(headers[j]))continue;
+     const v=parseNum(texts[j]); if(v===null)continue;
+     nums++; if(Math.abs(v)>=0.005)return false;
+   }
+   return nums>0;
+ }
+ let show=false; try{show=localStorage.getItem('rh-show-zero')==='1';}catch(e){}
+ let hiddenCount=0, applying=false;
+ function apply(){
+   if(applying)return; applying=true;
+   try{
+     hiddenCount=0;
+     const view=document.getElementById('view'); if(!view)return;
+     view.querySelectorAll('table:not([data-nozero])').forEach(t=>{
+       const headRows=t.tHead?[...t.tHead.rows]:[];
+       const headers=headRows.length?[...headRows[headRows.length-1].cells].map(c=>c.textContent.trim()):[];
+       const headSet=new Set(headRows);
+       [...t.rows].forEach(r=>{
+         if(headSet.has(r)||r.cells.length&&[...r.cells].every(c=>c.tagName==='TH'))return;
+         if(r.querySelector('input,select,textarea'))return;
+         const zero=isZeroRow([...r.cells].map(c=>c.textContent),headers);
+         if(zero&&!show){r.dataset.rhzero='1';r.style.display='none';hiddenCount++;}
+         else if(r.dataset.rhzero){delete r.dataset.rhzero;if(r.style.display==='none')r.style.display='';}
+       });
+     });
+     const lbl=document.getElementById('rh-zero-lbl');
+     if(lbl)lbl.textContent=(window.I18N&&I18N.en&&I18N.en()?'Show zero accounts':'إظهار الحسابات الصفرية')+(hiddenCount?' (مخفي '+hiddenCount+')':'');
+     const cb=document.getElementById('rh-zero-cb'); if(cb)cb.checked=show;
+   }finally{applying=false;}
+ }
+ function ensureToggle(){
+   if(document.getElementById('rh-zero-wrap'))return;
+   const header=document.querySelector('header'); if(!header)return;
+   const wrap=document.createElement('label'); wrap.id='rh-zero-wrap';
+   wrap.style.cssText='display:inline-flex;gap:5px;align-items:center;font-size:13px;margin-inline-start:10px;cursor:pointer;color:#fff';
+   wrap.innerHTML='<input type="checkbox" id="rh-zero-cb"> <span id="rh-zero-lbl">إظهار الحسابات الصفرية</span>';
+   header.appendChild(wrap);
+   wrap.querySelector('input').onchange=e=>{show=e.target.checked;try{localStorage.setItem('rh-show-zero',show?'1':'0');}catch(x){}apply();};
+ }
+ window.__RHZERO={isZeroRow,parseNum,apply:()=>{ensureToggle();apply();},hidden:()=>hiddenCount,setShow:v=>{show=!!v;apply();}};
+ let timer=null;
+ const kick=()=>{clearTimeout(timer);timer=setTimeout(()=>{ensureToggle();apply();},120);};
+ try{new MutationObserver(kick).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+ document.addEventListener('input',kick,true);
+ setTimeout(()=>{ensureToggle();apply();},400);
+})();
