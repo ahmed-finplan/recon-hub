@@ -7,13 +7,13 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20261211u';
+  var CACHE = '20261211v';
   var CDN = [
     ['https://cdn.jsdelivr.net/npm/@e965/xlsx@0.20.3/dist/xlsx.full.min.js', 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT'],
     ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e'],
     ['https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js', 'sha384-Cck14aA9cifjYolcnjebXRfWGkz5ltHMBiG4px/j8GS+xQcb7OhNQWZYyWjQ+UwQ']
   ];
-  var APP = ['i18n.js','core.js','demo.js','acct.js','pq.js','acct-ui.js','merge-ui.js','autolink-ui.js','feas-ui.js','guides.js','api-providers.js','connect-ui.js','pbi-ui.js','stmt-ui.js','home-ui.js','contracts-ui.js','settings-ui.js','sales-ui.js','coll-ui.js','exp-ui.js','gsearch-ui.js','ai-ui.js','ir-ui.js','fs-module.js','inventory-ui.js','cashflow-ui.js','migrate-ent.js','migrate-ui.js','daftra-currency.js','dfpush-ui.js','empl-ui.js','import-ui.js','guide-ui.js','nav-ui.js','payroll-ui.js','app.js','menu.js','shared-ui.js'];
+  var APP = ['i18n.js','core.js','demo.js','acct.js','pq.js','acct-ui.js','merge-ui.js','autolink-ui.js','feas-ui.js','guides.js','api-providers.js','connect-ui.js','pbi-ui.js','stmt-ui.js','home-ui.js','contracts-ui.js','settings-ui.js','sales-ui.js','coll-ui.js','exp-ui.js','audit-ui.js','gsearch-ui.js','ai-ui.js','ir-ui.js','fs-module.js','inventory-ui.js','cashflow-ui.js','migrate-ent.js','migrate-ui.js','daftra-currency.js','dfpush-ui.js','empl-ui.js','import-ui.js','guide-ui.js','nav-ui.js','payroll-ui.js','app.js','menu.js','shared-ui.js'];
 
   function subtle() { var c = (typeof crypto !== 'undefined') ? crypto : null; return c && c.subtle ? c.subtle : null; }
   function b64(buf) { var s = '', b = new Uint8Array(buf); for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return (typeof btoa !== 'undefined' ? btoa(s) : Buffer.from(s, 'binary').toString('base64')); }
