@@ -113,7 +113,7 @@
     // posting (leaf) accounts: type "حساب فرعي", or main accounts that have no sub accounts underneath in the chart
     const rows = p.t.rows, codes = rows.map(r => r['كود الحساب']);
     const subCodes = rows.filter(r => /فرعي/.test(r['مستوى الحساب'])).map(r => r['كود الحساب']);
-    rows.forEach(r => { const c = r['كود الحساب']; r.posting = /فرعي/.test(r['مستوى الحساب']); r.net = r['مدين (SAR)'] - r['دائن (SAR)']; if (/^24\d*$/.test(c) && /شحن مبيعات|إيراد/.test(String(r['اسم الحساب'] || ''))) { r['المستوى الأول'] = 'الإيرادات'; r['المستوى الثاني'] = 'إيرادات أخرى'; r.reclass = 'شحن المبيعات إيراد وليس التزامًا (Daftra يعرضه في قائمة الدخل)'; } });
+    rows.forEach(r => { const c = r['كود الحساب']; r.posting = /فرعي/.test(r['مستوى الحساب']); r.net = r['مدين (SAR)'] - r['دائن (SAR)']; if ((/^24\d*$/.test(c) || /^2212/.test(c)) && /شحن مبيعات|إيراد شحن|إيرادات شحن/.test(String(r['اسم الحساب'] || '')) && r.net < 0) { r['المستوى الأول'] = 'الإيرادات'; r['المستوى الثاني'] = 'إيرادات أخرى'; r.reclass = 'شحن المبيعات إيراد وليس التزامًا (Daftra يعرضه في قائمة الدخل)'; } });
     return p;
   }
 
