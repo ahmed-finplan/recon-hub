@@ -43,15 +43,22 @@
     return { src: 'الحسابات الظاهرة في القيود (لا يوجد ملف دليل حسابات محمّل)', list: Object.values(seen) };
   }
   const GROUP = { '1': 'أصول', '2': 'التزامات', '3': 'حقوق ملكية', '4': 'إيرادات', '5': 'مصروفات', '6': 'مصروفات' };
-  function expectedGroup(name) {
-    const n = String(name || '');
+  function expectedGroup(name, code) {
+    const n = String(name || ''), c = String(code || '');
+    // Counterparties first: a supplier/client company name may contain سيارات/معدات
+    // (e.g. شركة ألفا كار لتأجير السيارات 2211085) — it is a payable/receivable, never an asset.
+    if (/^2211|^221/.test(c)) return ['2', 'التزامات — موردون (طرف مقابل، الاسم لا يغير المجموعة)', 'عالية'];
+    if (/^1204/.test(c)) return ['1', 'أصول — عملاء (طرف مقابل، الاسم لا يغير المجموعة)', 'عالية'];
+    // Operating-expense context beats asset nouns: maintenance, rental, licences, fuel...
+    if (/صيانة|إصلاح|اصلاح|تأجير|ايجار|إيجار|تجديد\s*(رخص|استمار)|رخص|لوحات|محروقات|وقود|تأمين|maintenance|repair|rental|licen[cs]e/i.test(n)) return ['5', 'مصروفات تشغيلية (صيانة/تأجير/رخص ليست أصلًا)', 'عالية'];
     if (/جاري\s+(الشريك|الشركاء)|رأس\s*المال|راس\s*المال|أرباح\s+(مبقاة|محتجزة|مرحلة)|احتياطي|capital|retained/i.test(n)) return ['3', 'حقوق ملكية (جاري الشريك ممكن 33/34 أو 1212)', 'عالية'];
     if (/عملاء|عميل|ذمم مدينة|مدينون|receivable|customer/i.test(n) && !/مورد/.test(n)) return ['1', 'أصول — عملاء (مثال 12041)', 'عالية'];
     if (/مورد|supplier|vendor/i.test(n)) return ['2', 'التزامات — موردون (مثال 2211)', 'عالية'];
     if (/مقدم|prepaid/i.test(n)) return ['1', 'أصول — مصروفات مدفوعة مقدمًا', 'عالية'];
     if (/بنك|مصرف|نقد|صندوق|خزين|bank|cash/i.test(n)) return ['1', 'أصول — نقد وبنوك', 'عالية'];
     if (/مخزون|inventory/i.test(n)) return ['1', 'أصول — مخزون', 'عالية'];
-    if (/أصول ثابتة|سيار|معدات|أثاث|مباني|أراضي|fixed asset/i.test(n) && !/مصروف|إهلاك/.test(n)) return ['1', 'أصول ثابتة', 'متوسطة'];
+    // Asset only for an actual asset account name, not a company name (شركة/مؤسسة ...)
+    if (/أصول ثابتة|سيار|معدات|أثاث|مباني|أراضي|fixed asset/i.test(n) && !/مصروف|إهلاك|شركة|مؤسسة|موسسة/.test(n)) return ['1', 'أصول ثابتة', 'متوسطة'];
     if (/مجمع\s+إهلاك|accumulated/i.test(n)) return ['1', 'أصول — مجمع إهلاك (حساب مقابل دائن)', 'عالية'];
     if (/ضريبة.*(مستحق|دائن)|مستحق|قروض|قرض|دائنون|payable|accrued|loan/i.test(n)) return ['2', 'التزامات', 'متوسطة'];
     if (/إيراد|مبيعات|revenue|sales/i.test(n) && !/تكلفة/.test(n)) return ['4', 'إيرادات', 'عالية'];
@@ -70,13 +77,13 @@
         T('نفس الاسم على أكثر من كود يلخبط التقارير', 'Same name on several codes'), T('ادمج الحسابات أو ميّز الأسماء بوضوح.', 'Merge or rename clearly.')));
     const codeSet = new Set(list.map(a => a.code));
     list.forEach(a => {
-      const exp = expectedGroup(a.name), first = String(a.code || '')[0];
+      const exp = expectedGroup(a.name, a.code), first = String(a.code || '')[0];
       const partnerOk = /جاري\s+(الشريك|الشركاء)/.test(a.name) && (/^1212/.test(a.code) || /^[34]/.test(a.code));
       if (exp && first && exp[0] !== first && !(exp[0] === '5' && first === '6') && !partnerOk) {
         const sug = exp[0] + String(a.code).slice(1);
         const entry = Math.abs(a.bal) > 0.005 ? T(' قيد تصحيح مقترح بالرصيد ' + fmt(Math.abs(a.bal)) + ': مدين الحساب الصحيح (' + sug + ' - ' + a.name + ') / دائن الحساب الحالي (' + a.code + ') لو الرصيد مدين، والعكس لو دائن.', ' Proposed correction entry for the balance.') : '';
         push('دليل الحسابات', exp[2] === 'عالية' ? 'high' : 'med', T('حساب في مجموعة غلط', 'Account in wrong group'), a.code + ' - ' + a.name, a.bal,
-          T('الاسم يدل على ' + exp[1] + ' لكن الكود في مجموعة ' + (GROUP[first] || first) + '، ثقة ' + exp[2], 'Name implies another group'),
+          T('الاسم يدل على ' + exp[1] + ' لكن الكود في مجموعة ' + (GROUP[first] || first) + '، ثقة ' + exp[2] + (a.moves ? '، وعليه ' + a.moves + ' سطر حركة في القيود — تابع حركة القيد قبل التصحيح: لو الطرف المقابل مصروف/إيراد تشغيلي فالحساب غالبًا في مكانه الصحيح.' : ''), 'Name implies another group; follow entry movement before correcting'),
           T('الكود/المجموعة المقترحة: ' + sug + ' (' + exp[1] + ').' + entry, 'Suggested code/group with correction entry.'));
       }
       if (/^2211/.test(a.code) && /عميل|عملاء/.test(a.name)) push('دليل الحسابات', 'high', T('عميل تحت أكواد الموردين', 'Customer under supplier codes'), a.code + ' - ' + a.name, a.bal, T('2211 مجموعة موردين', '2211 is suppliers'), T('انقله لأكواد العملاء 12041 بقيد تصحيح بالرصيد.', 'Move to customer codes.'));
