@@ -17,7 +17,7 @@
   function bindPhoto() { const i = document.getElementById('ex-ph'); if (i) i.addEventListener('change', () => { const f = i.files[0]; if (!f) return; const im = new Image(); im.onload = () => { const c = document.createElement('canvas'), k = Math.min(1, 240 / Math.min(im.width, im.height)); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); try { localStorage.setItem('rh-photo', c.toDataURL('image/jpeg', 0.85)); } catch (e) { } window.__render(); }; im.src = URL.createObjectURL(f); }); }
   const printNow = html => { const r = document.getElementById('printroot'); r.innerHTML = html; const t0 = document.title; document.title = T('تقرير', 'Report'); document.body.classList.add('printing'); const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(() => window.print(), 150); };
   const NOCC = () => T('بدون مركز تكلفة', 'No cost center');
-  const C100 = x => (Math.round(x) / 100) || 0;
+  const C100 = x => (x / 100) || 0; // cents (possibly fractional from sub-cent lines) -> currency, exact; rounding is display-only via fmt
   const nz = l => ((l.drc || 0) !== 0 || (l.crc || 0) !== 0);
   function reportData() {
     const S = window.__STMT; if (!S || !S.lines) return null; let L0; try { L0 = S.lines(); } catch (e) { L0 = null; } if (!L0 || !L0.length) return null;
@@ -73,10 +73,10 @@
   }
   function data() { const D = reportData(); return scopeIssue(D) ? null : D; }
   // Audit/notes must run ON dirty data: unbalanced or unclassified entries are findings, not blockers.
-  function dataAudit() { const D = reportData(); if (!D) return null; const iss = scopeIssue(D); if (iss && !/غير متوازنة|غير مصنفة|unbalanced|unclassified/i.test(iss)) return null; if (iss && !D.warn.includes(iss)) D.warn.push(iss); return D; }
+  function dataAudit() { const D = reportData(); if (!D) return null; scopeIssue(D); return D; } // audit runs on dirty data: findings are warnings, never blockers
   window.__EXPDATA = dataAudit; window.__FU = { data: () => { const D = data(); return D && fuData(D); } }; window.__RHRESETPERIOD = () => { F.from = ''; F.to = ''; }; window.__RPFOOT = () => foot();
   const tieBox = D => { if (!D || !D.L) return ''; const META = window.__STMTMETA || {}; let dr = 0, cr = 0; D.L.forEach(l => { dr += l.dr || 0; cr += l.cr || 0; }); const ok = Math.abs(dr - cr) < 0.01, rej = (META && META.badDates) || 0; return '<div style="margin:6px 0;font-size:12px;color:' + (ok ? '#0b6e4f' : '#c2185b') + '">' + T('مطابقة البيانات: عدد الأسطر ' + D.L.length + '، المدين ' + fmt(dr) + '، الدائن ' + fmt(cr) + (ok ? ' (متوازن)' : ' (فرق ' + fmt(dr - cr) + ': راجع الملف أو الفترة)') + '، أسطر مستبعدة بسبب التاريخ: ' + rej, 'Tie-out: ' + D.L.length + ' lines, debit ' + fmt(dr) + ', credit ' + fmt(cr) + (ok ? ' (balanced)' : ' (difference ' + fmt(dr - cr) + ')') + ', rows rejected for date: ' + rej) + '</div>'; };
-  const warnBox0 = D => { const w = D && D.warn ? D.warn.slice() : []; if (D && D.unverifiedClass) w.push(T('تنبيه تصنيف: ' + D.unverifiedClass + ' سطر بدون تصنيف معتمد من دليل الحسابات؛ الأرقام محسوبة من كود الحساب (الرقم الأول: 1 أصول، 2 التزامات، 3 حقوق ملكية، 4 إيرادات، 5/6 مصروفات) زي باقي التقارير. راجع التصنيف قبل الاعتماد، ولو حساب مصنف غلط في دليلك الأرقام هتتأثر.', 'Classification warning: ' + D.unverifiedClass + ' lines have no verified chart classification; figures are calculated from the account code (first digit) like the other reports. Verify classifications before relying on them.')); return w.length ? '<div style="margin:8px 0;padding:6px 8px;background:#fff3e0;border:1px solid #ff9800;border-radius:6px;font-size:12px;line-height:1.7">' + w.map(x => '⚠ ' + esc(x)).join('<br>') + '</div>' : ''; };
+  const warnBox0 = D => { const w = D && D.warn ? D.warn.slice() : []; if (D && D.gateWarnings) D.gateWarnings.forEach(x => { if (!w.includes(x)) w.push(x); }); if (D && D.unverifiedClass) w.push(T('تنبيه تصنيف: ' + D.unverifiedClass + ' سطر بدون تصنيف معتمد من دليل الحسابات؛ الأرقام محسوبة من كود الحساب (الرقم الأول: 1 أصول، 2 التزامات، 3 حقوق ملكية، 4 إيرادات، 5/6 مصروفات) زي باقي التقارير. راجع التصنيف قبل الاعتماد، ولو حساب مصنف غلط في دليلك الأرقام هتتأثر.', 'Classification warning: ' + D.unverifiedClass + ' lines have no verified chart classification; figures are calculated from the account code (first digit) like the other reports. Verify classifications before relying on them.')); return w.length ? '<div style="margin:8px 0;padding:6px 8px;background:#fff3e0;border:1px solid #ff9800;border-radius:6px;font-size:12px;line-height:1.7">' + w.map(x => '⚠ ' + esc(x)).join('<br>') + '</div>' : ''; };
   const warnBox = D => tieBox(D) + warnBox0(D);
   const sorted = o => Object.keys(o).map(k => [k, +o[k] || 0]).sort((a, b) => b[1] - a[1]);
   const pct = (v, t) => t > 0 ? (100 * v / t).toFixed(1) + '%' : T('غير متاح','Not available');
@@ -377,30 +377,33 @@
     return '<div class="rh-review-note" data-clearing-credit-note><p>'+msg+'</p>'+tbl([T('الحساب','Account'),T('رقم القيد','Journal no.'),T('التاريخ','Date'),T('دائن مرصود (مش مبلغ مستحق)','Observed credit (not an amount due)')],exceptions.slice(0,12).map(l=>[esc(l.acct),esc(l.no||'-'),esc(l.date),fmt(C100(l.sourceCredit))]))+(exceptions.length>12?'<p>'+T('معروضة أول ١٢ حالة من ','First 12 shown out of ')+exceptions.length+'</p>':'')+'</div>';
   }
   const scopeIssue = D => {
-    const L = D?.reportRows || [], M = window.__STMTMETA || {};
-    if ((window.__STMT?.reportSourceCount?.() || 0)>1) return T('فيه أكتر من ملف قيود مفتوح. سيب ملف قيود واحد للتقرير.', 'More than one journal file is loaded. Keep one journal file for this report.');
-    if (window.__DFSRC && (window.__DFP?.sourceListIncomplete || (!window.__DFP?.incAuto && window.__DFP?.src?.na))) return T('قراءة دفترة دي مش دفتر كامل للتقرير: فيها قيود تلقائية أو سطور مستبعدة. استخدم تصدير كامل للقيود المرحلة.', 'Daftra load is not a complete reporting ledger. Use a complete posted-journal export.');
-    if (M.badDates) return T('التقرير موقوف: فيه تواريخ قيود ناقصة أو غير صحيحة (' + M.badDates + ').', 'Report blocked: missing or invalid journal dates (' + M.badDates + ').');
-    if (M.badAmounts) return T('التقرير موقوف: فيه مبالغ غير واضحة أو سطر مسجل مدين ودائن معًا (' + M.badAmounts + ').', 'Report blocked: unreadable amounts or two sides on one line (' + M.badAmounts + ').');
-    if (M.subcent) return T('التقرير موقوف: ' + M.subcent + ' سطر يحتوي على مبلغ غير صفري أصغر من دقة العرض ويُقرّب إلى صفر. راجع دقة مبالغ المصدر.', 'Report blocked: ' + M.subcent + ' row(s) contain a nonzero amount that rounds to zero at report precision. Check source amount precision.');
+    // Data-quality gates NEVER block a report: they become visible warnings and the report renders.
+    // Only genuine no-data / mixed-company / reversed-period states stop rendering (clear empty state).
+    const L = D?.reportRows || [], M = window.__STMTMETA || {}, W = [];
+    if (D) D.gateWarnings = W;
+    const microFmt = m => { const v = (m || 0) / 1e6; return String(Math.round(v * 1e6) / 1e6); };
+    if ((window.__STMT?.reportSourceCount?.() || 0)>1) W.push(T('تنبيه: فيه أكتر من ملف قيود مفتوح؛ التقرير بيحسب من ملف القيود الأول. سيب ملف قيود واحد عشان الأرقام تبقى نظيفة.', 'Warning: more than one journal file is loaded; the report uses the first journal file. Keep one journal file for clean figures.'));
+    if (window.__DFSRC && (window.__DFP?.sourceListIncomplete || (!window.__DFP?.incAuto && window.__DFP?.src?.na))) W.push(T('تنبيه: قراءة دفترة دي ممكن ما تكونش دفتر كامل (قيود تلقائية أو سطور مستبعدة). الأرقام من السطور المحمّلة فقط؛ للاعتماد استخدم تصدير كامل للقيود المرحلة.', 'Warning: this Daftra load may not be a complete ledger. Figures use loaded lines only.'));
+    if (M.badDates) W.push(T('تنبيه: ' + M.badDates + ' سطر بتاريخ ناقص أو غير صحيح تم استبعاده من الحساب، وباقي التقرير شغال.', 'Warning: ' + M.badDates + ' lines with missing/invalid dates were excluded; the rest of the report is shown.'));
+    if (M.badAmounts) W.push(T('تنبيه: ' + M.badAmounts + ' سطر بمبلغ غير واضح أو مسجل مدين ودائن معًا؛ اتحسب بالصافي وراجع السطور دي.', 'Warning: ' + M.badAmounts + ' lines have unclear amounts or both sides; they were netted, please review them.'));
+    if (M.subcent) W.push(T('تنبيه مبالغ صغيرة: ' + M.subcent + ' سطر بمبلغ غير صفري أصغر من دقة العرض (إجمالي مدين صغير ' + microFmt(M.subcentDebitMicro) + ' ودائن صغير ' + microFmt(M.subcentCreditMicro) + '). المبالغ محفوظة في الحسابات كما هي، والتقريب للعرض فقط، والتقرير شغال.', 'Tiny-amount warning: ' + M.subcent + ' rows are below display precision (tiny debit total ' + microFmt(M.subcentDebitMicro) + ', tiny credit total ' + microFmt(M.subcentCreditMicro) + '). Amounts are preserved in calculations; rounding is display-only.'));
     const cs=new Set(L.map(l=>l.reportCompany).filter(Boolean)), vs=new Set(L.filter(nz).map(l=>l.reportCurrency || ''));
     if (cs.size>1 || (cs.size===1 && L.some(l=>!l.reportCompany))) return scopeHold();
-    if (!M.noCur && L.length && vs.size===1 && vs.has('')) return T('التقرير موقوف: عمود العملة موجود لكن مفيش عملة محددة.', 'Report blocked: currency column has no usable values.');
-    if (vs.size>1) return T('التقرير موقوف: فيه مبالغ بعملات مختلفة أو عملة ناقصة في بعض السطور.', 'Report blocked: mixed or partially missing currencies.');
-    if (F.from && F.to && F.from>F.to) return T('تاريخ البداية بعد تاريخ النهاية.', 'Start date is after end date.');
-    if (M.chartIssue) return T('النتيجة غير متاحة: تعذّر ربط دليل الحسابات المعتمد. راجع الشركة ومعرّفات وأكواد الحسابات والتكرار.', 'Result unavailable: the verified chart could not be joined. Check company, account IDs/codes, and duplicate rows.');
+    if (!M.noCur && L.length && vs.size===1 && vs.has('')) W.push(T('تنبيه عملة: عمود العملة موجود لكن مفيش عملة محددة؛ التقرير شغال بافتراض عملة واحدة.', 'Currency warning: currency column has no values; assuming one currency.'));
+    if (vs.size>1) W.push(T('تنبيه عملة: فيه مبالغ بعملات مختلفة أو عملة ناقصة في بعض السطور؛ المجاميع مخلوطة وراجع العملات قبل الاعتماد.', 'Currency warning: mixed or partially missing currencies; totals are mixed, verify before relying on them.'));
+    if (F.from && F.to && F.from>F.to) return T('تاريخ البداية بعد تاريخ النهاية. عدّل الفترة وهيظهر التقرير.', 'Start date is after end date. Fix the period and the report will show.');
+    if (M.chartIssue) W.push(T('تنبيه تصنيف: تعذّر ربط دليل الحسابات المعتمد بالكامل؛ الأرقام محسوبة من كود الحساب. راجع الشركة ومعرّفات وأكواد الحسابات.', 'Classification warning: the verified chart could not be fully joined; figures use account codes.'));
     const active = L.filter(nz), journals = new Map();
-    for (const l of active) { const k=l.reportKey || 'row:'+l.row, sums=journals.get(k) || [0,0]; sums[0]+=l.sourceDebit; sums[1]+=l.sourceCredit; journals.set(k,sums); }
-    const unbalanced=[...journals.values()].filter(([dr,cr])=>!Number.isSafeInteger(dr)||!Number.isSafeInteger(cr)||dr!==cr).length;
+    for (const l of active) { const k=l.reportKey || 'row:'+l.row, sums=journals.get(k) || [0,0]; sums[0]+=(l.exactDebitMicro ?? (l.sourceDebit||0)*10000); sums[1]+=(l.exactCreditMicro ?? (l.sourceCredit||0)*10000); journals.set(k,sums); }
+    const unbalanced=[...journals.values()].filter(([dr,cr])=>dr!==cr).length;
     if (unbalanced && D) D.hasUnbalanced=true;
-    if (unbalanced) return T('النتيجة غير متاحة: فيه قيود ناقصة أو غير متوازنة ('+unbalanced+'). راجع سطور المصدر.', 'Result unavailable: '+unbalanced+' incomplete or unbalanced entries. Check the source lines.');
+    if (unbalanced) W.push(T('تنبيه: فيه ' + unbalanced + ' قيد ناقص أو غير متوازن في السطور المحمّلة؛ التقرير شغال بالأرقام كما هي وراجع القيود دي في الملاحظات.', 'Warning: ' + unbalanced + ' incomplete or unbalanced entries in the loaded lines; figures are shown as booked.'));
     const unknown=active.filter(l=>!l.code || !l.acct || !reportCodeClass(l));
-    if (unknown.length) return T('التقرير موقوف: فيه حسابات غير مصنفة في ' + unknown.length + ' سطر. راجع دليل الحسابات قبل حساب الربح.', 'Report blocked: unclassified accounts on ' + unknown.length + ' lines. Verify the chart before calculating profit.');
+    if (unknown.length) { const ud=unknown.reduce((t,l)=>t+(l.exactDebitMicro ?? (l.sourceDebit||0)*10000),0), uc=unknown.reduce((t,l)=>t+(l.exactCreditMicro ?? (l.sourceCredit||0)*10000),0);
+      W.push(T('تنبيه تصنيف: حسابات غير مصنفة في ' + unknown.length + ' سطر (مدين ' + microFmt(ud) + ' ودائن ' + microFmt(uc) + ')؛ التقرير شغال والسطور دي بره مجاميع الإيراد والمصروف والمركز المالي لحد ما تتصنف. راجع دليل الحسابات.', 'Classification warning: unclassified accounts on ' + unknown.length + ' lines (debit ' + microFmt(ud) + ', credit ' + microFmt(uc) + '); report is shown and those lines stay outside the totals until classified.')); }
     const conflict=active.filter(l=>{const v=reportSourceClass(l.reportCashClass), c=reportSourceClass(l.reportClaimedClass), expected=reportCodeClass(l);return (v && v!==expected) || (c && c!==expected);});
-    if (conflict.length) return T('النتيجة غير متاحة: تصنيف المصدر يتعارض مع دليل الحسابات في '+conflict.length+' سطر. راجع التصنيف قبل حساب الربح.', 'Result unavailable: source classification conflicts with the account mapping on '+conflict.length+' lines. Verify the mapping before calculating profit.');
+    if (conflict.length) W.push(T('تنبيه تصنيف: تصنيف المصدر يتعارض مع كود الحساب في ' + conflict.length + ' سطر؛ الأرقام محسوبة من الكود وراجع التصنيف.', 'Classification warning: source classification conflicts with account codes on ' + conflict.length + ' lines; figures use the codes.'));
     const missing=active.filter(l=>!reportSourceClass(l.reportCashClass));
-    // Missing verified classification no longer blocks the report: figures are calculated from the
-    // account code (first digit) like the other reports, with a clear warning shown on the report.
     if (D) D.unverifiedClass = missing.length;
     return '';
   };

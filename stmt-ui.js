@@ -35,6 +35,8 @@
   const ARD = x => String(x == null ? '' : x).replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632)).replace(/[\u06F0-\u06F9]/g, c => String(c.charCodeAt(0) - 1776)).replace(/\u066B/g, '.').replace(/[\u066C\u060C]/g, ',');
   // amount -> integer halalas, once at import (100, "100", 99.99999999 all give 10000)
   const cents = x => { if (typeof x === 'number') return isFinite(x) ? Math.round(x * 100 + (x < 0 ? -1e-7 : 1e-7)) : 0; let t = ARD(x).trim(), neg = /^\(.*\)$/.test(t) || /-\s*$/.test(t); t = t.replace(/[^0-9.\-]/g, ''); const v = parseFloat(t); return isFinite(v) ? Math.round((neg && v > 0 ? -v : v) * 100 + (v < 0 ? -1e-7 : 1e-7)) : 0; };
+  // exact amount in micro-units (1e-6) so sub-cent lines are preserved in calculations; display rounds only
+  const micro = x => { if (typeof x === 'number') return isFinite(x) ? Math.round(x * 1e6) : 0; let t = ARD(x).trim(); if (!t) return 0; let neg = /^\(.*\)$/.test(t) || /-\s*$/.test(t); t = t.replace(/[^0-9.\-]/g, ''); if (t.startsWith('-')) { neg = true; t = t.slice(1); } const parts = t.split('.'); if (parts.length > 2) return 0; const ip = parts[0] || '0', fp = (parts[1] || ''); let frac = Number((fp + '000000').slice(0, 6) || 0); if (fp.length > 6 && fp[6] >= '5') frac++; const v = Number(ip) * 1e6 + frac; return isFinite(v) ? (neg ? -v : v) : 0; };
   const validReportAmount = x => {
     if (typeof x === 'number') return Number.isFinite(x) && x >= 0 && Number.isSafeInteger(Math.round(x * 100));
     const t=ARD(x).trim(); if (!t) return true;
@@ -57,9 +59,9 @@
     }
     return companies.size===1 ? {byId} : {bad:true};
   }
-  const META = { blankNo: 0, badDates: 0, badAmounts: 0, subcent: 0, noCur: false, n: 0 };
+  const META = { blankNo: 0, badDates: 0, badAmounts: 0, subcent: 0, subcentDebitMicro: 0, subcentCreditMicro: 0, noCur: false, n: 0 };
   function lines() {
-    META.badDates=0; META.badAmounts=0; META.subcent=0; META.noCur=true; META.chartIssue=false;
+    META.badDates=0; META.badAmounts=0; META.subcent=0; META.subcentDebitMicro=0; META.subcentCreditMicro=0; META.noCur=true; META.chartIssue=false;
     const d = jds(); if (!d) return null; const hx = n => d.headers.indexOf(n), hf = a => { for (let i = 0; i < a.length; i++) { const j = hx(a[i]); if (j >= 0) return j; } return -1; };
     const iAt = hf(['المرفقات', 'عدد المرفقات', 'مرفقات', 'مرفق', 'Attachments', 'attachments', 'Attachment', 'Files', 'files']), attN = v => { const t = String(v == null ? '' : v).trim(); if (!t) return 0; if (/^(0|لا|لا يوجد|no|none|false|-)$/i.test(t)) return 0; const n = parseFloat(t.replace(/,/g, '')); return isFinite(n) ? n : 1; };
     const iId = hf(['معرف القيد', 'معرّف القيد', 'الرقم التسلسلي', 'journal_id', 'id', 'ID']), iTy = hf(['نوع القيد', 'نوع المصدر', 'المصدر', 'النوع']), iBr = hf(['الفرع', 'branch']), iCo = hf(['معرف الشركة', 'كود الشركة', 'الشركة', 'اسم الشركة', 'company_id', 'Company ID', 'Company', 'Company Name', 'company']);
@@ -71,10 +73,12 @@
     const out = d.rows.map((r, i) => {
       const date = dt(r[hx('التاريخ')]); const no = hx('رقم القيد') >= 0 ? String(r[hx('رقم القيد')] == null ? '' : r[hx('رقم القيد')]).trim() : '';
       const vd=r[hx('مدين')], vc=r[hx('دائن')];
-      const sourceDebit = cents(vd), sourceCredit = cents(vc);
-      if(!validReportAmount(vd) || !validReportAmount(vc) || (sourceDebit>0 && sourceCredit>0)) META.badAmounts++;
-      else if ((sourceDebit===0 && Number(ARD(vd).trim().replace(/,/g,''))>0) || (sourceCredit===0 && Number(ARD(vc).trim().replace(/,/g,''))>0)) META.subcent++;
-      let drc = sourceDebit, crc = sourceCredit; if (drc > 0 && crc > 0) { const nt = drc - crc; drc = Math.max(nt, 0); crc = Math.max(-nt, 0); } // a line with both sides is netted once, here
+      const exactDebitMicro = micro(vd), exactCreditMicro = micro(vc);
+      const sourceDebit = Math.round(exactDebitMicro / 10000), sourceCredit = Math.round(exactCreditMicro / 10000);
+      if(!validReportAmount(vd) || !validReportAmount(vc) || (exactDebitMicro>0 && exactCreditMicro>0)) META.badAmounts++;
+      { const td = exactDebitMicro !== 0 && Math.abs(exactDebitMicro) < 5000, tc = exactCreditMicro !== 0 && Math.abs(exactCreditMicro) < 5000;
+        if (td || tc) { META.subcent++; if (td) META.subcentDebitMicro += exactDebitMicro; if (tc) META.subcentCreditMicro += exactCreditMicro; } }
+      let drc = exactDebitMicro / 10000, crc = exactCreditMicro / 10000; if (drc > 0 && crc > 0) { const nt = drc - crc; drc = Math.max(nt, 0); crc = Math.max(-nt, 0); } // a line with both sides is netted once, here; fractional cents preserved
       const ek = iId >= 0 && String(r[iId] || '').trim() ? 'id|' + String(r[iId]).trim() : no ? [iTy >= 0 ? String(r[iTy] || '').trim() : '', iBr >= 0 ? String(r[iBr] || '').trim() : '', String(date).slice(0, 4), no].join('|') : '';
       // Report-only journal identity, preserving the established bookkeeping keys elsewhere.
       const meta = j => j < 0 ? '' : String(r[j] ?? '').trim();
@@ -88,7 +92,7 @@
         else verified=mapped.verified;
       }
       let _code = hx('كود الحساب') >= 0 ? String(r[hx('كود الحساب')] || '').trim() : '', _acct = hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '').trim() : ''; if (!_code && _acct) { const _m = ARD(_acct).match(/^\s*([1-9]\d{2,})\s*[-–—:]?\s+(.+)$/); if (_m) { _code = _m[1]; _acct = _m[2].trim() || _acct; } }
-      return { reportCashClass:verified, reportClaimedClass:meta(iClaimedClass), reportCurrency:meta(iCur).toUpperCase(), sourceDebit, sourceCredit, reportKey, reportId, reportCompany: meta(iCo), reportBranch: meta(iBr), reportType: meta(iTy), id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), es: hx('بيان القيد') >= 0 ? String(r[hx('بيان القيد')] || '').trim() : '', code: _code, acct: _acct, drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
+      return { exactDebitMicro, exactCreditMicro, reportCashClass:verified, reportClaimedClass:meta(iClaimedClass), reportCurrency:meta(iCur).toUpperCase(), sourceDebit, sourceCredit, reportKey, reportId, reportCompany: meta(iCo), reportBranch: meta(iBr), reportType: meta(iTy), id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), es: hx('بيان القيد') >= 0 ? String(r[hx('بيان القيد')] || '').trim() : '', code: _code, acct: _acct, drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
     }).filter(l => { if (!realDate(l.date)) { META.badDates++; return false; } return true; });
     out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; META.unclassified = out.filter(l => !/^[1-6]/.test(l.code || '')).length; return out;
   }
