@@ -64,7 +64,9 @@
     let years = Object.keys(byYear).sort();
     if (!years.length) return { years: [], bs: [], is: [] };
     years = years.slice(-Math.max(1, Math.min(3, nYears || 3)));
-    const val = (r, mv) => { if (!r) return 0; const dr = mv && r.hasMv ? r.mdr : r.dr, cr = mv && r.hasMv ? r.mcr : r.cr; return /^[234]/.test(r.code) ? cr - dr : dr - cr; };
+    const val = (r, mv) => { if (!r) return 0; const dr = mv && r.hasMv ? r.mdr : r.dr, cr = mv && r.hasMv ? r.mcr : r.cr;
+      if (mv && r.hasMv && Math.abs(dr - cr) < 0.5 && Math.max(dr, cr) > 0.5 && /^[456]/.test(r.code)) return /^4/.test(r.code) ? cr : dr; // closed year: pre-closing gross side, closing is opposite
+      return /^[234]/.test(r.code) ? cr - dr : dr - cr; };
     const mk = (defs, mv) => defs.map(([g, title]) => {
       const acc = {};
       years.forEach(y => (byYear[y] || []).filter(r => r.code[0] === g).forEach(r => { (acc[r.code] = acc[r.code] || { code: r.code, name: r.name, vals: {} }).vals[y] = val(r, mv); if (r.name) acc[r.code].name = r.name; }));

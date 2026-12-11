@@ -64,7 +64,7 @@
     // performance summary
     const liqG = grade(A.currentRatio, 2, 1), profG = A.ni < 0 ? G.w : grade(A.margin, 15, 5), debtG = A.equity <= 0 ? G.w : grade(A.liabAssets, 40, 65, true);
     h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' +
-      card(T('الإيرادات', 'Revenue'), fmt(A.rev), '#2ca02c', Y1 && Y2 ? T('مقابل', 'vs') + ' ' + fmt(Y1.rev) + ' ' + T('في', 'in') + ' ' + Y1.y : '') +
+      card(T('الإيرادات', 'Revenue'), fmt(A.rev), '#2ca02c', Y1 && Y2 ? T('مقابل', 'vs') + ' ' + (Y1.rev === null || Y1.rev === undefined ? T('غير متاح', 'n/a') : fmt(Y1.rev)) + ' ' + T('في', 'in') + ' ' + Y1.y : '') +
       card(A.ni >= 0 ? T('صافي الربح', 'Net profit') : T('صافي الخسارة', 'Net loss'), fmt(A.ni), A.ni >= 0 ? '#0b6e4f' : '#c2185b', T('الهامش', 'margin') + ' ' + pc(A.margin)) +
       card(T('إجمالي الأصول', 'Total assets'), fmt(A.assets), '#1f77b4', T('الالتزامات', 'liabilities') + ' ' + fmt(A.liab)) +
       card(T('حقوق الملكية', 'Equity'), fmt(A.equity), '#14285a', T('شاملة نتيجة الفترة', 'incl. period result')) + '</div>';
@@ -81,6 +81,7 @@
         [T('هامش صافي الربح', 'Net margin'), Y1 && Y1.margin, Y2.margin, 1, T('كل 100 إيراد يتبقى منها ' + (Y2.margin === null ? '—' : Y2.margin) + ' صافي ربح.', 'Net kept per 100 of revenue.')],
         [T('المصروفات / الإيرادات', 'Expenses / revenue'), Y1 && Y1.expRatio, Y2.expRatio, 1, Y2.expRatio !== null && Y2.expRatio > 100 ? T('المصروفات أكبر من الإيرادات: خسارة تشغيلية.', 'Expenses exceed revenue.') : T('نسبة المصروف من كل إيراد؛ الأقل أفضل.', 'Lower is better.')]
       ]);
+      [Y1, Y2].forEach(Y => { if (Y && Y.naReason) h += '<p style="color:#b45309;line-height:1.8">⚠ ' + esc(Y.naReason) + '</p>'; else if (Y && Y.src && /ميزان|قائمة دخل|Trial|Income statement/.test(Y.src)) h += '<p class="muted" style="line-height:1.8">' + T('مصدر قائمة دخل ', 'Income source ') + Y.y + ': ' + esc(Y.src) + T(' لأن قيود الإيرادات/المصروفات بتاريخ السنة غير موجودة في السحب (القيود تراكمية أو بتاريخ سنة لاحقة).', ' because dated entries for that year are absent from the pull.') + '</p>'; });
       h += cmpTbl(T('المركز المالي الختامي — مقارنة السنوات', 'Balance sheet closing — year comparison'), [
         [T('إجمالي الأصول', 'Total assets'), Y1 && Y1.assets, Y2.assets, 0, upDown(Y1 && Y1.assets, Y2.assets, true, T('الأصول', 'Assets'))],
         [T('إجمالي الالتزامات', 'Total liabilities'), Y1 && Y1.liab, Y2.liab, 0, upDown(Y1 && Y1.liab, Y2.liab, false, T('الالتزامات', 'Liabilities'))],

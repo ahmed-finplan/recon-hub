@@ -43,7 +43,7 @@
         const pl = es.filter(isPL), ac = {}; let g = 0;
         pl.forEach(x => { ac[x.code] = (ac[x.code] || 0) + (x.drc || 0) - (x.crc || 0); g += (x.drc || 0) + (x.crc || 0); });
         const cs = Object.keys(ac).filter(c => Math.abs(ac[c]) >= 100);
-        if (cs.length < 3 || !es.some(x => !isPL(x)) || g * 2 < gross) return;
+        if (cs.length < 3 || !es.some(x => /^3/.test(x.code)) || g * 2 < gross) return; // candidate closing must transfer to equity, not bank/cash operating summary
         if (cs.filter(c => Math.abs(cn[c] || 0) <= 5).length / cs.length < 0.9) return;
         closing.push({ key: k, no: es[0].no || '', date: es[0].date, gross: C100(g / 2), accounts: cs.length }); }); }
     const opn = F.from ? L0.filter(l => l.date < F.from) : []; // opening = every custody/partner line before the period start, whatever its entry
@@ -307,7 +307,8 @@
         const pl = es.filter(isPL), ac = {}; let g = 0;
         pl.forEach(x => { ac[x.code] = (ac[x.code] || 0) + (x.drc || 0) - (x.crc || 0); g += (x.drc || 0) + (x.crc || 0); });
         const cs = Object.keys(ac).filter(c => Math.abs(ac[c]) >= 10000);
-        if (cs.length >= 3 && es.some(x => !isPL(x)) && g * 2 >= gross && cs.filter(c => Math.abs(cn[c] || 0) <= 500).length / cs.length >= 0.9) out.add(k); });
+        const d0 = String(es[0].date || ''); const yeDate = /-12-/.test(d0) || /-01-0[1-9]$/.test(d0);
+        if (cs.length >= 3 && eqC && yeDate && g * 2 >= gross && cs.filter(c => Math.abs(cn[c] || 0) <= 500).length / cs.length >= 0.9) out.add(k); });
       return out; };
     const allCloseKeys = new Set(); yList.forEach(y => closeKeysYear(allL.filter(l => String(l.date).slice(0, 4) === y)).forEach(k => allCloseKeys.add(k)));
     yList.forEach(y => {
@@ -329,6 +330,53 @@
         months: monthsY.length, lastDate: lastD, partial: lastD < y + '-12-01',
         cc: Object.values(ccY).map(o => ({ name: o.name, rev: r2(o.rev), cost: r2(o.cost), profit: r2(o.rev - o.cost) })).sort((a, b) => b.profit - a.profit) };
     });
+    // Year income fallback: journal pull may contain only cumulative/2026-dated summary P&L,
+    // leaving an earlier year at 0 while its balance sheet exists. Use that year's trial
+    // balance movement (or ISR file) instead of showing a fake zero; label the source.
+    // If truly absent, mark income n/a with reason rather than 0.
+    try {
+      const dsAll = (H().S && H().S.ds) || [];
+      const num = v => { const n = +String(v === null || v === undefined ? '' : v).replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[,\s]/g, ''); return isNaN(n) ? 0 : n; };
+      const normC = c => String(c || '').trim().replace(/\.0+$/, '').replace(/^0+(?=\d)/, '');
+      const alt = {};
+      dsAll.filter(d => /trial-balance-(20\d\d)\.csv$/i.test(d.name || '')).forEach(d => {
+        const yr = d.name.match(/-(20\d\d)\.csv$/i)[1];
+        const hx = res => (d.headers || []).findIndex(h => res.some(re => re.test(String(h).trim())));
+        const iC = hx([/^الكود$/, /^كود الحساب$/, /^code$/i]), iMDr = hx([/^حركة مدين$/, /^مدين الفترة$/]), iMCr = hx([/^حركة دائن$/, /^دائن الفترة$/]);
+        const iDr = hx([/^ختامي مدين$/, /^مدين$/]), iCr = hx([/^ختامي دائن$/, /^دائن$/]);
+        if (iC < 0 || (iMDr < 0 && iDr < 0)) return;
+        const raw = (d.rows || []).map(r => ({ code: normC(r[iC]), mdr: iMDr >= 0 ? num(r[iMDr]) : num(r[iDr]), mcr: iMCr >= 0 ? num(r[iMCr]) : (iCr >= 0 ? num(r[iCr]) : 0) })).filter(r => r.code);
+        const codes = raw.map(r => r.code), leaves = raw.filter(r => !codes.some(c => c !== r.code && c.startsWith(r.code)));
+        const agg = pred => leaves.filter(pred).reduce((a, r) => ({ dr: a.dr + r.mdr, cr: a.cr + r.mcr }), { dr: 0, cr: 0 });
+        const R = agg(r => /^4/.test(r.code)), X = agg(r => /^[56]/.test(r.code));
+        // closed year: movement net ~0 but gross large (closing is opposite side) -> pre-closing gross side
+        const revA = Math.abs(R.cr - R.dr) < 0.5 && R.cr > 0.5 ? R.cr : R.cr - R.dr;
+        const expA = Math.abs(X.dr - X.cr) < 0.5 && X.dr > 0.5 ? X.dr : X.dr - X.cr;
+        if (Math.abs(revA) > 0.5 || Math.abs(expA) > 0.5) alt[yr] = { rev: r2(revA), exp: r2(expA), src: T('ميزان مراجعة ' + yr + ' (حركة السنة)', 'Trial balance ' + yr + ' (year movement)') };
+      });
+      dsAll.filter(d => /-isr-(20\d\d)\.csv$/i.test(d.name || '')).forEach(d => {
+        const yr = d.name.match(/-(20\d\d)\.csv$/i)[1]; if (alt[yr]) return;
+        const hx = res => (d.headers || []).findIndex(h => res.some(re => re.test(String(h).trim())));
+        const iC = hx([/^الكود$/, /^كود الحساب$/, /^code$/i]), iV = hx([/^القيمة$/, /^المبلغ$/, /^الرصيد$/, /^value$/i, /^amount$/i, /^balance$/i]);
+        const iDr = hx([/^مدين$/, /^debit$/i]), iCr = hx([/^دائن$/, /^credit$/i]);
+        if (iC < 0 || (iV < 0 && iDr < 0)) return;
+        const raw = (d.rows || []).map(r => { const code = normC(r[iC]); let v = iV >= 0 ? num(r[iV]) : 0; if (!v && (iDr >= 0 || iCr >= 0)) v = /^[234]/.test(code) ? num(r[iCr]) - num(r[iDr]) : num(r[iDr]) - num(r[iCr]); return { code, v }; }).filter(r => r.code);
+        const codes = raw.map(r => r.code), leaves = raw.filter(r => !codes.some(c => c !== r.code && c.startsWith(r.code)));
+        const revA = leaves.filter(r => /^4/.test(r.code)).reduce((a, r) => a + r.v, 0);
+        const expA = leaves.filter(r => /^[56]/.test(r.code)).reduce((a, r) => a + r.v, 0);
+        if (Math.abs(revA) > 0.5 || Math.abs(expA) > 0.5) alt[yr] = { rev: r2(revA), exp: r2(expA), src: T('قائمة دخل ' + yr + ' من البرنامج', 'Income statement ' + yr + ' from program') };
+      });
+      Object.keys(alt).forEach(yr => { if (!years[yr]) { years[yr] = { y: yr, rev: 0, exp: 0, ni: 0, margin: null, expRatio: null, assets: null, liab: null, equity: null, liabAssets: null, roa: null, roe: null, months: 12, lastDate: yr + '-12-31', partial: false, cc: [] }; if (!yList.includes(yr)) yList.push(yr); } });
+      yList.sort();
+      yList.forEach(yr => {
+        const Y = years[yr]; if (!Y) return;
+        const hasPL = allL.some(l => String(l.date).slice(0, 4) === yr && (/^4/.test(l.code) || isExp(l)));
+        if (Math.abs(Y.rev || 0) < 0.005 && Math.abs(Y.exp || 0) < 0.005) {
+          if (alt[yr]) { Y.rev = alt[yr].rev; Y.exp = alt[yr].exp; Y.ni = r2(Y.rev - Y.exp); Y.margin = pctOf(Y.ni, Y.rev); Y.expRatio = pctOf(Y.exp, Y.rev); Y.src = alt[yr].src; Y.partial = false; Y.months = 12; Y.roa = Y.assets ? pctOf(Y.ni, Y.assets) : null; Y.roe = Y.equity ? pctOf(Y.ni, Y.equity) : null; }
+          else if (!hasPL && (Math.abs(Y.assets || 0) > 0.5 || yList.some(o => o !== yr && Math.abs(years[o].rev || 0) > 0.5))) { Y.rev = null; Y.exp = null; Y.ni = null; Y.margin = null; Y.expRatio = null; Y.roa = null; Y.roe = null; Y.naReason = T('غير متاح: لا توجد قيود إيرادات/مصروفات بتاريخ ' + yr + ' في البيانات المحمّلة، ولا ميزان/قائمة دخل ' + yr + ' بديلة. اسحب ميزان ' + yr + ' من البرنامج.', 'n/a: no ' + yr + ' revenue/expense entries loaded and no ' + yr + ' trial balance/income statement. Pull the ' + yr + ' trial balance.'); }
+        } else Y.src = Y.src || T('قيود ' + yr + ' قبل الإقفال', yr + ' entries pre-closing');
+      });
+    } catch (e) { }
     return { from: D.from, to: D.to, lines: (D.L || []).length, rev, exp, ni, margin: pctOf(ni, rev), expRatio: pctOf(exp, rev),
       years, yearList: yList, ccList: PR, wc: r2(currA - currL), debtEquity: equity ? r2(liab / equity) : null,
       assetTurn: assets > 0 ? r2(rev / assets) : null, cashRatio: currL > 0 ? r2(cashBal / currL) : null,
