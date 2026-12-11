@@ -84,7 +84,36 @@
       minDscr: dscrs.length ? r2(Math.min.apply(null, dscrs)) : null,
       avgDscr: dscrs.length ? r2(dscrs.reduce((s, x) => s + x, 0) / dscrs.length) : null };
   }
-  const ENGINE = { amortize, feasFinancing };
+
+  // expected-revenue estimator: five plain methods, scenarios, ramp to full run-rate
+  function estimateRevenue(raw) {
+    raw = raw || {};
+    const method = ['contracts','units','capacity','growth','clients'].includes(raw.method) ? raw.method : 'contracts';
+    const n = (k, lo, hi, d) => clamp(raw[k], lo, hi, d);
+    let full = 0;
+    if (method === 'contracts') full = n('contractValue',0,1e12,0) * n('execPct',0,100,100)/100 / Math.max(0.25, n('contractYears',0.25,30,1));
+    else if (method === 'units') full = n('unitsMonth',0,1e9,0) * n('unitPrice',0,1e9,0) * 12;
+    else if (method === 'capacity') full = n('capDay',0,1e9,0) * n('daysMonth',0,31,26) * n('utilPct',0,100,70)/100 * n('capPrice',0,1e9,0) * 12;
+    else if (method === 'growth') full = n('currentRev',0,1e12,0) * n('growthPct',-90,500,0)/100;
+    else full = n('clients',0,1e9,0) * n('avgInvoice',0,1e9,0) * n('freqYear',0,366,12);
+    const rampMonths = Math.round(n('rampMonths',0,36,0)), startPct = n('rampStartPct',0,100,50);
+    let rampFactor = 1;
+    if (rampMonths > 0 && startPct < 100) {
+      const m = Math.min(12, rampMonths);
+      // linear ramp startPct -> 100 over rampMonths; average over first 12 months
+      const endPct = startPct + (100-startPct) * m / rampMonths;
+      rampFactor = (m * (startPct+endPct)/2 + (12-m)*100) / 1200;
+    }
+    const margin = n('marginPct',-100,100,35);
+    const scen = {};
+    [['cons', n('consPct',0,200,80)], ['base', 100], ['opt', n('optPct',0,400,120)]].forEach(([k,f]) => {
+      const fu = full * f/100, fi = fu * rampFactor;
+      scen[k] = { factorPct: f, fullAnnual: r2(fu), firstYear: r2(fi), grossFull: r2(fu*margin/100), grossFirst: r2(fi*margin/100) };
+    });
+    return { method, fullAnnual: r2(full), firstYear: r2(full*rampFactor), rampFactor: r2(rampFactor*10000)/10000,
+      rampMonths, rampStartPct: startPct, marginPct: margin, scenarios: scen };
+  }
+  const ENGINE = { amortize, feasFinancing, estimateRevenue };
   if (typeof window !== 'undefined') window.__LOAN = ENGINE;
   if (typeof document === 'undefined') return;
 
@@ -95,8 +124,11 @@
   const D = { amount: 1000000, rate: 8, years: 5, monthsExtra: 0, term: 'long', start: new Date().toISOString().slice(0, 10),
     grace: 0, feePct: 1, feeFixed: 0, freq: 1, use: 'assets', useAssetPct: 80,
     extraRev: 600000, marginPct: 35, extraFixed: 60000, depYears: 7, taxPct: 2.5,
-    bAssets: 0, bLiab: 0, bEquity: 0, bCurrA: 0, bCurrL: 0, bRev: 0, bExp: 0, bCash: 0, bEbitda: 0, fromData: false };
-  try { const s = JSON.parse(localStorage.getItem('rh-loan') || 'null'); if (s) Object.assign(D, s); } catch (e) { }
+    bAssets: 0, bLiab: 0, bEquity: 0, bCurrA: 0, bCurrL: 0, bRev: 0, bExp: 0, bCash: 0, bEbitda: 0, fromData: false, revSource: '',
+    est: { method: 'contracts', contractValue: 2000000, execPct: 80, contractYears: 2, unitsMonth: 1000, unitPrice: 50,
+      capDay: 100, daysMonth: 26, utilPct: 70, capPrice: 50, currentRev: 0, growthPct: 20,
+      clients: 50, avgInvoice: 2000, freqYear: 6, marginPct: 35, rampMonths: 6, rampStartPct: 50, consPct: 80, optPct: 120 } };
+  try { const s = JSON.parse(localStorage.getItem('rh-loan') || 'null'); if (s) { const est0 = D.est; Object.assign(D, s); D.est = Object.assign(est0, s.est || {}); } } catch (e) { }
   const save = () => { try { localStorage.setItem('rh-loan', JSON.stringify(D)); } catch (e) { } };
   function loadBaseline() {
     try {
@@ -148,6 +180,55 @@
       dscrAdd, dscrTotal, baseEbitda, beExtraRev, beRevForDs, bs0, bs1, bsY1, is0, is1, bal1 };
   }
 
+
+  const EST_METHODS = [
+    ['contracts', '📄 عقود / مشاريع مؤكدة', '📄 Confirmed contracts / projects', 'قيمة العقود المؤكدة × نسبة التنفيذ المتوقعة ÷ مدة التنفيذ بالسنوات. مثال: عقود 2,000,000 هتنفذ 80% منها على سنتين = 800,000 سنويًا. دي أقوى طريقة لأنها مبنية على شغل موجود فعلًا.', 'Contract value x expected execution % / years. Example: 2,000,000 contracts, 80% executed over 2 years = 800,000/year. Strongest method: based on real signed work.'],
+    ['units', '📦 وحدات × سعر', '📦 Units x price', 'عدد الوحدات اللي هتبيعها في الشهر × سعر الوحدة × 12. مثال: 1,000 وحدة × 50 = 600,000 سنويًا. اسأل نفسك: أقدر أبيع العدد ده فعلًا كل شهر؟', 'Units per month x price x 12. Example: 1,000 x 50 = 600,000/year. Ask: can I really sell that many every month?'],
+    ['capacity', '🏭 طاقة × تشغيل × سعر', '🏭 Capacity x utilization x price', 'طاقة اليوم × أيام الشغل في الشهر × نسبة التشغيل × السعر × 12. مثال: 100 عميل/يوم × 26 يوم × تشغيل 70% × 50 = 1,092,000 سنويًا. مناسبة للمطاعم والمدارس والعيادات والمصانع.', 'Daily capacity x working days x utilization % x price x 12. Example: 100/day x 26 x 70% x 50 = 1,092,000/year. For restaurants, schools, clinics, factories.'],
+    ['growth', '📈 نمو على إيراد حالي', '📈 Growth on current revenue', 'إيرادك الحالي × نسبة النمو اللي القرض هيعملها. مثال: إيراد حالي 5,000,000 ونمو 20% = إيراد إضافي 1,000,000. لازم سبب واضح للنمو: فرع جديد، معدات، مخزون أكتر.', 'Current revenue x growth % the loan creates. Example: 5,000,000 x 20% = 1,000,000 extra. Needs a clear driver: new branch, equipment, more stock.'],
+    ['clients', '👥 عملاء × متوسط فاتورة × تكرار', '👥 Clients x average invoice x frequency', 'عدد العملاء × متوسط الفاتورة × كام مرة يشتروا في السنة. مثال: 50 عميل × 2,000 × 6 مرات = 600,000 سنويًا.', 'Clients x average invoice x purchases per year. Example: 50 x 2,000 x 6 = 600,000/year.']
+  ];
+  function estFormula(E) {
+    const x = D.est, f = fmt;
+    if (E.method === 'contracts') return f(x.contractValue) + ' × ' + x.execPct + '% ÷ ' + x.contractYears + T(' سنة', ' yr');
+    if (E.method === 'units') return f(x.unitsMonth) + ' × ' + f(x.unitPrice) + ' × 12';
+    if (E.method === 'capacity') return f(x.capDay) + ' × ' + x.daysMonth + ' × ' + x.utilPct + '% × ' + f(x.capPrice) + ' × 12';
+    if (E.method === 'growth') return f(x.currentRev) + ' × ' + x.growthPct + '%';
+    return f(x.clients) + ' × ' + f(x.avgInvoice) + ' × ' + x.freqYear;
+  }
+  function estimatorHtml(C) {
+    const E = estimateRevenue(D.est), m = EST_METHODS.find(z => z[0] === D.est.method) || EST_METHODS[0];
+    const en_ = (k, label) => '<label>' + label + '<input type="number" step="any" min="0" data-est="' + k + '" value="' + D.est[k] + '"></label>';
+    const fields = {
+      contracts: en_('contractValue', T('قيمة العقود/المشاريع المؤكدة', 'Confirmed contract value')) + en_('execPct', T('نسبة التنفيذ المتوقعة %', 'Expected execution %')) + en_('contractYears', T('مدة التنفيذ (سنوات)', 'Execution period (years)')),
+      units: en_('unitsMonth', T('وحدات هتتباع في الشهر', 'Units sold per month')) + en_('unitPrice', T('سعر الوحدة', 'Unit price')),
+      capacity: en_('capDay', T('الطاقة القصوى في اليوم (عميل/وحدة)', 'Max daily capacity')) + en_('daysMonth', T('أيام الشغل في الشهر', 'Working days/month')) + en_('utilPct', T('نسبة التشغيل المتوقعة %', 'Expected utilization %')) + en_('capPrice', T('متوسط سعر العميل/الوحدة', 'Average price')),
+      growth: en_('currentRev', T('إيرادك الحالي السنوي', 'Current annual revenue')) + en_('growthPct', T('نسبة النمو بسبب القرض %', 'Growth from the loan %')),
+      clients: en_('clients', T('عدد العملاء المتوقعين', 'Expected clients')) + en_('avgInvoice', T('متوسط الفاتورة', 'Average invoice')) + en_('freqYear', T('مرات الشراء في السنة', 'Purchases per year'))
+    };
+    const scenRows = [['cons', T('متحفظ', 'Conservative')], ['base', T('أساسي', 'Base')], ['opt', T('متفائل', 'Optimistic')]].map(([k, label]) => {
+      const sc = E.scenarios[k];
+      const dscr = C.ds1 > 0 ? r2((C.baseEbitda + sc.firstYear * D.est.marginPct / 100 - D.extraFixed) / C.ds1) + 'x' : '-';
+      return [label + ' (' + sc.factorPct + '%)', sc.fullAnnual, sc.firstYear, sc.grossFirst, dscr,
+        '<button class="btn" data-estapply="' + k + '">' + T('استخدم ده', 'Use this') + '</button>'];
+    });
+    return '<div class="card" style="margin:10px 0"><h4>🧮 ' + T('نعرف الإيراد المتوقع إزاي؟ حاسبة تقدير الإيراد', 'How do we estimate expected revenue? Revenue estimator') + '</h4>'
+      + '<div class="hint">' + T('الإيراد المتوقع مش رقم بنخمنه، بيتحسب من مصدره: عقود موقعة، أو وحدات هتتباع، أو طاقة تشغيل، أو نمو على شغلك الحالي، أو عدد عملاء. اختار الطريقة اللي تناسب نشاطك، ودخّل أرقام تقدر تدافع عنها، وخد السيناريو المتحفظ لو هتقرر قرض، عشان القسط ثابت والإيراد مش مضمون.', 'Expected revenue is calculated from its source, not guessed: signed contracts, units, capacity, growth on current business, or clients. Pick your method, enter defensible numbers, and use the conservative scenario for a loan decision: installments are fixed, revenue is not.') + '</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0">' + EST_METHODS.map(z => '<button class="btn" data-estmethod="' + z[0] + '"' + (D.est.method === z[0] ? ' style="outline:3px solid #d4a72c"' : '') + '>' + (en() ? z[2] : z[1]) + '</button>').join('') + '</div>'
+      + '<div class="hint">📌 ' + (en() ? m[4] : m[3]) + '</div>'
+      + '<div class="grid3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:8px">' + fields[D.est.method]
+      + en_('marginPct', T('هامش مجمل الربح %', 'Gross margin %'))
+      + en_('rampMonths', T('شهور الوصول للتشغيل الكامل (تدرج)', 'Months to full run-rate (ramp)'))
+      + en_('rampStartPct', T('نسبة التشغيل في البداية %', 'Starting run-rate %'))
+      + en_('consPct', T('السيناريو المتحفظ % من الأساسي', 'Conservative % of base'))
+      + en_('optPct', T('السيناريو المتفائل % من الأساسي', 'Optimistic % of base'))
+      + '</div>'
+      + '<div class="hint" style="margin-top:8px">' + T('الحساب: ', 'Calculation: ') + '<b>' + estFormula(E) + ' = ' + fmt(E.fullAnnual) + '</b> ' + T('إيراد سنوي عند التشغيل الكامل، والسنة الأولى مع التدرج (' + E.rampMonths + ' شهر من ' + E.rampStartPct + '%) = ', 'full annual revenue; first year with ramp = ') + '<b>' + fmt(E.firstYear) + '</b>.</div>'
+      + H().tbl([T('السيناريو', 'Scenario'), T('إيراد سنوي كامل', 'Full annual revenue'), T('إيراد السنة الأولى', 'First-year revenue'), T('مجمل ربح السنة الأولى', 'First-year gross profit'), 'DSCR', ''], scenRows, { num: [1, 2, 3] })
+      + '<div class="hint">' + T('زرار «استخدم ده» بيحط إيراد السنة الأولى في خانة الإيراد الإضافي فوق مع الهامش، وبيكتب مصدر الرقم في الخلاصة. ولو الإيراد جاي من أكتر من مصدر، احسب كل مصدر لوحده واجمعهم يدويًا في الخانة. قارن الإيراد بنقطة التعادل تحت: لو المتحفظ أقل منها القرض خطر.', '“Use this” fills the extra-revenue field with first-year revenue and margin, and records the source in the summary. Multiple sources: estimate each and add manually. Compare with break-even below.') + '</div>'
+      + (D.revSource ? '<div class="hint">✅ ' + T('مصدر الإيراد الحالي: ', 'Current revenue source: ') + esc(D.revSource) + '</div>' : '')
+      + '<div style="margin-top:8px"><button class="btn" id="est-feas">' + T('📐 ابعت الإيراد ده لدراسة الجدوى', 'Send this revenue to feasibility study') + '</button></div></div>';
+  }
   function view() {
     const C = calc(), L = C.L, e = en();
     const num = (k, label, step) => '<label>' + label + '<input type="number" step="' + (step || 'any') + '" data-lf="' + k + '" value="' + D[k] + '"></label>';
@@ -173,7 +254,9 @@
       + num('marginPct', T('هامش مجمل الربح على الإيراد الإضافي %', 'Gross margin on extra revenue %'))
       + num('extraFixed', T('مصروفات ثابتة إضافية سنويًا', 'Extra annual fixed costs'))
       + num('taxPct', T('ضريبة/زكاة % على الربح الإضافي', 'Tax/zakat % on extra profit'))
-      + '</div><h4>' + T('أرقام شركتك الحالية (من غير القرض)', 'Your current numbers (without loan)') + '</h4>'
+
+      + '</div>' + estimatorHtml(C)
+      + '<h4>' + T('أرقام شركتك الحالية (من غير القرض)', 'Your current numbers (without loan)') + '</h4>'
       + '<div class="grid3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">'
       + num('bAssets', T('إجمالي الأصول', 'Total assets')) + num('bLiab', T('إجمالي الالتزامات', 'Total liabilities'))
       + num('bEquity', T('حقوق الملكية', 'Equity')) + num('bCurrA', T('أصول متداولة', 'Current assets'))
@@ -202,7 +285,7 @@
     h += '<div class="card"><h3>' + T('الخلاصة ببساطة: رايح فين وجاي منين', 'Plain summary: where it goes, where it comes from') + '</h3><b>' + verdict + '</b><ul>'
       + '<li>' + T('الفلوس جاية من البنك: قرض ' + fmt(D.amount) + ' بنسبة ' + D.rate + '% على ' + C.months + ' شهر (' + (L.termType === 'long' ? 'طويل الأجل' : 'قصير الأجل') + ')، رسومه ' + fmt(L.fees) + ' فاللي هيوصلك فعليًا ' + fmt(L.netProceeds) + '، وتكلفته الفعلية ' + (L.effectiveRate === null ? '-' : L.effectiveRate + '%') + ' سنويًا.', 'Money comes from the bank: ' + fmt(D.amount) + ' at ' + D.rate + '% over ' + C.months + ' months; net proceeds ' + fmt(L.netProceeds) + '.') + '</li>'
       + '<li>' + T('الفلوس رايحة: ' + useTxt + '.', 'Money goes to: ' + useTxt + '.') + '</li>'
-      + '<li>' + T('الإيراد جاي من تشغيل الفلوس دي: إيراد إضافي متوقع ' + fmt(D.extraRev) + ' سنويًا بهامش ' + D.marginPct + '% يعني مجمل ربح ' + fmt(C.grossAdd) + '، وبعد مصروفات إضافية ' + fmt(D.extraFixed) + ' وإهلاك ' + fmt(C.dep) + ' وفوائد أول سنة ' + fmt(C.int1) + ' صافي الربح الإضافي ' + fmt(C.niAdd) + '.', 'Extra revenue ' + fmt(D.extraRev) + ' at ' + D.marginPct + '% margin; extra net profit ' + fmt(C.niAdd) + ' after costs, depreciation and interest.') + '</li>'
+      + '<li>' + T('الإيراد جاي من تشغيل الفلوس دي' + (D.revSource ? ' (' + D.revSource + ')' : '') + ': إيراد إضافي متوقع ' + fmt(D.extraRev) + ' سنويًا بهامش ' + D.marginPct + '% يعني مجمل ربح ' + fmt(C.grossAdd) + '، وبعد مصروفات إضافية ' + fmt(D.extraFixed) + ' وإهلاك ' + fmt(C.dep) + ' وفوائد أول سنة ' + fmt(C.int1) + ' صافي الربح الإضافي ' + fmt(C.niAdd) + '.', 'Extra revenue ' + fmt(D.extraRev) + ' at ' + D.marginPct + '% margin; extra net profit ' + fmt(C.niAdd) + ' after costs, depreciation and interest.') + '</li>'
       + '<li>' + T('السداد جاي من التدفق التشغيلي: خدمة الدين أول سنة ' + fmt(C.ds1) + ' (أصل ' + fmt(L.currentPortion) + ' + فوائد ' + fmt(C.int1) + ')، والتدفق المتاح ' + fmt(C.baseEbitda + C.opCashAdd) + ' فالتغطية DSCR = ' + (C.dscrTotal === null ? '-' : r2(C.dscrTotal) + ' مرة') + ' (المريح فوق 1.25).', 'Year-1 debt service ' + fmt(C.ds1) + '; DSCR ' + (C.dscrTotal === null ? '-' : r2(C.dscrTotal) + 'x') + '.') + '</li>'
       + '<li>' + T('نقطة التعادل: لازم إيراد إضافي على الأقل ' + (C.beExtraRev === null ? '-' : fmt(C.beExtraRev)) + ' سنويًا عشان تغطي الفوائد والإهلاك والمصروفات الإضافية، وإيراد ' + (C.beRevForDs === null ? '-' : fmt(C.beRevForDs)) + ' بهذا الهامش عشان مجمل الربح لوحده يغطي خدمة الدين.', 'Break-even extra revenue ' + (C.beExtraRev === null ? '-' : fmt(C.beExtraRev)) + '.') + '</li>'
       + '<li>' + T('الشكل النهائي: الأصول من ' + fmt(C.bs0.assets) + ' إلى ' + fmt(C.bs1.assets) + '، والالتزامات من ' + fmt(C.bs0.liab) + ' إلى ' + fmt(C.bs1.liab) + ' (منها قرض متداول ' + fmt(L.currentPortion) + ' وطويل الأجل ' + fmt(L.nonCurrent) + ')، وصافي الربح السنوي من ' + fmt(C.is0.ni) + ' إلى ' + fmt(C.is1.ni) + '.', 'Assets ' + fmt(C.bs0.assets) + ' → ' + fmt(C.bs1.assets) + '; liabilities ' + fmt(C.bs0.liab) + ' → ' + fmt(C.bs1.liab) + '; net profit ' + fmt(C.is0.ni) + ' → ' + fmt(C.is1.ni) + '.') + '</li>'
@@ -271,6 +354,24 @@
         save(); const y = scrollY; window.__render(); scrollTo(0, y);
       };
     });
+
+    document.querySelectorAll('[data-estmethod]').forEach(b => b.onclick = () => { D.est.method = b.dataset.estmethod; if (b.dataset.estmethod === 'growth' && !D.est.currentRev && D.bRev) D.est.currentRev = D.bRev; save(); const y = scrollY; window.__render(); scrollTo(0, y); });
+    document.querySelectorAll('[data-est]').forEach(i => { i.onchange = () => { const v = +i.value; if (!isFinite(v) || v < 0) { H().toast(T('قيمة غير صالحة.', 'Invalid value.')); i.value = D.est[i.dataset.est]; return; } D.est[i.dataset.est] = v; save(); const y = scrollY; window.__render(); scrollTo(0, y); }; });
+    document.querySelectorAll('[data-estapply]').forEach(b => b.onclick = () => {
+      const E = estimateRevenue(D.est), sc = E.scenarios[b.dataset.estapply];
+      const m = EST_METHODS.find(z => z[0] === D.est.method);
+      D.extraRev = sc.firstYear; D.marginPct = D.est.marginPct;
+      D.revSource = (en() ? m[2] : m[1]) + ': ' + estFormula(E) + ' = ' + fmt(E.fullAnnual) + T(' كامل، سيناريو ', ' full, scenario ') + sc.factorPct + '% ' + T('وسنة أولى بالتدرج ', 'first year ramped ') + fmt(sc.firstYear);
+      save(); window.__render(); scrollTo(0, 0);
+      H().toast(T('اتحط الإيراد المتوقع ومصدره في حساب القرض.', 'Expected revenue and its source applied.'));
+    });
+    const ef = $('est-feas'); if (ef) ef.onclick = () => {
+      const E = estimateRevenue(D.est);
+      try { localStorage.setItem('rh-rev-feas', JSON.stringify({ rev1: E.fullAnnual, ramp1: Math.round(E.rampFactor * 100), varPct: Math.max(0, Math.min(100, 100 - D.est.marginPct)) })); } catch (e) { }
+      const b = document.querySelector('#tabs button[data-t="feas"]');
+      if (b) { b.click(); H().toast(T('الإيراد راح لدراسة الجدوى: إيراد كامل ونسبة تشغيل سنة أولى وتكاليف متغيرة من الهامش. لو الصفحة كانت مفتوحة قبل كده اعمل تحديث.', 'Revenue sent to feasibility. Refresh if it was already open.')); }
+      else H().toast(T('افتح دراسة الجدوى من البحث.', 'Open feasibility from search.'));
+    };
     const lb = $('loan-load'); if (lb) lb.onclick = () => { if (loadBaseline()) { save(); window.__render(); H().toast(T('اتجابت أرقام شركتك من التقارير المحمّلة.', 'Loaded your company numbers.')); } else H().toast(T('مفيش بيانات محمّلة لسه: اسحب من البرنامج أو حمّل ملفات، أو دخّل الأرقام يدويًا.', 'No loaded data yet: pull/upload first, or enter manually.')); };
     const fb = $('loan-feas'); if (fb) fb.onclick = () => { try { localStorage.setItem('rh-loan-feas', JSON.stringify({ rate: D.rate, years: Math.max(1, Math.round((D.years * 12 + D.monthsExtra) / 12)), grace: D.grace })); } catch (e) { } const b = document.querySelector('#tabs button[data-t="feas"]'); if (b) b.click(); else H().toast(T('افتح دراسة الجدوى من البحث أو كل التقارير.', 'Open feasibility from search.')); };
     const x = $('loan-x'); if (x) x.onclick = () => { const C = calc(), L = C.L;
@@ -278,6 +379,7 @@
         [T('جدول السداد', 'Schedule'), [['#', T('التاريخ', 'Date'), T('القسط', 'Payment'), T('أصل', 'Principal'), T('فوائد', 'Interest'), T('الرصيد', 'Balance')]].concat(L.rows.map(r => [r.n, r.date, r.pay, r.principal, r.interest, r.balance]))],
         [T('ميزانية مع/بدون', 'BS with/without'), [[T('البند', 'Item'), T('بدون', 'Without'), T('بعد الأخذ', 'After'), T('نهاية سنة 1', 'End Y1')],
           [T('أصول', 'Assets'), C.bs0.assets, C.bs1.assets, C.bsY1.assets], [T('التزامات', 'Liabilities'), C.bs0.liab, C.bs1.liab, C.bsY1.liab], [T('حقوق ملكية', 'Equity'), C.bs0.equity, C.bs1.equity, C.bsY1.equity]]],
+        [T('تقدير الإيراد', 'Revenue estimate'), [[T('المصدر', 'Source'), D.revSource || '-'], [T('إيراد إضافي سنة أولى', 'Extra revenue year 1'), D.extraRev], [T('الهامش %', 'Margin %'), D.marginPct]]],
         [T('قائمة دخل مع/بدون', 'IS with/without'), [[T('البند', 'Item'), T('بدون', 'Without'), T('مع القرض', 'With')],
           [T('إيرادات', 'Revenue'), C.is0.rev, C.is1.rev], [T('مصروفات', 'Expenses'), C.is0.exp, C.is1.exp], [T('صافي ربح', 'Net profit'), C.is0.ni, C.is1.ni]]]], 'loan.xlsx'); };
     const p = $('loan-p'); if (p) p.onclick = () => { const r = $('printroot'); const v0 = document.getElementById('view'), cl = v0.cloneNode(true), o0 = v0.querySelectorAll('input,select,textarea'), c0 = cl.querySelectorAll('input,select,textarea');
