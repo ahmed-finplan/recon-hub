@@ -1,0 +1,291 @@
+/* loan-ui.js - Loans tool: amortization, pro-forma BS/IS/analysis with vs without loan, DSCR, sensitivity.
+   Plain-Arabic decision report: where money comes from, where it goes, can the business repay. */
+(function () {
+  'use strict';
+  const r2 = x => Math.round((+x || 0) * 100) / 100;
+  const clamp = (v, lo, hi, d) => { v = +v; if (!isFinite(v)) v = d; return Math.max(lo, Math.min(hi, v)); };
+
+  // ---------- pure engine (testable) ----------
+  function amortize(raw) {
+    const a = {
+      amount: clamp(raw && raw.amount, 0, 1e12, 0),
+      rate: clamp(raw && raw.rate, 0, 100, 0),            // nominal annual %
+      months: Math.round(clamp(raw && raw.months, 1, 600, 60)),
+      grace: Math.round(clamp(raw && raw.grace, 0, 120, 0)), // interest-only months
+      feePct: clamp(raw && raw.feePct, 0, 50, 0),
+      feeFixed: clamp(raw && raw.feeFixed, 0, 1e12, 0),
+      freq: [1, 3, 6, 12].includes(+raw.freq) ? +raw.freq : 1, // months per payment
+      start: (raw && /^\d{4}-\d{2}-\d{2}$/.test(raw.start || '')) ? raw.start : new Date().toISOString().slice(0, 10)
+    };
+    if (a.grace >= a.months) a.grace = Math.max(0, a.months - a.freq);
+    const per = a.freq, nPay = Math.ceil(a.months / per), gracePay = Math.floor(a.grace / per);
+    const i = a.rate / 100 * per / 12;
+    const amortN = Math.max(1, nPay - gracePay);
+    const pmt = a.amount <= 0 ? 0 : (i > 0 ? a.amount * i / (1 - Math.pow(1 + i, -amortN)) : a.amount / amortN);
+    const fees = a.amount * a.feePct / 100 + a.feeFixed;
+    const rows = []; let bal = a.amount, totInt = 0, totPrin = 0;
+    const d0 = new Date(a.start + 'T00:00:00');
+    for (let k = 1; k <= nPay && bal > 0.004; k++) {
+      const interest = bal * i;
+      let principal, pay;
+      if (k <= gracePay) { principal = 0; pay = interest; }
+      else if (k === nPay || pmt - interest >= bal) { principal = bal; pay = bal + interest; }
+      else { principal = pmt - interest; pay = pmt; }
+      bal = Math.max(0, bal - principal); totInt += interest; totPrin += principal;
+      const d = new Date(d0); d.setMonth(d.getMonth() + k * per);
+      rows.push({ n: k, date: d.toISOString().slice(0, 10), pay: r2(pay), principal: r2(principal), interest: r2(interest), balance: r2(bal), grace: k <= gracePay });
+    }
+    // yearly aggregation (loan years of 12 months from start)
+    const years = [];
+    rows.forEach((r, idx) => {
+      const y = Math.floor(idx * per / 12);
+      years[y] = years[y] || { y: y + 1, pay: 0, principal: 0, interest: 0, balance: r.balance };
+      years[y].pay = r2(years[y].pay + r.pay); years[y].principal = r2(years[y].principal + r.principal);
+      years[y].interest = r2(years[y].interest + r.interest); years[y].balance = r.balance;
+    });
+    const first12 = rows.filter((r, idx) => idx * per < 12);
+    const currentPortion = r2(first12.reduce((s, r) => s + r.principal, 0));
+    // effective annual cost: IRR of borrower cash flows per payment period, annualised
+    let eff = null;
+    if (a.amount > 0) {
+      const net = a.amount - fees;
+      const f = x => net - rows.reduce((s, r, idx) => s + r.pay / Math.pow(1 + x, idx + 1), 0);
+      let lo = -0.9, hi = 5;
+      if (f(lo) * f(hi) <= 0) { for (let k = 0; k < 200; k++) { const m = (lo + hi) / 2; if (f(lo) * f(m) <= 0) hi = m; else lo = m; } eff = (Math.pow(1 + (lo + hi) / 2, 12 / per) - 1) * 100; }
+    }
+    return { inputs: a, rows, years, installment: r2(pmt), totalInterest: r2(totInt), totalPrincipal: r2(totPrin),
+      totalPay: r2(totInt + totPrin), fees: r2(fees), netProceeds: r2(a.amount - fees),
+      currentPortion, nonCurrent: r2(a.amount - currentPortion), effectiveRate: eff === null ? null : r2(eff),
+      termType: a.months <= 12 ? 'short' : 'long', firstYearDebtService: r2(first12.reduce((s, r) => s + r.pay, 0)),
+      firstYearInterest: r2(first12.reduce((s, r) => s + r.interest, 0)) };
+  }
+
+  // levered feasibility: equity cash flows = project FCF + drawdown - debt service (interest after tax)
+  function feasFinancing(feas, loanPct, rate, years, graceMonths, taxPct) {
+    const capex = feas.capex || 0;
+    const amount = capex * clamp(loanPct, 0, 100, 0) / 100;
+    const L = amortize({ amount, rate, months: Math.round(clamp(years, 0, 50, 5) * 12), grace: graceMonths || 0, freq: 1 });
+    const tax = clamp(taxPct, 0, 100, 0) / 100;
+    const eqCf = feas.cf.map((c, idx) => {
+      if (idx === 0) return c + amount - L.fees;
+      const y = L.years[idx - 1];
+      return c - (y ? y.principal + y.interest * (1 - tax) : 0);
+    });
+    const disc = (feas.inputs && feas.inputs.disc || 12) / 100;
+    const npv = eqCf.reduce((s, c, i) => s + c / Math.pow(1 + disc, i), 0);
+    let cum = 0, payback = null;
+    eqCf.forEach((c, i) => { const prev = cum; cum += c; if (payback === null && i > 0 && cum >= 0 && c > 0) payback = i - 1 + (-prev) / c; });
+    const dscrs = feas.rows.slice(1).map((r, idx) => {
+      const y = L.years[idx]; if (!y || y.pay <= 0) return null;
+      return (r.ebitda - r.tax) / y.pay;
+    }).filter(x => x !== null);
+    return { amount: r2(amount), equityIn: r2(capex - amount + L.fees), loan: L, eqCf: eqCf.map(r2),
+      equityNpv: r2(npv), equityPayback: payback === null ? null : r2(payback),
+      minDscr: dscrs.length ? r2(Math.min.apply(null, dscrs)) : null,
+      avgDscr: dscrs.length ? r2(dscrs.reduce((s, x) => s + x, 0) / dscrs.length) : null };
+  }
+  const ENGINE = { amortize, feasFinancing };
+  if (typeof window !== 'undefined') window.__LOAN = ENGINE;
+  if (typeof document === 'undefined') return;
+
+  // ---------- UI ----------
+  const H = () => window.__H, esc = s => H().esc(s), fmt = n => H().fmt(n), $ = id => document.getElementById(id);
+  const en = () => !!(window.I18N && I18N.en && I18N.en());
+  const T = (a, e) => en() ? e : a;
+  const D = { amount: 1000000, rate: 8, years: 5, monthsExtra: 0, term: 'long', start: new Date().toISOString().slice(0, 10),
+    grace: 0, feePct: 1, feeFixed: 0, freq: 1, use: 'assets', useAssetPct: 80,
+    extraRev: 600000, marginPct: 35, extraFixed: 60000, depYears: 7, taxPct: 2.5,
+    bAssets: 0, bLiab: 0, bEquity: 0, bCurrA: 0, bCurrL: 0, bRev: 0, bExp: 0, bCash: 0, bEbitda: 0, fromData: false };
+  try { const s = JSON.parse(localStorage.getItem('rh-loan') || 'null'); if (s) Object.assign(D, s); } catch (e) { }
+  const save = () => { try { localStorage.setItem('rh-loan', JSON.stringify(D)); } catch (e) { } };
+  function loadBaseline() {
+    try {
+      const A = window.__RHANALYSIS && window.__RHANALYSIS();
+      if (A && (A.assets || A.rev)) {
+        D.bAssets = A.assets || 0; D.bLiab = A.liab || 0; D.bEquity = A.equity || 0;
+        D.bCurrA = A.currA || 0; D.bCurrL = A.currL || 0; D.bRev = A.rev || 0; D.bExp = A.exp || 0;
+        D.bCash = A.cash || 0; D.bEbitda = Math.max(0, (A.ni || 0)); D.fromData = true; return true;
+      }
+    } catch (e) { }
+    return false;
+  }
+  const kpi = (l, v, c) => '<div class="kpi ' + (c || '') + '"><small>' + l + '</small><div>' + v + '</div></div>';
+  const pct = (n, d) => d ? r2(n / d * 100) + '%' : '-';
+  const ratio = (n, d) => d ? r2(n / d) : '-';
+
+  function calc() {
+    const months = Math.max(1, Math.round(D.years * 12 + (+D.monthsExtra || 0)));
+    const L = amortize({ amount: D.amount, rate: D.rate, months, grace: D.grace, feePct: D.feePct, feeFixed: D.feeFixed, freq: D.freq, start: D.start });
+    const net = L.netProceeds;
+    const assetUse = D.use === 'assets' ? net * clamp(D.useAssetPct, 0, 100, 80) / 100 : 0;
+    const cashUse = net - assetUse; // working capital / project cash stays in current assets at drawdown
+    const dep = assetUse > 0 ? assetUse / Math.max(1, D.depYears) : 0;
+    const grossAdd = D.extraRev * D.marginPct / 100;
+    const ebitdaAdd = grossAdd - D.extraFixed;
+    const int1 = L.firstYearInterest;
+    const niAddPreTax = ebitdaAdd - dep - int1;
+    const taxAdd = Math.max(0, niAddPreTax) * D.taxPct / 100;
+    const niAdd = niAddPreTax - taxAdd;
+    const ds1 = L.firstYearDebtService;
+    const opCashAdd = ebitdaAdd - taxAdd;
+    const dscrAdd = ds1 > 0 ? opCashAdd / ds1 : null;
+    const baseEbitda = D.bEbitda || Math.max(0, D.bRev - D.bExp);
+    const dscrTotal = ds1 > 0 ? (baseEbitda + opCashAdd) / ds1 : null;
+    const beExtraRev = D.marginPct > 0 ? (int1 + dep + D.extraFixed) / (D.marginPct / 100) : null;
+    const beRevForDs = D.marginPct > 0 ? ds1 / (D.marginPct / 100) : null;
+    // balance sheet immediately after drawdown (fees expensed against equity)
+    const bs0 = { assets: D.bAssets, liab: D.bLiab, equity: D.bEquity, currA: D.bCurrA, currL: D.bCurrL };
+    const bs1 = { assets: D.bAssets + assetUse + cashUse, liab: D.bLiab + D.amount, equity: D.bEquity - L.fees,
+      currA: D.bCurrA + cashUse, currL: D.bCurrL + L.currentPortion, nonCurrLoan: L.nonCurrent, currLoan: L.currentPortion };
+    // end of year 1
+    const bal1 = L.years[0] ? L.years[0].balance : 0;
+    const cashChange = opCashAdd - ds1;
+    const bsY1 = { assets: bs1.assets - dep + cashChange, liab: D.bLiab + bal1, equity: bs1.equity + niAdd,
+      currA: bs1.currA + cashChange, currL: D.bCurrL + (L.years[1] ? L.years[1].principal : bal1) };
+    const is0 = { rev: D.bRev, exp: D.bExp, ni: D.bRev - D.bExp };
+    const is1 = { rev: D.bRev + D.extraRev, exp: D.bExp + (D.extraRev - grossAdd) + D.extraFixed + dep + int1 + taxAdd, ni: is0.ni + niAdd };
+    return { L, months, assetUse, cashUse, dep, grossAdd, ebitdaAdd, int1, taxAdd, niAdd, ds1, opCashAdd,
+      dscrAdd, dscrTotal, baseEbitda, beExtraRev, beRevForDs, bs0, bs1, bsY1, is0, is1, bal1 };
+  }
+
+  function view() {
+    const C = calc(), L = C.L, e = en();
+    const num = (k, label, step) => '<label>' + label + '<input type="number" step="' + (step || 'any') + '" data-lf="' + k + '" value="' + D[k] + '"></label>';
+    let h = '<div class="card"><h3>🏦 ' + T('القروض — أثر القرض على الميزانية وقائمة الدخل والتحليل المالي', 'Loans — effect on balance sheet, income statement and analysis') + '</h3>'
+      + '<div class="hint">' + T('دخّل بيانات القرض وفلوسه رايحة فين والإيراد المتوقع منها، والأداة هتوريك الشكل النهائي: الميزانية وقائمة الدخل والتحليل المالي مع القرض مقابل من غيره، وتقدر تسدد ولا لأ. تقدير مساعد للقرار وليس عرض بنك.', 'Enter the loan, where the money goes and expected revenue; see pro-forma statements with vs without the loan and whether you can repay. A decision aid, not a bank offer.') + '</div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0"><button class="btn" id="loan-load">' + T('📥 هات أرقام شركتي من التقارير المحمّلة', 'Load my company numbers from loaded reports') + '</button>'
+      + (D.fromData ? '<span class="hint">' + T('الأرقام الأساسية جاية من تقاريرك المحمّلة، وتقدر تعدلها يدويًا تحت.', 'Baseline numbers come from your loaded reports; edit manually below.') + '</span>' : '<span class="hint">' + T('لو مفيش بيانات محمّلة دخّل أرقام شركتك يدويًا تحت (أو سيبها صفر وشوف أثر القرض لوحده).', 'No loaded data: enter baseline numbers manually below, or leave zero to see the loan alone.') + '</span>') + '</div>'
+      + '<h4>' + T('بيانات القرض', 'Loan terms') + '</h4><div class="grid3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">'
+      + num('amount', T('مبلغ القرض', 'Loan amount')) + num('rate', T('نسبة الفائدة السنوية %', 'Annual interest rate %'))
+      + num('years', T('المدة (سنوات)', 'Term (years)')) + num('monthsExtra', T('وشهور إضافية', 'Extra months'))
+      + '<label>' + T('نوع القرض', 'Loan type') + '<select data-lf="term"><option value="long"' + (D.term === 'long' ? ' selected' : '') + '>' + T('طويل الأجل (أكتر من سنة)', 'Long-term (>1 year)') + '</option><option value="short"' + (D.term === 'short' ? ' selected' : '') + '>' + T('قصير الأجل (سنة أو أقل)', 'Short-term (≤1 year)') + '</option></select></label>'
+      + '<label>' + T('تاريخ البداية', 'Start date') + '<input type="date" data-lf="start" value="' + esc(D.start) + '"></label>'
+      + num('grace', T('فترة سماح (شهور، فوائد فقط)', 'Grace (months, interest only)'))
+      + '<label>' + T('السداد كل', 'Repayment every') + '<select data-lf="freq">' + [[1, T('شهر', 'Month')], [3, T('3 شهور', 'Quarter')], [6, T('6 شهور', 'Half year')], [12, T('سنة', 'Year')]].map(o => '<option value="' + o[0] + '"' + (+D.freq === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>'
+      + num('feePct', T('رسوم إدارية % من القرض', 'Upfront fees %')) + num('feeFixed', T('رسوم ثابتة إضافية', 'Fixed fees'))
+      + '</div><h4>' + T('الفلوس رايحة فين؟ والإيراد جاي منين؟', 'Where does the money go? Where does revenue come from?') + '</h4>'
+      + '<div class="grid3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">'
+      + '<label>' + T('استخدام القرض', 'Use of proceeds') + '<select data-lf="use">'
+      + [['assets', T('أصول ومعدات ومشروع', 'Assets / equipment / project')], ['wc', T('رأس مال عامل ومخزون وسيولة', 'Working capital / inventory / liquidity')], ['refi', T('سداد التزامات وموردين', 'Pay suppliers / refinance')]].map(o => '<option value="' + o[0] + '"' + (D.use === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>'
+      + num('useAssetPct', T('نسبة اللي هيروح أصول % (الباقي سيولة)', '% into assets (rest liquidity)'))
+      + num('depYears', T('عمر إهلاك الأصول (سنوات)', 'Asset depreciation years'))
+      + num('extraRev', T('إيراد سنوي إضافي متوقع من القرض', 'Expected extra annual revenue'))
+      + num('marginPct', T('هامش مجمل الربح على الإيراد الإضافي %', 'Gross margin on extra revenue %'))
+      + num('extraFixed', T('مصروفات ثابتة إضافية سنويًا', 'Extra annual fixed costs'))
+      + num('taxPct', T('ضريبة/زكاة % على الربح الإضافي', 'Tax/zakat % on extra profit'))
+      + '</div><h4>' + T('أرقام شركتك الحالية (من غير القرض)', 'Your current numbers (without loan)') + '</h4>'
+      + '<div class="grid3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px">'
+      + num('bAssets', T('إجمالي الأصول', 'Total assets')) + num('bLiab', T('إجمالي الالتزامات', 'Total liabilities'))
+      + num('bEquity', T('حقوق الملكية', 'Equity')) + num('bCurrA', T('أصول متداولة', 'Current assets'))
+      + num('bCurrL', T('التزامات متداولة', 'Current liabilities')) + num('bRev', T('إيرادات سنوية', 'Annual revenue'))
+      + num('bExp', T('مصروفات سنوية', 'Annual expenses')) + num('bEbitda', T('تدفق تشغيلي سنوي قبل خدمة الدين (0 = يتحسب من الربح)', 'Operating cash flow before debt service (0 = from profit)'))
+      + '</div></div>';
+
+    const canPay = C.dscrTotal === null ? null : C.dscrTotal >= 1.25 ? 'ok' : C.dscrTotal >= 1 ? 'warn' : 'bad';
+    h += '<div class="kpis">'
+      + kpi(T('القسط', 'Installment'), fmt(L.installment)) + kpi(T('إجمالي الفوائد', 'Total interest'), fmt(L.totalInterest), 'bad')
+      + kpi(T('إجمالي اللي هتدفعه', 'Total repayment'), fmt(L.totalPay)) + kpi(T('صافي اللي هيوصلك بعد الرسوم', 'Net proceeds after fees'), fmt(L.netProceeds), 'ok')
+      + kpi(T('التكلفة الفعلية السنوية', 'Effective annual cost'), L.effectiveRate === null ? '-' : L.effectiveRate + '%')
+      + kpi(T('جزء متداول (أصل أول سنة)', 'Current portion (year-1 principal)'), fmt(L.currentPortion))
+      + kpi(T('جزء طويل الأجل', 'Non-current portion'), fmt(L.nonCurrent))
+      + kpi(T('خدمة الدين أول سنة', 'Year-1 debt service'), fmt(C.ds1))
+      + kpi('DSCR ' + T('تغطية خدمة الدين', 'debt service coverage'), C.dscrTotal === null ? '-' : r2(C.dscrTotal) + 'x', canPay || '')
+      + '</div>';
+
+    const useTxt = D.use === 'assets' ? T('أصول ومعدات/مشروع بمبلغ ' + fmt(C.assetUse) + ' وسيولة ورأس مال عامل ' + fmt(C.cashUse), 'assets ' + fmt(C.assetUse) + ' and liquidity ' + fmt(C.cashUse))
+      : D.use === 'wc' ? T('رأس مال عامل ومخزون وسيولة بمبلغ ' + fmt(C.cashUse), 'working capital ' + fmt(C.cashUse))
+      : T('سداد التزامات وموردين وسيولة بمبلغ ' + fmt(C.cashUse) + ' (راجع إن الالتزامات القديمة هتنقص فعلًا)', 'paying suppliers/refinancing ' + fmt(C.cashUse));
+    const verdict = C.dscrTotal === null ? T('دخّل مبلغ القرض والإيراد المتوقع عشان الحكم يظهر.', 'Enter loan and expected revenue for a verdict.')
+      : C.dscrTotal >= 1.25 && C.niAdd > 0 ? T('القرض قابل للسداد على افتراضاتك: التدفق التشغيلي بيغطي خدمة الدين ' + r2(C.dscrTotal) + ' مرة، والربح السنوي بيزيد ' + fmt(C.niAdd) + ' بعد الفوائد والإهلاك.', 'Repayable on your assumptions: coverage ' + r2(C.dscrTotal) + 'x and annual profit rises ' + fmt(C.niAdd) + '.')
+      : C.dscrTotal >= 1 ? T('القرض على الحافة: التغطية ' + r2(C.dscrTotal) + ' مرة بس، أي هبوط إيراد هيضغط السيولة. فكّر في مدة أطول أو مبلغ أقل أو فترة سماح.', 'Marginal: coverage only ' + r2(C.dscrTotal) + 'x. Consider longer term, smaller amount or grace.')
+      : T('خطر: التدفق التشغيلي مش بيغطي خدمة الدين (التغطية ' + r2(C.dscrTotal) + ' مرة). القرض بهذه الشروط هياكل السيولة، لازم إيراد أعلى أو مبلغ أقل أو مدة أطول.', 'Risky: operating cash flow does not cover debt service (' + r2(C.dscrTotal) + 'x).');
+    h += '<div class="card"><h3>' + T('الخلاصة ببساطة: رايح فين وجاي منين', 'Plain summary: where it goes, where it comes from') + '</h3><b>' + verdict + '</b><ul>'
+      + '<li>' + T('الفلوس جاية من البنك: قرض ' + fmt(D.amount) + ' بنسبة ' + D.rate + '% على ' + C.months + ' شهر (' + (L.termType === 'long' ? 'طويل الأجل' : 'قصير الأجل') + ')، رسومه ' + fmt(L.fees) + ' فاللي هيوصلك فعليًا ' + fmt(L.netProceeds) + '، وتكلفته الفعلية ' + (L.effectiveRate === null ? '-' : L.effectiveRate + '%') + ' سنويًا.', 'Money comes from the bank: ' + fmt(D.amount) + ' at ' + D.rate + '% over ' + C.months + ' months; net proceeds ' + fmt(L.netProceeds) + '.') + '</li>'
+      + '<li>' + T('الفلوس رايحة: ' + useTxt + '.', 'Money goes to: ' + useTxt + '.') + '</li>'
+      + '<li>' + T('الإيراد جاي من تشغيل الفلوس دي: إيراد إضافي متوقع ' + fmt(D.extraRev) + ' سنويًا بهامش ' + D.marginPct + '% يعني مجمل ربح ' + fmt(C.grossAdd) + '، وبعد مصروفات إضافية ' + fmt(D.extraFixed) + ' وإهلاك ' + fmt(C.dep) + ' وفوائد أول سنة ' + fmt(C.int1) + ' صافي الربح الإضافي ' + fmt(C.niAdd) + '.', 'Extra revenue ' + fmt(D.extraRev) + ' at ' + D.marginPct + '% margin; extra net profit ' + fmt(C.niAdd) + ' after costs, depreciation and interest.') + '</li>'
+      + '<li>' + T('السداد جاي من التدفق التشغيلي: خدمة الدين أول سنة ' + fmt(C.ds1) + ' (أصل ' + fmt(L.currentPortion) + ' + فوائد ' + fmt(C.int1) + ')، والتدفق المتاح ' + fmt(C.baseEbitda + C.opCashAdd) + ' فالتغطية DSCR = ' + (C.dscrTotal === null ? '-' : r2(C.dscrTotal) + ' مرة') + ' (المريح فوق 1.25).', 'Year-1 debt service ' + fmt(C.ds1) + '; DSCR ' + (C.dscrTotal === null ? '-' : r2(C.dscrTotal) + 'x') + '.') + '</li>'
+      + '<li>' + T('نقطة التعادل: لازم إيراد إضافي على الأقل ' + (C.beExtraRev === null ? '-' : fmt(C.beExtraRev)) + ' سنويًا عشان تغطي الفوائد والإهلاك والمصروفات الإضافية، وإيراد ' + (C.beRevForDs === null ? '-' : fmt(C.beRevForDs)) + ' بهذا الهامش عشان مجمل الربح لوحده يغطي خدمة الدين.', 'Break-even extra revenue ' + (C.beExtraRev === null ? '-' : fmt(C.beExtraRev)) + '.') + '</li>'
+      + '<li>' + T('الشكل النهائي: الأصول من ' + fmt(C.bs0.assets) + ' إلى ' + fmt(C.bs1.assets) + '، والالتزامات من ' + fmt(C.bs0.liab) + ' إلى ' + fmt(C.bs1.liab) + ' (منها قرض متداول ' + fmt(L.currentPortion) + ' وطويل الأجل ' + fmt(L.nonCurrent) + ')، وصافي الربح السنوي من ' + fmt(C.is0.ni) + ' إلى ' + fmt(C.is1.ni) + '.', 'Assets ' + fmt(C.bs0.assets) + ' → ' + fmt(C.bs1.assets) + '; liabilities ' + fmt(C.bs0.liab) + ' → ' + fmt(C.bs1.liab) + '; net profit ' + fmt(C.is0.ni) + ' → ' + fmt(C.is1.ni) + '.') + '</li>'
+      + '</ul></div>';
+
+    const tbl = (title, heads, rows) => '<div class="card"><h3>' + title + '</h3>' + H().tbl(heads, rows, { num: heads.map((x, i) => i).slice(1) }) + '</div>';
+    h += tbl(T('الميزانية مع القرض مقابل من غيره', 'Balance sheet with vs without loan'),
+      [T('البند', 'Item'), T('من غير قرض', 'Without'), T('بعد أخذ القرض', 'After drawdown'), T('نهاية السنة الأولى', 'End of year 1'), T('الفرق بعد الأخذ', 'Change')],
+      [[T('إجمالي الأصول', 'Total assets'), C.bs0.assets, C.bs1.assets, C.bsY1.assets, C.bs1.assets - C.bs0.assets],
+       [T('أصول متداولة', 'Current assets'), C.bs0.currA, C.bs1.currA, C.bsY1.currA, C.bs1.currA - C.bs0.currA],
+       [T('إجمالي الالتزامات', 'Total liabilities'), C.bs0.liab, C.bs1.liab, C.bsY1.liab, C.bs1.liab - C.bs0.liab],
+       [T('التزامات متداولة (فيها أصل القرض المستحق خلال سنة)', 'Current liabilities (incl. current loan portion)'), C.bs0.currL, C.bs1.currL, C.bsY1.currL, C.bs1.currL - C.bs0.currL],
+       [T('قرض طويل الأجل', 'Non-current loan'), 0, L.nonCurrent, Math.max(0, C.bal1 - (L.years[1] ? L.years[1].principal : C.bal1)), L.nonCurrent],
+       [T('حقوق الملكية', 'Equity'), C.bs0.equity, C.bs1.equity, C.bsY1.equity, C.bs1.equity - C.bs0.equity]].map(r => [r[0]].concat(r.slice(1).map(x => r2(x)))));
+    h += tbl(T('قائمة الدخل مع القرض مقابل من غيره (سنة أولى)', 'Income statement with vs without loan (year 1)'),
+      [T('البند', 'Item'), T('من غير قرض', 'Without'), T('مع القرض', 'With loan'), T('الفرق', 'Change')],
+      [[T('الإيرادات', 'Revenue'), C.is0.rev, C.is1.rev], [T('المصروفات (فيها فوائد وإهلاك إضافي)', 'Expenses (incl. interest & extra depreciation)'), C.is0.exp, C.is1.exp],
+       [T('صافي الربح', 'Net profit'), C.is0.ni, C.is1.ni], [T('هامش صافي الربح %', 'Net margin %'), C.is0.rev ? r2(C.is0.ni / C.is0.rev * 100) : '-', C.is1.rev ? r2(C.is1.ni / C.is1.rev * 100) : '-']]
+        .map(r => [r[0], typeof r[1] === 'number' ? r2(r[1]) : r[1], typeof r[2] === 'number' ? r2(r[2]) : r[2], (typeof r[1] === 'number' && typeof r[2] === 'number') ? r2(r[2] - r[1]) : '-']));
+    const rat = (bs, is) => [ratio(bs.currA, bs.currL), pct(bs.liab, bs.assets), ratio(bs.liab, bs.equity), pct(is.ni, bs.assets), pct(is.ni, bs.equity)];
+    const r0 = rat(C.bs0, C.is0), r1 = rat(C.bs1, C.is1);
+    h += tbl(T('التحليل المالي مع القرض مقابل من غيره', 'Financial analysis with vs without loan'),
+      [T('النسبة', 'Ratio'), T('من غير قرض', 'Without'), T('مع القرض', 'With loan'), T('التفسير', 'Meaning')],
+      [[T('نسبة التداول (سيولة)', 'Current ratio'), r0[0], r1[0], T('أصول متداولة ÷ التزامات متداولة، المريح فوق 1.2', 'Current assets / current liabilities; comfortable >1.2')],
+       [T('الالتزامات ÷ الأصول', 'Liabilities / assets'), r0[1], r1[1], T('نسبة تمويل الأصول بالديون، كل ما تعلى المخاطرة تعلى', 'Share of assets funded by debt')],
+       [T('الديون ÷ حقوق الملكية', 'Debt / equity'), r0[2], r1[2], T('الرافعة المالية', 'Financial leverage')],
+       [T('العائد على الأصول ROA', 'ROA'), r0[3], r1[3], T('صافي الربح ÷ الأصول', 'Net profit / assets')],
+       [T('العائد على حقوق الملكية ROE', 'ROE'), r0[4], r1[4], T('صافي الربح ÷ حقوق الملكية، القرض بيرفعه لو العائد أعلى من الفائدة', 'Net profit / equity; leverage helps if return > interest')],
+       ['DSCR', '-', C.dscrTotal === null ? '-' : r2(C.dscrTotal) + 'x', T('التدفق التشغيلي ÷ خدمة الدين، المريح فوق 1.25', 'Operating cash flow / debt service; comfortable >1.25')],
+       [T('تغطية الفوائد', 'Interest coverage'), '-', C.int1 > 0 ? r2((C.baseEbitda + C.ebitdaAdd) / C.int1) + 'x' : '-', T('التدفق التشغيلي ÷ فوائد أول سنة', 'Operating cash flow / year-1 interest')]]);
+    // cash flow year 1
+    h += tbl(T('التدفق النقدي أول سنة مع القرض', 'Year-1 cash flow with loan'), [T('البند', 'Item'), T('المبلغ', 'Amount')],
+      [[T('قرض مستلم (صافي بعد الرسوم)', 'Loan received (net)'), L.netProceeds], [T('شراء أصول/مشروع', 'Assets/project purchase'), -C.assetUse],
+       [T('سيولة ورأس مال عامل متبقية', 'Liquidity / working capital retained'), C.cashUse],
+       [T('تدفق تشغيلي إضافي قبل خدمة الدين', 'Extra operating cash flow before debt service'), C.opCashAdd],
+       [T('أصل مسدد أول سنة', 'Principal repaid year 1'), -L.currentPortion], [T('فوائد مدفوعة أول سنة', 'Interest paid year 1'), -C.int1],
+       [T('صافي تغير النقدية من نشاط القرض أول سنة', 'Net cash change from loan activity year 1'), C.cashUse + C.cashChange ?? 0]].map(r => [r[0], r2(r[1])]));
+    // sensitivity
+    const sens = [];
+    [-2, 0, 2].forEach(dr => [-20, 0, 20].forEach(dv => {
+      const Lx = amortize({ amount: D.amount, rate: Math.max(0, D.rate + dr), months: C.months, grace: D.grace, feePct: D.feePct, feeFixed: D.feeFixed, freq: D.freq, start: D.start });
+      const revX = D.extraRev * (1 + dv / 100), ebX = revX * D.marginPct / 100 - D.extraFixed;
+      const niX = ebX - C.dep - Lx.firstYearInterest;
+      sens.push([T('فائدة ' + (D.rate + dr) + '% وإيراد ' + (dv >= 0 ? '+' : '') + dv + '%', 'Rate ' + (D.rate + dr) + '%, revenue ' + dv + '%'),
+        r2(niX - Math.max(0, niX) * D.taxPct / 100), Lx.firstYearDebtService ? r2((C.baseEbitda + ebX) / Lx.firstYearDebtService) + 'x' : '-']);
+    }));
+    h += tbl(T('حساسية: فائدة وإيراد', 'Sensitivity: rate and revenue'), [T('السيناريو', 'Scenario'), T('صافي ربح إضافي', 'Extra net profit'), 'DSCR'], sens);
+    // yearly + schedule
+    h += tbl(T('ملخص سنوي لخدمة الدين', 'Annual debt service summary'), [T('سنة القرض', 'Loan year'), T('إجمالي مدفوع', 'Paid'), T('أصل', 'Principal'), T('فوائد', 'Interest'), T('رصيد متبقي', 'Balance')],
+      L.years.map(y => [y.y, y.pay, y.principal, y.interest, y.balance]));
+    h += '<div class="card"><h3>' + T('جدول السداد بالتفصيل', 'Amortization schedule') + '</h3><div style="max-height:420px;overflow:auto">'
+      + H().tbl(['#', T('التاريخ', 'Date'), T('القسط', 'Payment'), T('أصل', 'Principal'), T('فوائد', 'Interest'), T('الرصيد', 'Balance')],
+        L.rows.map(r => [r.n + (r.grace ? ' (' + T('سماح', 'grace') + ')' : ''), r.date, r.pay, r.principal, r.interest, r.balance]), { num: [2, 3, 4, 5] })
+      + '</div><div style="margin-top:8px"><button class="btn" id="loan-x">' + T('تحميل Excel', 'Download Excel') + '</button> <button class="btn" id="loan-p">' + T('طباعة / PDF', 'Print / PDF') + '</button> '
+      + '<button class="btn" id="loan-feas">' + T('📐 شوف أثر التمويل في دراسة الجدوى', 'See financing in feasibility study') + '</button></div>'
+      + '<div class="hint">' + T('منهج: قسط ثابت، السماح فوائد فقط، الرسوم تُخصم من صافي المستلم وتُحمّل على حقوق الملكية عند الأخذ، أرقام السنة الأولى تقديرية على افتراضاتك. راجع عرض البنك الفعلي (APR والرسوم والتأمين) قبل التوقيع.', 'Method: fixed installment, interest-only grace, fees deducted from proceeds. Check the bank actual APR/fees/insurance before signing.') + '</div></div>';
+    return h;
+  }
+  function bind() {
+    document.querySelectorAll('[data-lf]').forEach(i => {
+      i.onchange = () => {
+        const k = i.dataset.lf;
+        if (k === 'term') { D.term = i.value; if (i.value === 'short' && D.years * 12 + D.monthsExtra > 12) { D.years = 1; D.monthsExtra = 0; } if (i.value === 'long' && D.years * 12 + D.monthsExtra <= 12) D.years = 5; }
+        else if (['use', 'start'].includes(k)) D[k] = i.value;
+        else { const v = +i.value; if (!isFinite(v) || v < 0) { H().toast(T('قيمة غير صالحة.', 'Invalid value.')); i.value = D[k]; return; } D[k] = v; if (k === 'years' || k === 'monthsExtra') D.term = (D.years * 12 + D.monthsExtra) <= 12 ? 'short' : 'long'; }
+        save(); const y = scrollY; window.__render(); scrollTo(0, y);
+      };
+    });
+    const lb = $('loan-load'); if (lb) lb.onclick = () => { if (loadBaseline()) { save(); window.__render(); H().toast(T('اتجابت أرقام شركتك من التقارير المحمّلة.', 'Loaded your company numbers.')); } else H().toast(T('مفيش بيانات محمّلة لسه: اسحب من البرنامج أو حمّل ملفات، أو دخّل الأرقام يدويًا.', 'No loaded data yet: pull/upload first, or enter manually.')); };
+    const fb = $('loan-feas'); if (fb) fb.onclick = () => { try { localStorage.setItem('rh-loan-feas', JSON.stringify({ rate: D.rate, years: Math.max(1, Math.round((D.years * 12 + D.monthsExtra) / 12)), grace: D.grace })); } catch (e) { } const b = document.querySelector('#tabs button[data-t="feas"]'); if (b) b.click(); else H().toast(T('افتح دراسة الجدوى من البحث أو كل التقارير.', 'Open feasibility from search.')); };
+    const x = $('loan-x'); if (x) x.onclick = () => { const C = calc(), L = C.L;
+      H().download([[T('القرض', 'Loan'), [[T('المبلغ', 'Amount'), D.amount], [T('النسبة %', 'Rate %'), D.rate], [T('المدة شهور', 'Months'), C.months], [T('القسط', 'Installment'), L.installment], [T('إجمالي فوائد', 'Total interest'), L.totalInterest], [T('صافي مستلم', 'Net proceeds'), L.netProceeds], ['DSCR', C.dscrTotal === null ? '' : r2(C.dscrTotal)]]],
+        [T('جدول السداد', 'Schedule'), [['#', T('التاريخ', 'Date'), T('القسط', 'Payment'), T('أصل', 'Principal'), T('فوائد', 'Interest'), T('الرصيد', 'Balance')]].concat(L.rows.map(r => [r.n, r.date, r.pay, r.principal, r.interest, r.balance]))],
+        [T('ميزانية مع/بدون', 'BS with/without'), [[T('البند', 'Item'), T('بدون', 'Without'), T('بعد الأخذ', 'After'), T('نهاية سنة 1', 'End Y1')],
+          [T('أصول', 'Assets'), C.bs0.assets, C.bs1.assets, C.bsY1.assets], [T('التزامات', 'Liabilities'), C.bs0.liab, C.bs1.liab, C.bsY1.liab], [T('حقوق ملكية', 'Equity'), C.bs0.equity, C.bs1.equity, C.bsY1.equity]]],
+        [T('قائمة دخل مع/بدون', 'IS with/without'), [[T('البند', 'Item'), T('بدون', 'Without'), T('مع القرض', 'With')],
+          [T('إيرادات', 'Revenue'), C.is0.rev, C.is1.rev], [T('مصروفات', 'Expenses'), C.is0.exp, C.is1.exp], [T('صافي ربح', 'Net profit'), C.is0.ni, C.is1.ni]]]], 'loan.xlsx'); };
+    const p = $('loan-p'); if (p) p.onclick = () => { const r = $('printroot'); const v0 = document.getElementById('view'), cl = v0.cloneNode(true), o0 = v0.querySelectorAll('input,select,textarea'), c0 = cl.querySelectorAll('input,select,textarea');
+      c0.forEach((el, i) => { const sp = document.createElement('span'); sp.textContent = o0[i] ? (o0[i].tagName === 'SELECT' ? (o0[i].selectedOptions[0] || {}).text || '' : o0[i].value) : ''; el.replaceWith(sp); });
+      cl.querySelectorAll('button').forEach(el => el.remove()); r.innerHTML = '<div class="rp">' + cl.innerHTML + (window.__RPFOOT ? window.__RPFOOT() : '') + '</div>';
+      document.body.classList.add('printing'); setTimeout(() => { window.print(); document.body.classList.remove('printing'); }, 100); };
+  }
+  window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
+  EXT.tabs.push(['loans', '🏦 القروض']); EXT.views.loans = view; EXT.binds.loans = bind;
+  window.__LOANCALC = calc;
+})();

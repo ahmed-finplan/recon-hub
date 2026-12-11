@@ -147,6 +147,7 @@
     ['imp', '📥 استيراد إكسيل عام', '📥 General Excel import'],
     ['invread', '🧾 قراءة الفواتير وتحليلها', '🧾 Invoice reader'],
     ['fs', '📐 دراسة جدوى', '📐 Feasibility study'],
+    ['loans', '🏦 القروض — أثر القرض على التقارير', '🏦 Loans — effect on reports'],
     ['#', 'الإعدادات', 'Settings'],
     ['div', '🏢 فصل الأنشطة (دعاية / تكييفات / مقاولات)', '🏢 Division split'],
     ['dep', '📉 جدول الإهلاك (إيضاح)', '📉 Depreciation schedule'],
