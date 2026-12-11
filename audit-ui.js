@@ -61,6 +61,8 @@
     if (/أصول ثابتة|سيار|معدات|أثاث|مباني|أراضي|fixed asset/i.test(n) && !/مصروف|إهلاك|شركة|مؤسسة|موسسة/.test(n)) return ['1', 'أصول ثابتة', 'متوسطة'];
     if (/مجمع\s+إهلاك|accumulated/i.test(n)) return ['1', 'أصول — مجمع إهلاك (حساب مقابل دائن)', 'عالية'];
     if (/ضريبة.*(مستحق|دائن)|مستحق|قروض|قرض|دائنون|payable|accrued|loan/i.test(n)) return ['2', 'التزامات', 'متوسطة'];
+    if (/مردودات|مرتجع|خصم مسموح|sales return/i.test(n)) return ['4', 'إيرادات — حساب مقابل مدين بطبيعته (مردودات/خصم)', 'عالية'];
+    if (/ضريبة.*(مدفوع|مدخلات|مشتريات)|vat.*(input|paid)/i.test(n)) return ['1', 'أصول — ضريبة قيمة مضافة مدفوعة/مدخلات (مدينة بطبيعتها)', 'عالية'];
     if (/إيراد|مبيعات|revenue|sales/i.test(n) && !/تكلفة/.test(n)) return ['4', 'إيرادات', 'عالية'];
     if (/مصروف|مصاريف|تكلفة|إهلاك|رواتب|أجور|expense|cost|depreciation/i.test(n)) return ['5', 'مصروفات', 'عالية'];
     return null;
@@ -95,7 +97,7 @@
         if (par && /^[1-6]\d+$/.test(a.code)) implicit.push({ a, par }); else orphans.push(a);
       }
       if (hasCoa && a.moves > 0 && list.some(b => b.code !== a.code && b.code.startsWith(a.code)))
-        push('دليل الحسابات', 'med', T('ترحيل على حساب أب له حسابات فرعية', 'Posting to parent account with children'), a.code + ' - ' + a.name, a.bal,
+        push('دليل الحسابات', 'low', T('ترحيل على حساب أب له حسابات فرعية', 'Posting to parent account with children'), a.code + ' - ' + a.name, a.bal,
           T('عليه ' + a.moves + ' سطر قيد وله حسابات فرعية تحته', 'Has postings and child accounts'), T('رحّل على الحساب الفرعي المناسب بس.', 'Post to child accounts only.'));
     });
     if (implicit.length) push('دليل الحسابات', 'low', T('حسابات أبها ضمني من الكود — مش غلطة', 'Accounts with implicit parent from code — not an error'),
@@ -123,13 +125,21 @@
     // duplicates: identical whole entries on same date (recurring monthly amounts on other dates are NOT flagged)
     const sig = es => es.map(l => [l.code, Math.round((l.dr || 0) * 100), Math.round((l.cr || 0) * 100)].join(':')).sort().join(',');
     const sigG = {}; Object.keys(byEnt).forEach(k => { const es = byEnt[k]; const key = es[0].date + '|' + sig(es); (sigG[key] = sigG[key] || []).push(es); });
+    const dupSmall = [];
     Object.values(sigG).filter(g => g.length > 1).forEach(g => {
       const amt = g[0].reduce((t, l) => t + (l.dr || 0), 0), srcs = [...new Set(g.flatMap(es => es.map(l => l.src)).filter(Boolean))];
-      push('تكرار محتمل', srcs.length === 1 ? 'high' : 'med', T('قيود متطابقة بالكامل في نفس التاريخ', 'Identical entries on same date'),
+      const sameSrc = srcs.length === 1 && g.every(es => es.some(l => l.src === srcs[0]));
+      if (!sameSrc && amt < 1000) { dupSmall.push({ g, amt }); return; }
+      push('تكرار محتمل', sameSrc ? 'high' : 'med', T('قيود متطابقة بالكامل في نفس التاريخ', 'Identical entries on same date'),
         g.map(entLab).join(' + '), amt * (g.length - 1),
-        T('نفس الحسابات والمبالغ سطر بسطر' + (srcs.length === 1 ? ' ونفس المرجع ' + srcs[0] : ''), 'Same accounts/amounts line by line'),
+        T('نفس الحسابات والمبالغ سطر بسطر' + (sameSrc ? ' ونفس المرجع ' + srcs[0] : ' بدون مرجع موحد — ممكن تكون عمليات متكررة مشروعة بنفس القيمة'), 'Same accounts/amounts line by line'),
         T('قارن المستند الأصلي؛ لو عملية واحدة احذف المكرر.', 'Compare source document; delete the duplicate if one transaction.'), entNos(...g));
     });
+    if (dupSmall.length) push('تكرار محتمل', 'low', T('قيود صغيرة متطابقة في نفس التاريخ — غالبًا متكررة مشروعة', 'Small identical same-date entries — usually legitimate repeats'),
+      dupSmall.length + T(' مجموعة، مثال: ', ' groups, e.g. ') + dupSmall.slice(0, 4).map(x => x.g.map(entLab).join(' + ') + ' (' + fmt(x.amt) + ')').join('، '),
+      dupSmall.reduce((t, x) => t + x.amt * (x.g.length - 1), 0),
+      T('مبالغ صغيرة متطابقة بدون نفس المرجع، زي رسوم بنكية أو دفعات متكررة بنفس القيمة في نفس اليوم. مش دليل تكرار لوحدها.', 'Small identical amounts without shared reference, e.g. bank fees.'),
+      T('راجع عينة واحدة بس لو شاكك؛ الباقي سيبه.', 'Spot-check one sample only.'), entNos(...dupSmall.slice(0, 10).flatMap(x => x.g)));
     // unbalanced + missing description + closing/opening duplication
     const closeOpen = [];
     Object.values(byEnt).forEach(es => {
@@ -161,20 +171,31 @@
       T('كلمة جاري كاملة بدون شريك', 'Whole word jari without partner'), T('راجع دليل الحسابات: هل هو جاري شريك فعلًا؟', 'Check chart of accounts.')));
     // custody / prepaid / accrued / overdue from follow-up engine
     try { const F = window.__FU && window.__FU.data(); if (F) {
-      (F.rows || []).filter(x => x.bad).forEach(x => push(x.type, 'med', x.type + ': ' + x.st, x.acct, x.bal, x.nt, T('سوِّ العهدة / حمّل المقدم / راجع المستحق.', 'Settle custody / amortise prepaid / review accrual.')));
-      (F.sup || []).filter(x => x.odA > 0.005).forEach(x => push('مورد متأخر', 'med', T('مورد متأخر عن فترة السداد', 'Supplier overdue'), x.k, x.odA, x.nt, T('جدول السداد أو اتفق مع المورد.', 'Schedule payment or agree with supplier.')));
-      (F.cli || []).filter(x => x.odA > 0.005).forEach(x => push('عميل متأخر', 'med', T('عميل متأخر عن السداد', 'Customer overdue'), x.k, x.odA, x.nt, T('تابع التحصيل وراجع المخصص.', 'Chase collection and review provision.')));
+      const fuG = {}; (F.rows || []).filter(x => x.bad).forEach(x => (fuG[x.type] = fuG[x.type] || []).push(x));
+      Object.keys(fuG).forEach(t => { const g = fuG[t].slice().sort((a, b) => Math.abs(b.bal) - Math.abs(a.bal));
+        push(t, 'med', t + ': ' + g.length + T(' حساب يحتاج متابعة', ' accounts to follow up'),
+          g.slice(0, 5).map(x => x.acct + ' (' + fmt(Math.abs(x.bal)) + ')').join('، ') + (g.length > 5 ? ' +' + (g.length - 5) : ''),
+          g.reduce((a, x) => a + Math.abs(x.bal), 0), g[0].nt, T('سوِّ العهدة / حمّل المقدم / راجع المستحق، الأكبر أولًا.', 'Settle largest first.')); });
+      [['مورد متأخر', F.sup, T('جدول السداد أو اتفق مع المورد، الأكبر أولًا.', 'Schedule payment, largest first.')],
+       ['عميل متأخر', F.cli, T('تابع التحصيل وراجع المخصص، الأكبر أولًا.', 'Chase collection, largest first.')]].forEach(([t, arr, act]) => {
+        const g = (arr || []).filter(x => x.odA > 0.005).sort((a, b) => b.odA - a.odA); if (!g.length) return;
+        push(t, 'med', t + ': ' + g.length + T(' حساب', ' accounts'),
+          g.slice(0, 5).map(x => x.k + ' (' + fmt(x.odA) + ')').join('، ') + (g.length > 5 ? ' +' + (g.length - 5) : ''),
+          g.reduce((a, x) => a + x.odA, 0), g[0].nt, act); });
     } } catch (e) { }
     // VAT ratio per entry (Saudi 15%; inclusive-price ratio 15/115 also accepted)
+    const vatBad = [];
     Object.values(byEnt).forEach(es => {
       const vat = es.filter(l => /ضريب|vat/i.test(l.acct || '')).reduce((t, l) => t + Math.abs(net(l)), 0); if (vat <= 0) return;
       const base = es.filter(l => /^4/.test(l.code)).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0) || es.filter(l => /^[56]/.test(l.code)).reduce((t, l) => t + net(l), 0);
       if (base <= 100) return; const ratio = vat / base;
-      if (Math.abs(ratio - 0.15) > 0.02 && Math.abs(ratio - 15 / 115) > 0.02)
-        push('ضريبة قيمة مضافة', 'med', T('نسبة ضريبة غير معتادة', 'Unusual VAT ratio'), entLab(es), vat,
-          T('الضريبة ' + fmt(vat) + ' على أساس ' + fmt(base) + ' = ' + (ratio * 100).toFixed(1) + '% بدل 15%', 'VAT ratio differs from 15%'),
-          T('راجع الفاتورة الضريبية وصحح قبل الإقرار.', 'Check tax invoice before filing.'), entNos(es));
+      if (Math.abs(ratio - 0.15) > 0.02 && Math.abs(ratio - 15 / 115) > 0.02) vatBad.push({ es, vat, base, ratio });
     });
+    if (vatBad.length) push('ضريبة قيمة مضافة', 'med', T('نسبة ضريبة غير معتادة في ' + vatBad.length + ' قيد', 'Unusual VAT ratio in entries'),
+      vatBad.slice(0, 5).map(x => entLab(x.es) + ' ' + (x.ratio * 100).toFixed(1) + '%').join('، ') + (vatBad.length > 5 ? ' +' + (vatBad.length - 5) : ''),
+      vatBad.reduce((t, x) => t + x.vat, 0),
+      T('الضريبة مش 15% من الأساس الخاضع. ممكن يكون في جزء معفي/صفري أو خصم أو أساس القيد مخلوط، فمش غلطة مؤكدة.', 'VAT not 15% of base; may include exempt/zero-rated parts.'),
+      T('راجع الفواتير الضريبية دي وصحح قبل الإقرار لو النسبة غلط فعلًا.', 'Check these tax invoices before filing.'), entNos(...vatBad.slice(0, 20).map(x => x.es)));
     // missing cost center (only when the ledger actually uses cost centers) / description / attachment
     const usesCC = L.some(l => l.cc), noCC = L.filter(l => /^[56]/.test(l.code) && !l.cc && net(l) > 0);
     if (usesCC && noCC.length) push('مركز تكلفة ناقص', 'low', T('مصروفات بدون مركز تكلفة', 'Expenses without cost center'),
@@ -187,25 +208,41 @@
     try { const A = window.__ATTCHK && window.__ATTCHK(D); if (A && A.mode !== 'none' && A.rows.length) push('مرفق ناقص', 'low', T('قيود بلا مرفقات', 'Entries without attachments'),
       A.rows.length + T(' قيد', ' entries'), A.rows.reduce((t, r) => t + (r.amt || 0), 0), T('من عمود المرفقات/قائمة القيود المرفقة', 'From attachments column/list'), T('ارفع المستندات المؤيدة أو وثّق سبب عدم وجودها.', 'Attach supporting documents.')); } catch (e) { }
     // large round amounts (operating expenses only; assets/partners/closing excluded)
-    L.filter(l => /^[56]/.test(l.code) && net(l) >= 50000 && Math.abs(net(l) % 10000) < 0.01 && !/إقفال|افتتاحي/.test(String(l.es || '') + String(l.ds || '')))
-      .slice(0, 20).forEach(l => push('مبلغ كبير دائري', 'low', T('مبلغ مصروف كبير دائري', 'Large round expense amount'), entLab([l]) + ' | ' + l.code + ' - ' + l.acct, net(l),
-        T('المبلغ ' + fmt(net(l)) + ' بالضبط', 'Exact round amount'), T('اطلب المستند والتفصيل.', 'Request document and breakdown.')));
+    const roundL = L.filter(l => /^[56]/.test(l.code) && net(l) >= 50000 && Math.abs(net(l) % 10000) < 0.01 && !/إقفال|افتتاحي/.test(String(l.es || '') + String(l.ds || '')));
+    if (roundL.length) push('مبلغ كبير دائري', 'low', T('مبالغ مصروفات كبيرة دائرية: ' + roundL.length + ' سطر', 'Large round expense amounts'),
+      roundL.slice(0, 5).map(l => entLab([l]) + ' | ' + l.acct + ' ' + fmt(net(l))).join('، ') + (roundL.length > 5 ? ' +' + (roundL.length - 5) : ''),
+      roundL.reduce((t, l) => t + net(l), 0), T('مبالغ بالضبط على عشرات الآلاف، ممكن تكون عقود/إيجارات مشروعة.', 'Exact round amounts; may be legitimate contracts/rent.'),
+      T('اطلب مستند أكبرها بس وتأكد من التفصيل.', 'Request document for the largest only.'), entNos(roundL.slice(0, 20)));
     // negative balances by account nature (cumulative incl. pre-period)
-    const bal = {}; [...(D.opnAll || []), ...L].forEach(l => { const k = l.code + ' - ' + l.acct; bal[k] = bal[k] || { code: String(l.code || ''), acct: l.acct, v: 0 }; bal[k].v += net(l); });
+    const bal = {}; [...(D.opnAll || []), ...L].forEach(l => { const k = l.code + ' - ' + l.acct; bal[k] = bal[k] || { code: String(l.code || ''), acct: l.acct, v: 0, lines: [] }; bal[k].v += net(l); bal[k].lines.push(l); });
+    const balEntries = o => [...new Set(o.lines.slice().sort((a, b) => Math.abs(net(b)) - Math.abs(net(a))).slice(0, 8).map(l => l.no || ('سطر ' + l.row)))];
+    const negSoft = [];
     Object.values(bal).forEach(o => {
-      if (/مجمع|accumulated/i.test(o.acct) || /شريك|عهد/.test(o.acct)) return;
+      if (/مجمع|accumulated|مردودات|مرتجع|خصم مسموح|ضريبة.*(مدفوع|مدخلات|مشتريات)/i.test(o.acct) || /شريك|عهد/.test(o.acct)) return; // natural contra: مردودات مبيعات مدينة، ضريبة مدفوعة مدينة
       const debitNature = /^[156]/.test(o.code), creditNature = /^[234]/.test(o.code);
-      if ((debitNature && o.v < -0.01) || (creditNature && o.v > 0.01))
-        push('رصيد سالب', 'med', T('رصيد عكس طبيعة الحساب', 'Balance against account nature'), o.code + ' - ' + o.acct, o.v,
-          T('الرصيد ' + fmt(o.v) + (debitNature ? ' دائن وحسابه مدين بطبيعته' : ' مدين وحسابه دائن بطبيعته'), 'Balance sign against nature'),
-          T('راجع القيود العكسية أو إعادة التصنيف.', 'Review reversals or reclassification.'));
+      if (!((debitNature && o.v < -0.01) || (creditNature && o.v > 0.01))) return;
+      const hard = /بنك|مصرف|نقد|صندوق|خزين|مخزون|bank|cash|inventory/i.test(o.acct) || /^120[12]/.test(o.code);
+      if (hard) push('رصيد سالب', 'med', T('رصيد عكس طبيعة الحساب', 'Balance against account nature'), o.code + ' - ' + o.acct, o.v,
+        T('الرصيد ' + fmt(o.v) + (debitNature ? ' دائن وحسابه مدين بطبيعته — نقدية/مخزون بالسالب مش طبيعي' : ' مدين وحسابه دائن بطبيعته'), 'Balance sign against nature'),
+        T('راجع القيود العكسية أو إعادة التصنيف. أرقام القيود المكونة للرصيد (الأكبر أولًا) في عمود رقم القيد.', 'Review reversals; composing entries listed.'), balEntries(o));
+      else negSoft.push(o);
     });
+    if (negSoft.length) push('رصيد سالب', 'low', T('أرصدة عكس الطبيعة — غالبًا دفعات مقدمة مشروعة: ' + negSoft.length + ' حساب', 'Against-nature balances — usually legitimate advances'),
+      negSoft.slice().sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).slice(0, 5).map(o => o.code + ' - ' + o.acct + ' (' + fmt(o.v) + ')').join('، ') + (negSoft.length > 5 ? ' +' + (negSoft.length - 5) : ''),
+      negSoft.reduce((t, o) => t + Math.abs(o.v), 0),
+      T('مورد مدين يعني دفعة مقدمة للمورد، وعميل دائن يعني دفعة مقدمة من العميل، ومصروف دائن يعني عكس/تسوية. دي حالات مشروعة غالبًا ومش غلطة لوحدها.', 'Supplier debit = advance paid; customer credit = advance received.'),
+      T('راجع أكبرها بس وتأكد إنها دفعة مقدمة فعلًا وهتتقفل بفاتورة. أرقام قيود أكبر الحسابات في عمود رقم القيد.', 'Check the largest only.'), [...new Set(negSoft.slice().sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).slice(0, 5).flatMap(balEntries))]);
     // tiny amounts
     const tiny = L.filter(l => { const a = Math.max(l.dr || 0, l.cr || 0); return a > 0 && a < 0.005; });
     if (tiny.length) push('مبالغ صغيرة', 'low', T('سطور بمبالغ أصغر من دقة العرض', 'Sub-cent lines'), tiny.length + T(' سطر', ' lines'),
       tiny.reduce((t, l) => t + Math.max(l.dr || 0, l.cr || 0), 0), T('تتقرب لصفر في العرض ومحفوظة في الحساب', 'Rounds to zero on display, kept in totals'),
       T('راجع مصدرها وتقريب النظام المصدر.', 'Check source rounding.'));
     try { chartNotes(D, push); } catch (e) { }
+    // every note shows entry number(s): fill from composing lines of the account code in detail
+    out.forEach(n => { if (n.entries && n.entries.length) return;
+      const codes = [...String(n.detail || '').matchAll(/\b\d{3,}\b/g)].map(m => m[0]);
+      const lines = L.filter(l => codes.includes(String(l.code || ''))).sort((a, b) => Math.abs(net(b)) - Math.abs(net(a)));
+      n.entries = [...new Set(lines.slice(0, 8).map(l => l.no || ('سطر ' + l.row)))]; });
     out.sort((a, b) => SEV[b.sev][2] - SEV[a.sev][2] || b.amt - a.amt);
     return out;
   }
