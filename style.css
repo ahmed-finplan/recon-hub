@@ -159,3 +159,15 @@ body.menu-open #ai-keybar{padding-inline-start:266px!important}@media(max-width:
 .ct-mode-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
 .ct-mode-tabs button{padding:8px 16px;border-radius:9px;border:2px solid #b9c4da;background:#fff;cursor:pointer;font:inherit;font-weight:700;color:#334561}
 .ct-mode-tabs button.on{background:#14285a;color:#fff;border-color:#14285a}
+
+/* Audit tables: reviewer note fully visible, wrap, scroll sideways, sticky entry no. */
+.audit-scroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
+table.audit-tbl{min-width:980px;width:100%}
+table.audit-tbl th,table.audit-tbl td{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;max-width:none;vertical-align:top;overflow-wrap:break-word;line-height:1.7}
+table.audit-tbl th:last-child,table.audit-tbl td:last-child{min-width:270px;max-width:390px}
+table.dup-tbl td:nth-child(1),table.dup-tbl th:nth-child(1){min-width:110px;font-weight:700}
+table.dup-tbl td:nth-child(3){min-width:170px}table.dup-tbl td:nth-child(4){min-width:190px}
+table.audit-tbl th:first-child,table.audit-tbl td:first-child{position:sticky;inset-inline-start:0;z-index:2;background:#fff;box-shadow:2px 0 4px rgba(20,40,90,.10)}
+table.audit-tbl thead th:first-child{background:#14285a;z-index:3}
+@media(max-width:700px){table.audit-tbl{min-width:900px}table.audit-tbl th:last-child,table.audit-tbl td:last-child{min-width:240px}}
+@media print{table.audit-tbl{min-width:0}table.audit-tbl th:first-child,table.audit-tbl td:first-child{position:static;box-shadow:none}}

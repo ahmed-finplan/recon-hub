@@ -9,18 +9,18 @@
   const r2 = v => Math.round((+v || 0) * 100) / 100, net = l => (l.dr || 0) - (l.cr || 0);
   const SEV = { high: ['عالية', '#c2185b', 3], med: ['متوسطة', '#ff7f0e', 2], low: ['منخفضة', '#7f7f7f', 1] };
   const EXAMPLES = [
-    ['تكرار محتمل', 'نفس فاتورة المورد 792 بمبلغ 92,377.50 اتسجلت في قيدين بنفس التاريخ والمرجع.', 'قارن المستند الأصلي؛ لو عملية واحدة احذف القيد المكرر وسيب واحد بس.'],
-    ['قيد غير متوازن', 'قيد مدينه 10,000 ودائنه 9,500 بفرق 500.', 'راجع سطور القيد والمستند؛ الفرق لازم يتصحح قبل إقفال الفترة.'],
-    ['حساب غير مصنف', 'سطر بكود يبدأ بـ9 أو بدون كود، فمش داخل أصول/التزامات/دخل.', 'صحح كود الحساب في دليل الحسابات (1 أصول، 2 التزامات، 3 ملكية، 4 إيراد، 5/6 مصروف).'],
-    ['أصل مسجل كمصروف / إهلاك', 'شراء سيارة 155,575.65 اتسجل مصروف، أو أصل ثابت بدون قيد إهلاك.', 'انقل الشراء للأصول الثابتة وسجّل الإهلاك على عمره؛ الرواتب والأجور والتكلفة مش أصول.'],
-    ['جاري شريك', 'جاري شريك رصيده مدين 14,000,000 رأس مال غير مسدد.', 'اتفق على سداد أو إعادة تصنيف موثقة؛ راجع قيود التوزيعات والمصروفات اللي دفعها الشريك.'],
-    ['عهدة / مقدم / مستحق', 'عهدة بدون تسوية من 90 يوم، أو تأمين مقدم لم يُحمّل، أو مستحق قديم بدون حركة.', 'اطلب كشف تسوية، وحمّل المقدم على فترته، واعكس أو سدّد المستحق لو لم يعد التزامًا.'],
-    ['عميل / مورد متأخر', 'عميل عليه فاتورة عدّت مدة السداد 60 يوم بدون تحصيل.', 'تابع التحصيل أو السداد، وراجع مخصص ديون مشكوك فيها للعملاء القدام.'],
-    ['ضريبة قيمة مضافة', 'فاتورة إيراد 10,000 وضريبتها 1,000 (10%) بدل 1,500 (15%).', 'راجع نسبة الضريبة والفاتورة الضريبية؛ صحح القيد قبل الإقرار.'],
-    ['مركز تكلفة / بيان / مرفق ناقص', 'مصروف مشروع بدون مركز تكلفة أو بيان أو مرفق.', 'أضف مركز التكلفة والبيان والمرفق عشان ربحية المشروع والمراجعة تبقى مظبوطة.'],
-    ['مبلغ كبير دائري', 'مصروف 100,000 بالضبط بدون تفصيل.', 'اطلب المستند والتفصيل؛ المبالغ الدائرية الكبيرة محتاجة دليل أقوى.'],
-    ['إقفال / افتتاحي مكرر', 'قيد إقفال 653,704.55 ورصيد افتتاحي بنفس المبلغ في اليوم اللي بعده.', 'تأكد إن الافتتاحي مش مكرر فوق الإقفال؛ الحركة الحقيقية لازم تنفصل عن الترحيل.'],
-    ['دليل الحسابات', 'حساب «عملاء» بكود 2211001 تحت الموردين، أو كود مكرر باسمين مختلفين.', 'انقل الحساب للمجموعة الصحيحة بالكود المقترح، واعمل قيد تصحيح بالرصيد لو الحساب عليه حركة.'],
+    ['تكرار محتمل', 'نفس فاتورة المورد 792 بمبلغ 92,377.50 اتسجلت في قيدين بنفس التاريخ والمرجع.', 'قارن المستند الأصلي؛ لو عملية واحدة احذف القيد المكرر وسيب واحد بس.', '1042'],
+    ['قيد غير متوازن', 'قيد مدينه 10,000 ودائنه 9,500 بفرق 500.', 'راجع سطور القيد والمستند؛ الفرق لازم يتصحح قبل إقفال الفترة.', '1043'],
+    ['حساب غير مصنف', 'سطر بكود يبدأ بـ9 أو بدون كود، فمش داخل أصول/التزامات/دخل.', 'صحح كود الحساب في دليل الحسابات (1 أصول، 2 التزامات، 3 ملكية، 4 إيراد، 5/6 مصروف).', '— (حساب)'],
+    ['أصل مسجل كمصروف / إهلاك', 'شراء سيارة 155,575.65 اتسجل مصروف، أو أصل ثابت بدون قيد إهلاك.', 'انقل الشراء للأصول الثابتة وسجّل الإهلاك على عمره؛ الرواتب والأجور والتكلفة مش أصول.', '1051'],
+    ['جاري شريك', 'جاري شريك رصيده مدين 14,000,000 رأس مال غير مسدد.', 'اتفق على سداد أو إعادة تصنيف موثقة؛ راجع قيود التوزيعات والمصروفات اللي دفعها الشريك.', '1'],
+    ['عهدة / مقدم / مستحق', 'عهدة بدون تسوية من 90 يوم، أو تأمين مقدم لم يُحمّل، أو مستحق قديم بدون حركة.', 'اطلب كشف تسوية، وحمّل المقدم على فترته، واعكس أو سدّد المستحق لو لم يعد التزامًا.', '1060'],
+    ['عميل / مورد متأخر', 'عميل عليه فاتورة عدّت مدة السداد 60 يوم بدون تحصيل.', 'تابع التحصيل أو السداد، وراجع مخصص ديون مشكوك فيها للعملاء القدام.', '1075'],
+    ['ضريبة قيمة مضافة', 'فاتورة إيراد 10,000 وضريبتها 1,000 (10%) بدل 1,500 (15%).', 'راجع نسبة الضريبة والفاتورة الضريبية؛ صحح القيد قبل الإقرار.', '1080'],
+    ['مركز تكلفة / بيان / مرفق ناقص', 'مصروف مشروع بدون مركز تكلفة أو بيان أو مرفق.', 'أضف مركز التكلفة والبيان والمرفق عشان ربحية المشروع والمراجعة تبقى مظبوطة.', '1090'],
+    ['مبلغ كبير دائري', 'مصروف 100,000 بالضبط بدون تفصيل.', 'اطلب المستند والتفصيل؛ المبالغ الدائرية الكبيرة محتاجة دليل أقوى.', '1100'],
+    ['إقفال / افتتاحي مكرر', 'قيد إقفال 653,704.55 ورصيد افتتاحي بنفس المبلغ في اليوم اللي بعده.', 'تأكد إن الافتتاحي مش مكرر فوق الإقفال؛ الحركة الحقيقية لازم تنفصل عن الترحيل.', '303 / 304'],
+    ['دليل الحسابات', 'حساب «عملاء» بكود 2211001 تحت الموردين، أو كود مكرر باسمين مختلفين.', 'انقل الحساب للمجموعة الصحيحة بالكود المقترح، واعمل قيد تصحيح بالرصيد لو الحساب عليه حركة.', '— (حساب)'],
     ['رصيد سالب / مبلغ صغير', 'بنك رصيده دائن، أو سطور بمبالغ أصغر من هللة بتتقرب لصفر.', 'راجع إشارة الرصيد والقيود العكسية، والمبالغ الصغيرة راجع مصدرها وتقريبها.']
   ];
   const MKEY = 'rh_audit_manual_v1';
@@ -96,9 +96,10 @@
   }
   function auditNotes(D) {
     const L = (D && D.L) || [], out = [];
-    const push = (type, sev, title, detail, amt, evidence, action) => out.push({ type, sev, title, detail, amt: r2(Math.abs(amt || 0)), evidence: evidence || '', action: action || '' });
+    const push = (type, sev, title, detail, amt, evidence, action, entries) => out.push({ type, sev, title, detail, amt: r2(Math.abs(amt || 0)), evidence: evidence || '', action: action || '', entries: [...new Set((entries || []).map(x => String(x == null ? '' : x).trim()).filter(Boolean))] });
     const byEnt = {}; L.forEach(l => { const k = l.ek || l.no || ('r' + l.row); (byEnt[k] = byEnt[k] || []).push(l); });
     const entLab = es => T('قيد ', 'Entry ') + (es[0].no || ('سطر ' + es[0].row)) + ' | ' + es[0].date;
+    const entNos = (...groups) => groups.flatMap(es => es.map(l => l.no || ('سطر ' + l.row)));
     // duplicates: identical whole entries on same date (recurring monthly amounts on other dates are NOT flagged)
     const sig = es => es.map(l => [l.code, Math.round((l.dr || 0) * 100), Math.round((l.cr || 0) * 100)].join(':')).sort().join(',');
     const sigG = {}; Object.keys(byEnt).forEach(k => { const es = byEnt[k]; const key = es[0].date + '|' + sig(es); (sigG[key] = sigG[key] || []).push(es); });
@@ -107,14 +108,14 @@
       push('تكرار محتمل', srcs.length === 1 ? 'high' : 'med', T('قيود متطابقة بالكامل في نفس التاريخ', 'Identical entries on same date'),
         g.map(entLab).join(' + '), amt * (g.length - 1),
         T('نفس الحسابات والمبالغ سطر بسطر' + (srcs.length === 1 ? ' ونفس المرجع ' + srcs[0] : ''), 'Same accounts/amounts line by line'),
-        T('قارن المستند الأصلي؛ لو عملية واحدة احذف المكرر.', 'Compare source document; delete the duplicate if one transaction.'));
+        T('قارن المستند الأصلي؛ لو عملية واحدة احذف المكرر.', 'Compare source document; delete the duplicate if one transaction.'), entNos(...g));
     });
     // unbalanced + missing description + closing/opening duplication
     const closeOpen = [];
     Object.values(byEnt).forEach(es => {
       const dr = es.reduce((t, l) => t + (l.dr || 0), 0), cr = es.reduce((t, l) => t + (l.cr || 0), 0);
       if (Math.abs(dr - cr) > 0.01) push('قيد غير متوازن', 'high', T('قيد غير متوازن', 'Unbalanced entry'), entLab(es), dr - cr,
-        T('مدين ' + fmt(dr) + ' مقابل دائن ' + fmt(cr), 'Debit vs credit differ'), T('صحح سطور القيد قبل الإقفال.', 'Fix entry lines before closing.'));
+        T('مدين ' + fmt(dr) + ' مقابل دائن ' + fmt(cr), 'Debit vs credit differ'), T('صحح سطور القيد قبل الإقفال.', 'Fix entry lines before closing.'), entNos(es));
       const txt = es.map(l => String(l.es || '') + ' ' + String(l.ds || '')).join(' ');
       if (/قيد\s+(ال)?إقفال|إقفال\s+(السنة|نهاية)|الرصيد الافتتاحي|قيد افتتاحي/i.test(txt)) closeOpen.push({ es, amt: r2(dr), txt });
     });
@@ -123,7 +124,7 @@
       if (a.amt > 0 && Math.abs(a.amt - b.amt) < 0.01 && /إقفال/.test(a.txt + b.txt) && /افتتاحي/.test(a.txt + b.txt))
         push('إقفال / افتتاحي مكرر', 'med', T('إقفال ورصيد افتتاحي بنفس المبلغ', 'Closing and opening with same amount'),
           entLab(a.es) + ' + ' + entLab(b.es), a.amt, T('نفس المبلغ ' + fmt(a.amt) + ' في قيدي إقفال وافتتاحي', 'Same amount in closing/opening entries'),
-          T('تأكد إن الافتتاحي مش مكرر فوق الإقفال في الحركة.', 'Ensure opening is not double-counted over closing.'));
+          T('تأكد إن الافتتاحي مش مكرر فوق الإقفال في الحركة.', 'Ensure opening is not double-counted over closing.'), entNos(a.es, b.es));
     }
     // unclassified
     const uncl = {}; L.filter(l => !/^[1-6]/.test(String(l.code || ''))).forEach(l => { const k = (l.code || 'بدون كود') + ' - ' + l.acct; uncl[k] = (uncl[k] || 0) + Math.abs(net(l)); });
@@ -152,17 +153,17 @@
       if (Math.abs(ratio - 0.15) > 0.02 && Math.abs(ratio - 15 / 115) > 0.02)
         push('ضريبة قيمة مضافة', 'med', T('نسبة ضريبة غير معتادة', 'Unusual VAT ratio'), entLab(es), vat,
           T('الضريبة ' + fmt(vat) + ' على أساس ' + fmt(base) + ' = ' + (ratio * 100).toFixed(1) + '% بدل 15%', 'VAT ratio differs from 15%'),
-          T('راجع الفاتورة الضريبية وصحح قبل الإقرار.', 'Check tax invoice before filing.'));
+          T('راجع الفاتورة الضريبية وصحح قبل الإقرار.', 'Check tax invoice before filing.'), entNos(es));
     });
     // missing cost center (only when the ledger actually uses cost centers) / description / attachment
     const usesCC = L.some(l => l.cc), noCC = L.filter(l => /^[56]/.test(l.code) && !l.cc && net(l) > 0);
     if (usesCC && noCC.length) push('مركز تكلفة ناقص', 'low', T('مصروفات بدون مركز تكلفة', 'Expenses without cost center'),
       noCC.length + T(' سطر', ' lines'), noCC.reduce((t, l) => t + net(l), 0),
       T('أكبرها: ' + noCC.slice().sort((a, b) => net(b) - net(a)).slice(0, 3).map(l => l.acct + ' ' + fmt(net(l))).join('، '), 'Largest listed'),
-      T('أضف مركز التكلفة أو اربط العميل/العقد بالمركز.', 'Add cost center or link client/contract.'));
+      T('أضف مركز التكلفة أو اربط العميل/العقد بالمركز.', 'Add cost center or link client/contract.'), entNos(noCC.slice(0,20)));
     const noDs = Object.values(byEnt).filter(es => !es.some(l => String(l.ds || '').trim() || String(l.es || '').trim()));
     if (noDs.length) push('بيان ناقص', 'low', T('قيود بدون بيان', 'Entries without narration'), noDs.length + T(' قيد: ', ' entries: ') + noDs.slice(0, 5).map(entLab).join('، '),
-      noDs.reduce((t, es) => t + es.reduce((a, l) => a + (l.dr || 0), 0), 0), T('لا بيان على أي سطر', 'No narration on any line'), T('أضف بيانًا يشرح العملية ومستندها.', 'Add narration explaining transaction.'));
+      noDs.reduce((t, es) => t + es.reduce((a, l) => a + (l.dr || 0), 0), 0), T('لا بيان على أي سطر', 'No narration on any line'), T('أضف بيانًا يشرح العملية ومستندها.', 'Add narration explaining transaction.'), entNos(...noDs.slice(0,20)));
     try { const A = window.__ATTCHK && window.__ATTCHK(D); if (A && A.mode !== 'none' && A.rows.length) push('مرفق ناقص', 'low', T('قيود بلا مرفقات', 'Entries without attachments'),
       A.rows.length + T(' قيد', ' entries'), A.rows.reduce((t, r) => t + (r.amt || 0), 0), T('من عمود المرفقات/قائمة القيود المرفقة', 'From attachments column/list'), T('ارفع المستندات المؤيدة أو وثّق سبب عدم وجودها.', 'Attach supporting documents.')); } catch (e) { }
     // large round amounts (operating expenses only; assets/partners/closing excluded)
@@ -197,14 +198,17 @@
   function manualHtml() {
     const a = manual();
     return '<h3 style="color:#14285a">✍️ ' + T('ملاحظاتي اليدوية', 'My manual notes') + ' (' + a.length + ')</h3>' +
-      (a.length ? '<table><thead><tr><th>' + T('النطاق', 'Scope') + '</th><th>' + T('القيد', 'Entry') + '</th><th>' + T('الملاحظة', 'Note') + '</th><th>' + T('التاريخ', 'Date') + '</th><th></th></tr></thead><tbody>' +
-        a.map(n => '<tr><td>' + (n.scope === 'entry' ? T('قيد', 'Entry') : T('التقرير كله', 'Whole report')) + '</td><td>' + esc(n.entry || '-') + '</td><td>' + esc(n.text) + '</td><td>' + esc(n.created) + '</td><td><button class="btn audit-man-del" data-id="' + esc(n.id) + '">🗑</button></td></tr>').join('') + '</tbody></table>'
+      (a.length ? '<div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('النطاق', 'Scope') + '</th><th>' + T('القيد', 'Entry') + '</th><th>' + T('الملاحظة', 'Note') + '</th><th>' + T('التاريخ', 'Date') + '</th><th></th></tr></thead><tbody>' +
+        a.map(n => '<tr><td>' + (n.scope === 'entry' ? T('قيد', 'Entry') : T('التقرير كله', 'Whole report')) + '</td><td>' + esc(n.entry || '-') + '</td><td>' + esc(n.text) + '</td><td>' + esc(n.created) + '</td><td><button class="btn audit-man-del" data-id="' + esc(n.id) + '">🗑</button></td></tr>').join('') + '</tbody></table></div>'
         : '<p style="color:#555">' + T('لا ملاحظات يدوية بعد. اكتب ملاحظة تحت وستُحفظ في متصفحك وتظهر في التصدير.', 'No manual notes yet.') + '</p>');
   }
   function examplesHtml() {
-    return '<h3 style="color:#14285a">💡 ' + T('أمثلة ملاحظات: يعني إيه وتعمل إيه', 'Example notes: what it means and what to do') + '</h3><table><thead><tr><th>' + T('النوع', 'Type') + '</th><th>' + T('مثال', 'Example') + '</th><th>' + T('تعمل إيه', 'What to do') + '</th></tr></thead><tbody>' +
-      EXAMPLES.map(x => '<tr><td><b>' + esc(x[0]) + '</b></td><td>' + esc(x[1]) + '</td><td>' + esc(x[2]) + '</td></tr>').join('') + '</tbody></table>';
+    return '<h3 style="color:#14285a">💡 ' + T('أمثلة ملاحظات: يعني إيه وتعمل إيه', 'Example notes: what it means and what to do') + '</h3><div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('النوع', 'Type') + '</th><th>' + T('رقم القيد (مثال)', 'Entry no. (example)') + '</th><th>' + T('مثال', 'Example') + '</th><th>' + T('تعمل إيه', 'What to do') + '</th></tr></thead><tbody>' +
+      EXAMPLES.map(x => '<tr><td><b>' + esc(x[0]) + '</b></td><td><b>🧾 ' + esc(x[3] || '-') + '</b></td><td>' + esc(x[1]) + '</td><td>' + esc(x[2]) + '</td></tr>').join('') + '</tbody></table></div>';
   }
+  const entryCell = n => (n.entries && n.entries.length)
+    ? n.entries.slice(0, 6).map(e => '<button type="button" class="btn audit-entry-link" data-entry="' + esc(e) + '" title="' + T('افتح سطور القيد', 'Open entry lines') + '" style="padding:1px 8px;font-weight:700">🧾 ' + esc(e) + '</button>').join(' ') + (n.entries.length > 6 ? ' <span style="font-size:11px;color:#555">+' + (n.entries.length - 6) + ' ' + T('قيد آخر', 'more') + '</span>' : '')
+    : '<span style="color:#888">—</span>';
   function auditReport(D) {
     const notes = auditNotes(D), S = summary(notes);
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">🔎 ' + T('تقرير Audit — خلاصة الملاحظات', 'Audit report — findings summary') + '</h1>' +
@@ -226,13 +230,13 @@
           : T('الخلاصة: لا ملاحظات جوهرية في الفحوص الآلية للفترة المحملة.', 'No material findings in automated checks.')) +
         (recs.length ? '<br><b>' + T('توصيات مرتبة بالأولوية:', 'Prioritised recommendations:') + '</b><ol style="margin:4px 0">' + recs.map(r => '<li>' + esc(r) + '</li>').join('') + '</ol>' : '') + '</div>'; }
     if (S.top.length) h += '<h3 style="color:#14285a">' + T('أهم 5 ملاحظات', 'Top 5 findings') + '</h3><ol style="line-height:1.9">' +
-      S.top.map(n => '<li><b style="color:' + SEV[n.sev][1] + '">' + esc(n.title) + '</b> — ' + esc(n.detail) + ' · ' + fmt(n.amt) + '<br><span style="font-size:12px;color:#444">' + esc(n.evidence) + ' ← ' + esc(n.action) + '</span></li>').join('') + '</ol>';
+      S.top.map(n => '<li><b style="color:' + SEV[n.sev][1] + '">' + esc(n.title) + '</b> · ' + T('رقم القيد: ', 'Entry no.: ') + entryCell(n) + ' — ' + esc(n.detail) + ' · ' + fmt(n.amt) + '<br><span style="font-size:12px;color:#444">' + esc(n.evidence) + ' ← ' + esc(n.action) + '</span></li>').join('') + '</ol>';
     else h += '<p style="color:#0b6e4f;font-weight:700">' + T('لا ملاحظات Audit في الفترة المحمّلة. نظيف في الفحوص الآلية، وده مش بديل عن مراجعتك.', 'No Audit findings in loaded period.') + '</p>';
     h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">' + Object.keys(S.byType).map(t => '<span style="border:1px solid #c7d2fe;background:#f5f7ff;border-radius:20px;padding:2px 10px;font-size:12px"><b>' + esc(t) + '</b>: ' + S.byType[t] + '</span>').join('') + '</div>';
     const groups = {}; notes.forEach(n => (groups[n.type] = groups[n.type] || []).push(n));
     Object.keys(groups).forEach(t => {
-      h += '<h3 style="color:#14285a">' + esc(t) + ' (' + groups[t].length + ')</h3><table><thead><tr><th>' + T('الملاحظة', 'Finding') + '</th><th>' + T('الخطورة', 'Severity') + '</th><th>' + T('القيد / الحساب', 'Entry / account') + '</th><th>' + T('المبلغ', 'Amount') + '</th><th>' + T('الدليل', 'Evidence') + '</th><th>' + T('الإجراء المقترح', 'Recommended action') + '</th></tr></thead><tbody>' +
-        groups[t].map(n => '<tr class="audit-row"><td><b style="color:' + SEV[n.sev][1] + '">' + esc(n.title) + '</b></td><td>' + SEV[n.sev][0] + '</td><td>' + esc(n.detail) + '</td><td>' + fmt(n.amt) + '</td><td>' + esc(n.evidence) + '</td><td>' + esc(n.action) + '</td></tr>').join('') + '</tbody></table>';
+      h += '<h3 style="color:#14285a">' + esc(t) + ' (' + groups[t].length + ')</h3><div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('الملاحظة', 'Finding') + '</th><th>' + T('الخطورة', 'Severity') + '</th><th>' + T('رقم القيد', 'Entry no.') + '</th><th>' + T('القيد / الحساب', 'Entry / account') + '</th><th>' + T('المبلغ', 'Amount') + '</th><th>' + T('الدليل', 'Evidence') + '</th><th>' + T('الإجراء المقترح', 'Recommended action') + '</th></tr></thead><tbody>' +
+        groups[t].map(n => '<tr class="audit-row"><td><b style="color:' + SEV[n.sev][1] + '">' + esc(n.title) + '</b></td><td>' + SEV[n.sev][0] + '</td><td>' + entryCell(n) + '</td><td>' + esc(n.detail) + '</td><td>' + fmt(n.amt) + '</td><td>' + esc(n.evidence) + '</td><td>' + esc(n.action) + '</td></tr>').join('') + '</tbody></table></div>';
     });
     h += manualHtml() + examplesHtml() + '</div>';
     return h;
@@ -241,12 +245,12 @@
     if (typeof XLSX === 'undefined') { H().toast(T('Excel غير متاح الآن', 'Excel unavailable')); return; }
     const notes = auditNotes(D), S = summary(notes);
     const rows = [['تقرير Audit — خلاصة الملاحظات'], ['من', D.from, 'إلى', D.to], ['إجمالي', notes.length, 'عالية', S.bySev.high, 'متوسطة', S.bySev.med, 'منخفضة', S.bySev.low, 'مبلغ معرض تقريبي', S.exposure], [],
-      ['النوع', 'الملاحظة', 'الخطورة', 'القيد / الحساب', 'المبلغ', 'الدليل', 'الإجراء المقترح']];
-    notes.forEach(n => rows.push([n.type, n.title, SEV[n.sev][0], n.detail, n.amt, n.evidence, n.action]));
+      ['النوع', 'الملاحظة', 'الخطورة', 'رقم القيد', 'القيد / الحساب', 'المبلغ', 'الدليل', 'الإجراء المقترح']];
+    notes.forEach(n => rows.push([n.type, n.title, SEV[n.sev][0], (n.entries || []).join('، '), n.detail, n.amt, n.evidence, n.action]));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Audit');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['النوع', 'مثال', 'تعمل إيه'], ...EXAMPLES]), 'Examples');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['النطاق', 'القيد', 'الملاحظة', 'التاريخ'], ...manual().map(n => [n.scope === 'entry' ? 'قيد' : 'التقرير كله', n.entry, n.text, n.created])]), 'Manual notes');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['النوع', 'مثال', 'تعمل إيه', 'رقم القيد (مثال)'], ...EXAMPLES]), 'Examples');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['النطاق', 'رقم القيد', 'الملاحظة', 'التاريخ'], ...manual().map(n => [n.scope === 'entry' ? 'قيد' : 'التقرير كله', n.entry, n.text, n.created])]), 'Manual notes');
     wb.Workbook = { Views: [{ RTL: true }] };
     (window.__xlsave ? window.__xlsave(wb, 'audit-report.xlsx') : XLSX.writeFile(wb, 'audit-report.xlsx'));
   }
@@ -254,11 +258,13 @@
   E.views.notes = function () {
     const D = window.__EXPDATA && window.__EXPDATA();
     if (!D) return origView();
+    const entOpts = [...new Map((D.L || []).filter(l => l.no).map(l => [String(l.no), l])).values()].slice(0, 2000)
+      .map(l => '<option value="' + esc(l.no) + '">' + esc(l.no) + ' · ' + esc(l.date || '') + ' · ' + esc(String(l.ds || l.es || l.acct || '').slice(0, 60)) + '</option>').join('');
     const ctl = '<div class="card" data-noflt="1"><h3>🔎 ' + T('تقرير Audit', 'Audit report') + '</h3>' +
       '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" id="au-pdf">🖨 PDF / ' + T('طباعة Audit', 'Print Audit') + '</button><button class="btn" id="au-xl">⬇ Excel Audit</button>' +
       '<input type="search" id="au-q" placeholder="' + T('ابحث في ملاحظات Audit: اكتب النوع أو الحساب...', 'Filter Audit findings...') + '" style="flex:1;min-width:220px;padding:8px"></div>' +
       '<div class="row" style="gap:8px;flex-wrap:wrap;margin-top:10px"><select id="au-scope"><option value="report">' + T('ملاحظة على التقرير كله', 'Note on whole report') + '</option><option value="entry">' + T('ملاحظة على قيد', 'Note on an entry') + '</option></select>' +
-      '<input id="au-entry" placeholder="' + T('رقم القيد (لو ملاحظة على قيد)', 'Entry no.') + '" style="min-width:160px;padding:8px">' +
+      '<input id="au-entry" list="au-entries" placeholder="' + T('رقم القيد: اكتب وابحث واختر...', 'Entry no.: type to search...') + '" style="min-width:200px;padding:8px"><datalist id="au-entries">' + entOpts + '</datalist>' +
       '<input id="au-text" placeholder="' + T('اكتب ملاحظتك اليدوية هنا...', 'Write your manual note...') + '" style="flex:1;min-width:240px;padding:8px">' +
       '<button class="btn" id="au-add">➕ ' + T('أضف ملاحظة', 'Add note') + '</button></div>' +
       '<div class="hint">' + T('الملاحظات اليدوية تُحفظ في متصفحك بس وتظهر في تقرير Audit وتصدير Excel وPDF.', 'Manual notes stay in your browser and export with the report.') + '</div></div>';
@@ -274,6 +280,27 @@
       const n = addManual((document.getElementById('au-scope') || {}).value, (document.getElementById('au-entry') || {}).value, (document.getElementById('au-text') || {}).value);
       if (n) { H().toast(T('اتحفظت ملاحظتك', 'Note saved')); window.__render(); } else H().toast(T('اكتب نص الملاحظة الأول', 'Write the note first'));
     };
+    const entIn = document.getElementById('au-entry');
+    if (entIn) entIn.oninput = () => { const sc = document.getElementById('au-scope'); if (sc && entIn.value.trim()) sc.value = 'entry'; };
+    document.querySelectorAll('.audit-entry-link').forEach(b => b.onclick = () => {
+      const d = D(); if (!d) return; const no = b.dataset.entry;
+      const lines = (d.L || []).filter(l => String(l.no || ('سطر ' + l.row)) === String(no));
+      let ov = document.getElementById('au-entry-ov'); if (ov) ov.remove();
+      ov = document.createElement('div'); ov.id = 'au-entry-ov';
+      ov.style.cssText = 'position:fixed;inset:0;background:rgba(10,20,50,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:14px';
+      const dr = lines.reduce((t, l) => t + (l.dr || 0), 0), cr = lines.reduce((t, l) => t + (l.cr || 0), 0);
+      ov.innerHTML = '<div style="background:#fff;color:#111;border-radius:12px;max-width:860px;width:100%;max-height:88vh;overflow:auto;padding:16px;font-family:Tahoma,Arial,sans-serif" dir="' + (en() ? 'ltr' : 'rtl') + '">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;color:#14285a">🧾 ' + T('رقم القيد', 'Entry no.') + ': ' + esc(no) + (lines[0] ? ' · ' + esc(lines[0].date || '') : '') + '</h3>' +
+        '<button class="btn" id="au-entry-close">✖ ' + T('إغلاق', 'Close') + '</button></div>' +
+        (lines.length ? '<table style="width:100%;margin-top:10px"><thead><tr><th>' + T('الحساب', 'Account') + '</th><th>' + T('مدين', 'Debit') + '</th><th>' + T('دائن', 'Credit') + '</th><th>' + T('مركز التكلفة', 'Cost center') + '</th><th>' + T('البيان', 'Narration') + '</th></tr></thead><tbody>' +
+          lines.map(l => '<tr><td>' + esc((l.code ? l.code + ' - ' : '') + (l.acct || '')) + '</td><td>' + fmt(l.dr || 0) + '</td><td>' + fmt(l.cr || 0) + '</td><td>' + esc(l.cc || '-') + '</td><td>' + esc(l.ds || l.es || '-') + '</td></tr>').join('') +
+          '</tbody><tfoot><tr><th>' + T('الإجمالي', 'Total') + '</th><th>' + fmt(dr) + '</th><th>' + fmt(cr) + '</th><th colspan="2">' + (Math.abs(dr - cr) < 0.01 ? '✔ ' + T('متوازن', 'Balanced') : '⚠ ' + T('فرق', 'Difference') + ' ' + fmt(Math.abs(dr - cr))) + '</th></tr></tfoot></table>'
+          : '<p>' + T('سطور القيد ده مش في الفترة المحملة حاليًا.', 'Entry lines are not in the loaded period.') + '</p>') + '</div>';
+      document.body.appendChild(ov);
+      const close = () => ov.remove();
+      document.getElementById('au-entry-close').onclick = close;
+      ov.onclick = e => { if (e.target === ov) close(); };
+    });
     document.querySelectorAll('.audit-man-del').forEach(b => b.onclick = () => { saveManual(manual().filter(n => n.id !== b.dataset.id)); window.__render(); });
   };
   window.__AUDIT = { notes: () => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditNotes(D) : []; }, summary, examples: EXAMPLES, manual, addManual, html: () => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditReport(D) : ''; } };
