@@ -180,6 +180,51 @@
     const nb = Math.abs(F2.as.t - F2.li.t - (F2.eq.t + ni)); if (nb > 0.005) L.push(T('تنبيه: أرصدة حسابات المركز المالي فيها فرق ' + fmt(nb) + '؛ راجع اكتمال السطور والتصنيف قبل تفسير الفرق.', 'Warning: balance sheet differs by ' + fmt(nb) + '; verify source completeness and classification before interpreting it.'));
     return sec(T('التحليل المالي (تلقائي من بياناتك)', 'Financial analysis (automatic)'), '<ul style="font-size:13px;line-height:1.9;margin:0;padding-inline-start:20px">' + L.map(x => '<li>' + x + '</li>').join('') + '</ul><div style="font-size:11px;color:#555;margin-top:4px">' + T('تحليل آلي مبني على القيود المحمّلة، راجعه قبل الاعتماد.', 'Automatic analysis from the loaded entries; review before relying on it.') + '</div>');
   }
+  // Automatic financial analysis for the guide page: SAME reportData()/fin() source and period as the comprehensive report.
+  function rhAnalysis() {
+    const D = dataAudit(); if (!D) return null;
+    const r2 = v => Math.round((+v || 0) * 100) / 100, F2 = fin(D), O = ownerData(D);
+    const bs = (D.opnAll || []).concat(D.L || []);
+    const bal = {}; bs.forEach(l => { const k = l.code + '|' + l.acct; const o = bal[k] = bal[k] || { code: String(l.code || ''), acct: String(l.acct || ''), v: 0 }; o.v += (l.dr || 0) - (l.cr || 0); });
+    const isInv = o => /^1/.test(o.code) && /مخزون|بضاع|inventory|stock|merchandise/i.test(o.acct) && !/مجمع|مخصص|مصروف|تكلفة/i.test(o.acct);
+    const isAR = o => /^1/.test(o.code) && (/^1204/.test(o.code) || /عملاء|عميل|ذمم مدينة|مدينون|receivable/i.test(o.acct)) && !isPartner(o) && !isCust(o);
+    const isCash = o => /^1/.test(o.code) && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(o.acct) && !/عملاء|عميل|مدين|ذمم|أصول|اصول/i.test(o.acct);
+    const isFixed = o => /^1/.test(o.code) && !isCash(o) && !isAR(o) && !isInv(o) && (/^11/.test(o.code) || /^13/.test(o.code) || /سيار|معدات|أثاث|اثاث|مباني|أراضي|اراضي|أجهزة|اجهزة|حاسب|طابع|هاتف|تليفون|جوال|أصول ثابتة|اصول ثابتة|مجمع إهلاك|مجمع اهلاك|vehicle|equipment|furniture|building|land|computer|printer|phone/i.test(o.acct));
+    const isCurrA = o => /^1/.test(o.code) && !isFixed(o) && (isCash(o) || isAR(o) || isInv(o) || isCust(o) || isPartner(o) || /^12/.test(o.code) || /مقدم|عهد|مدين|ذمم|prepaid|advance|custody/i.test(o.acct));
+    const isLongL = o => /^2/.test(o.code) && (/طويل|قرض|قروض|تمويل|سندات|long|loan|financ/i.test(o.acct) || (/^22/.test(o.code) && !/^الالتزامات$|^التزامات$|^liabilities$/i.test(o.acct.trim()))) && !/مورد|ضريب|مستحق|supplier|vat|accrued/i.test(o.acct);
+    const isCurrL = o => /^2/.test(o.code) && !isLongL(o) && (/^21/.test(o.code) || /مورد|ضريب|مستحق|دائنون|ذمم دائنة|supplier|payable|vat|accrued|tax/i.test(o.acct));
+    const sum = pred => r2(Object.values(bal).filter(pred).reduce((t, o) => t + o.v, 0));
+    const currA = sum(isCurrA), fixedA = sum(isFixed), invBal = sum(isInv), arBal = sum(isAR), cashBal = sum(isCash);
+    const currL = r2(-sum(isCurrL)), longL = r2(-sum(isLongL));
+    const unclA = r2(F2.as.t - currA - fixedA), unclL = r2(F2.li.t - currL - longL);
+    const rev = r2(F2.rev.t), exp = r2(D.total), ni = r2(F2.ni), assets = r2(F2.as.t), liab = r2(F2.li.t), equity = r2(F2.eq.t + F2.ni);
+    const ratio = (a, b) => b > 0 ? r2(a / b) : null, pctOf = (a, b) => b ? r2(a / b * 100) : null;
+    // COGS for inventory turnover: expense accounts named cost of sales/COGS, else null
+    let cogs = 0, hasCogs = false; (D.L || []).forEach(l => { if (isExp(l) && /تكلفة المبيعات|تكلفة البضاعة|تكلفة بضاعة|COGS|cost of (sales|goods)/i.test(l.acct)) { cogs += (l.dr || 0) - (l.cr || 0); hasCogs = true; } }); cogs = r2(cogs);
+    const invTurn = hasCogs && invBal > 0 ? r2(cogs / invBal) : null;
+    // monthly trend from period lines
+    const mon = {}; (D.L || []).forEach(l => { const m = String(l.date || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(m)) return; const o = mon[m] = mon[m] || { m, rev: 0, exp: 0 }; if (/^4/.test(l.code)) o.rev += (l.cr || 0) - (l.dr || 0); if (isExp(l)) o.exp += (l.dr || 0) - (l.cr || 0); });
+    const months = Object.values(mon).sort((a, b) => a.m < b.m ? -1 : 1).map(o => ({ m: o.m, rev: r2(o.rev), exp: r2(o.exp), ni: r2(o.rev - o.exp) }));
+    const PR = projects(D).filter(x => x[0] !== NOCC()).map(x => ({ name: x[0], rev: r2(x[1].rev), cost: r2(x[1].cost), cap: r2(x[1].cap), profit: r2(x[1].rev - x[1].cost) }));
+    const ccTop = PR.slice().sort((a, b) => b.profit - a.profit)[0] || null, ccBot = PR.slice().sort((a, b) => a.profit - b.profit)[0] || null;
+    let PD = null; try { PD = partnerData(D); } catch (e) { }
+    let DC = null; try { DC = depCalc(D); } catch (e) { }
+    const depMissing = DC ? r2(DC.accts.reduce((t, o) => t + (o.missing || 0), 0)) : null;
+    const warnings = [].concat(D.warn || [], D.gateWarnings || []);
+    let dr = 0, cr = 0; (D.L || []).forEach(l => { dr += l.dr || 0; cr += l.cr || 0; });
+    return { from: D.from, to: D.to, lines: (D.L || []).length, rev, exp, ni, margin: pctOf(ni, rev), expRatio: pctOf(exp, rev),
+      assets, liab, equity, assetsMv: r2(F2.asMv), liabMv: r2(F2.liMv), currA, fixedA, currL, longL, unclA, unclL,
+      inventory: invBal, receivables: arBal, cash: cashBal, cogs: hasCogs ? cogs : null,
+      currentRatio: currL > 0 && Math.abs(unclA) < 0.01 ? ratio(currA, currL) : null,
+      quickRatio: currL > 0 && Math.abs(unclA) < 0.01 ? ratio(currA - invBal, currL) : null,
+      liabAssets: assets > 0 ? pctOf(liab, assets) : null, roa: assets ? pctOf(ni, assets) : null, roe: equity ? pctOf(ni, equity) : null,
+      arDays: rev > 0 ? Math.round(arBal / rev * 365) : null, invTurn, invDays: invTurn ? Math.round(365 / invTurn) : null,
+      months, ccTop, ccBot, ccCount: PR.length,
+      partners: PD ? PD.rows.map(x => ({ name: x.p.name, open: r2(x.p.open), close: r2(x.p.close) })) : [],
+      partnerTotal: PD ? r2(PD.tot.close) : null, depMissing,
+      audit: { bad: O.bad, warnings: warnings.length, warnList: warnings.slice(0, 8), balanceDiff: O.nb, tieDiff: r2(dr - cr), cliOverdue: O.cliOd, supOverdue: O.supOd, clients: O.cliT, suppliers: O.supT } };
+  }
+  window.__RHANALYSIS = rhAnalysis;
   function fullReport(D) { TWO = true; try { return FULLV.v === 'owner' ? ownerReport(D) : fullReport0(D); } finally { TWO = true; } }
   const FULLV = { v: 'owner' }; window.__FULLV = FULLV;
   let DDN = 0; const DDS = window.__DDS = window.__DDS || {};

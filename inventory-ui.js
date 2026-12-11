@@ -515,6 +515,12 @@
     if ($('iv-pdf')) $('iv-pdf').onclick = () => { if (IV.R) printNow(report(IV.R)); };
     if ($('iv-xl')) $('iv-xl').onclick = () => { if (IV.R) xl(IV.R); };
   }
+  // Summary for the financial-analysis page: compute from loaded datasets without visiting the inventory tab.
+  window.__INVANALYSIS = () => { try { if (!IV.R) view(); const R = IV.R; if (!R) return null;
+    const top = (R.topVal && R.topVal[0]) || (R.top && R.top[0]) || null;
+    const sup = R.supp && R.supp.list && R.supp.list.length ? R.supp.list.slice().sort((a, b) => b.amt - a.amt)[0] : null;
+    return { total: R.tot, turn: R.turn, days: R.daysOfStock, topItem: top ? { name: top.name, sales: top.sales, sold: top.sold, gp: top.gp } : null,
+      topSupplier: sup ? { name: sup.name, amt: sup.amt, q: sup.q, share: sup.share } : null, dead: R.deadV, period: R.period }; } catch (e) { return null; } };
   window.__INVA = analyze; window.__INVD = buildDaftra; window.__INVP = { isProd, isStock, isPO, isSup, buildSupp }; window.__INVG = guess;
   // ===== Suppliers report (own tab): top seller + its cost, top supplier, price per item per supplier, comparison
   function glSup() {
