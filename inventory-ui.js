@@ -21,34 +21,92 @@
   const SENS = /password|passwd|iban|secret|token|api_?key|hash|account_?number|رقم الحساب|كلمة/i;
   function isStock(d) { return d && d.headers && colOf(d, /^product_id$/) >= 0 && colOf(d, /^quantity$/) >= 0; }
   function isProd(d) { return d && d.headers && colOf(d, /^name$/) >= 0 && colOf(d, /^id$/) >= 0 && colOf(d, /^(product_code|stock_balance|unit_price|buy_price|average_price|track_stock|barcode)$/) >= 0 && colOf(d, /^product_id$/) < 0; }
+  // Period = calendar year of as-of (or of last movement). Inbound on 1 Jan counts as opening stock
+  // (common Daftra opening entry), purchases/sales after 1 Jan are period movements.
+  function calcItem(p, moves, meth, asof, hasSrc) {
+    const all = moves.slice().sort((a, b) => (a.dt || '9999').localeCompare(b.dt || '9999'));
+    const maxD = all.map(x => x.dt).filter(Boolean).sort().pop() || '';
+    const eff = asof || maxD, yr = (eff || '').slice(0, 4), pStart = yr ? yr + '-01-01' : '';
+    const isOpen = x => !pStart ? false : (x.dt && (x.dt < pStart || (x.dt === pStart && x.dir > 0)));
+    const fb0 = p.avg > 0 ? p.avg : p.buy > 0 ? p.buy : 0;
+    let lots = [], tq = 0, tv = 0, lastBuy = NaN, net = 0, inQ = 0, outQ = 0, disc = 0, mv = 0;
+    let sold = 0, cogsF = 0, cogsW = 0, sales = 0, last = '', lastIn = '', lastAny = '', purchQ = 0, purchV = 0, inboundV = 0, openQ = 0, openV = 0, snapped = false;
+    const stores = {}; let expiry = '', batch = '';
+    const snap = () => { if (snapped) return; snapped = true; openQ = r2(net); openV = r2(meth === 'wac' ? tv : lots.reduce((t, l) => t + l.q * l.c, 0)); };
+    const ordered = all.filter(x => !asof || !x.dt || x.dt <= asof).sort((a, b) => ((a.dt || '9999') + (isOpen(a) ? '0' : '1')).localeCompare((b.dt || '9999') + (isOpen(b) ? '0' : '1')));
+    ordered.forEach(x => {
+      const open = isOpen(x); if (!open) snap();
+      const a = Math.abs(x.q); mv++; net += x.dir * a; if (x.disc > 0) disc += x.disc;
+      if (x.dt && x.dt > lastAny) lastAny = x.dt;
+      if (x.store) stores[x.store] = r2((stores[x.store] || 0) + x.dir * a);
+      if (x.expiry && (!expiry || x.expiry < expiry)) expiry = x.expiry; if (x.batch && !batch) batch = x.batch;
+      const cst = x.pp > 0 ? x.pp : 0;
+      if (x.dir > 0) {
+        inQ += a; if (x.dt && x.dt > lastIn) lastIn = x.dt;
+        const c0 = cst || (lastBuy > 0 ? lastBuy : fb0); if (cst) lastBuy = cst;
+        lots.push({ q: a, c: c0 }); tq += a; tv += a * c0; inboundV += a * c0;
+        if (!open) { purchQ += a; purchV += a * c0; }
+      } else {
+        outQ += a;
+        const isSale = !hasSrc || isNaN(x.src) || x.src === 2 || x.src === 6;
+        let r = a, cf = 0; const lotsCopy = lots.map(l => ({ q: l.q, c: l.c }));
+        while (r > 1e-9 && lotsCopy.length) { const l = lotsCopy[0], u = Math.min(l.q, r); cf += u * l.c; l.q -= u; r -= u; if (l.q <= 1e-9) lotsCopy.shift(); }
+        const fb = fb0 || (lastBuy > 0 ? lastBuy : 0); if (r > 1e-9) cf += r * fb;
+        const ac = tq > 0 && tv > 0 ? tv / tq : fb, cw = a * ac;
+        // consume real lots / WAC pool
+        let r2q = a; while (r2q > 1e-9 && lots.length) { const l = lots[0], u = Math.min(l.q, r2q); l.q -= u; r2q -= u; if (l.q <= 1e-9) lots.shift(); }
+        const u2 = Math.min(a, Math.max(tq, 0)); tv -= u2 * ac; tq -= u2; if (tq <= 1e-9) { tq = Math.min(tq, 0); tv = Math.min(tv, 0); }
+        if (!open && isSale) {
+          sold += a; cogsF += cf; cogsW += cw;
+          const pr = x.pr > 0 ? x.pr : (p.unit > 0 ? p.unit : 0);
+          if (pr > 0 && (cf > 0 || fb > 0)) sales += a * pr;
+          if (x.dt && x.dt > last) last = x.dt;
+        } else if (isSale && x.dt && x.dt > last && !asof) { /* pre-period sale: not last-in-period */ }
+      }
+    });
+    snap();
+    const fb = fb0 || (lastBuy > 0 ? lastBuy : 0);
+    const rq = lots.reduce((t, l) => t + l.q, 0), fv = lots.reduce((t, l) => t + l.q * l.c, 0);
+    const cs = fb, cw2 = tq > 0 && tv > 0 ? tv / tq : fb, cf2 = rq > 0 && fv > 0 ? fv / rq : fb;
+    const q = asof ? net : (!isNaN(p.bal) ? p.bal : net);
+    const c = meth === 'fifo' ? cf2 : meth === 'wac' ? cw2 : cs;
+    const cogs = meth === 'fifo' ? cogsF : meth === 'wac' ? cogsW : sold * cs;
+    return { q: r2(q), c: r2(c), cs: r2(cs), cw: r2(cw2), cf: r2(cf2), sold: r2(sold), cogs: r2(cogs), cogsF: r2(cogsF), cogsW: r2(cogsW),
+      closeF: r2(Math.max(q, 0) * cf2), closeW: r2(Math.max(q, 0) * cw2), closeS: r2(Math.max(q, 0) * cs),
+      sales: r2(sales), last, lastIn, lastAny, openQ, openV, purchQ: r2(purchQ), purchV: r2(purchV), inboundV: r2(inboundV),
+      net: r2(net), inQ: r2(inQ), outQ: r2(outQ), disc: r2(disc), mv, stores, expiry, batch, period: yr, lastBuy };
+  }
   function buildDaftra(P, S, dead, meth) {
-    const pi = { id: colOf(P, /^id$/), name: colOf(P, /^name$/), desc: colOf(P, /^(description|item_name|title)$/), code: colOf(P, /^(product_code|code|sku)$/), bar: colOf(P, /^barcode$/), bal: colOf(P, /^stock_balance$/), avg: colOf(P, /^average_price$/), buy: colOf(P, /^(buy_price|purchase_price)$/), unit: colOf(P, /^unit_price$/), trk: colOf(P, /^track_stock$/) };
-    const si = { pid: colOf(S, /^product_id$/), q: colOf(S, /^quantity$/), ty: colOf(S, /^transaction_type$/), src: colOf(S, /^source_type$/), dt: colOf(S, /^(received_date|date|created)$/), pp: colOf(S, /^(purchase_price|cost)$/), pr: colOf(S, /^price$/), disc: colOf(S, /^discount$/) };
+    const pi = { id: colOf(P, /^id$/), name: colOf(P, /^name$/), desc: colOf(P, /^(description|item_name|title)$/), code: colOf(P, /^(product_code|code|sku)$/), bar: colOf(P, /^barcode$/), bal: colOf(P, /^stock_balance$/), avg: colOf(P, /^average_price$/), buy: colOf(P, /^(buy_price|purchase_price)$/), unit: colOf(P, /^unit_price$/), trk: colOf(P, /^track_stock$/), cat: colOf(P, /^(category_id|category)$/), exp: colOf(S, /^(expiry|expiry_date|expire_date|expiration_date)$/) };
+    const si = { pid: colOf(S, /^product_id$/), q: colOf(S, /^quantity$/), ty: colOf(S, /^transaction_type$/), src: colOf(S, /^source_type$/), dt: colOf(S, /^(received_date|date|created)$/), pp: colOf(S, /^(purchase_price|cost)$/), pr: colOf(S, /^price$/), disc: colOf(S, /^discount$/), store: colOf(S, /^(store_id|warehouse_id|branch_id)$/), exp: colOf(S, /^(expiry|expiry_date|expire_date|expiration_date)$/), batch: colOf(S, /^(batch|batch_no|lot|lot_no|serial)$/) };
     const g = (r, j) => j >= 0 ? r[j] : '';
-    const prods = {}; P.rows.forEach(r => { const id = nid(g(r, pi.id)); if (!id) return; const nc = nameCode(norm(g(r, pi.name)), norm(g(r, pi.desc)), norm(g(r, pi.code)) || norm(g(r, pi.bar))); prods[id] = { id, name: nc.name, code: nc.code || ('#' + id), bal: pi.bal >= 0 ? num(g(r, pi.bal)) : NaN, avg: num(g(r, pi.avg)), buy: num(g(r, pi.buy)), unit: num(g(r, pi.unit)), trk: pi.trk >= 0 ? norm(g(r, pi.trk)) : '', net: 0, winNet: 0, sold: 0, last: '', lastAny: '', lastBuy: NaN, mv: 0, lots: [], tq: 0, tv: 0, inQ: 0, outQ: 0, disc: 0 }; });
-    const rows = S.rows.map(r => ({ pid: nid(g(r, si.pid)), q: num(g(r, si.q)), ty: num(g(r, si.ty)), src: num(g(r, si.src)), dt: iso(g(r, si.dt)), pp: num(g(r, si.pp)), pr: num(g(r, si.pr)), disc: num(g(r, si.disc)) })).filter(x => x.pid && !isNaN(x.q));
+    const prods = {}; P.rows.forEach(r => { const id = nid(g(r, pi.id)); if (!id) return; const nc = nameCode(norm(g(r, pi.name)), norm(g(r, pi.desc)), norm(g(r, pi.code)) || norm(g(r, pi.bar))); prods[id] = { id, name: nc.name, code: nc.code || ('#' + id), bal: pi.bal >= 0 ? num(g(r, pi.bal)) : NaN, avg: num(g(r, pi.avg)), buy: num(g(r, pi.buy)), unit: num(g(r, pi.unit)), trk: pi.trk >= 0 ? norm(g(r, pi.trk)) : '', cat: pi.cat >= 0 ? norm(g(r, pi.cat)) : '', moves: [] }; });
+    const rows = S.rows.map(r => ({ pid: nid(g(r, si.pid)), q: num(g(r, si.q)), ty: num(g(r, si.ty)), src: num(g(r, si.src)), dt: iso(g(r, si.dt)), pp: num(g(r, si.pp)), pr: num(g(r, si.pr)), disc: num(g(r, si.disc)), store: si.store >= 0 ? norm(g(r, si.store)) : '', expiry: si.exp >= 0 ? iso(g(r, si.exp)) : '', batch: si.batch >= 0 ? norm(g(r, si.batch)) : '' })).filter(x => x.pid && !isNaN(x.q));
     const signed = rows.some(x => x.q < 0), hasTy = si.ty >= 0 && rows.some(x => x.ty === 2);
-    const dirOf = x => signed ? (x.q < 0 ? -1 : 1) : hasTy ? (x.ty === 2 ? -1 : 1) : 1;
+    rows.forEach(x => { x.dir = signed ? (x.q < 0 ? -1 : 1) : hasTy ? (x.ty === 2 ? -1 : 1) : 1; if (prods[x.pid]) prods[x.pid].moves.push(x); });
     const maxD = rows.map(x => x.dt).filter(Boolean).sort().pop() || '';
-    const win = maxD ? new Date(Date.parse(maxD) - 365 * 864e5).toISOString().slice(0, 10) : '';
-    rows.sort((a, b) => (a.dt || '').localeCompare(b.dt || ''));
-    rows.forEach(x => { const p = prods[x.pid]; if (!p) return; const dir = dirOf(x), a = Math.abs(x.q); p.net += dir * a; p.mv++; if (dir > 0) p.inQ += a; else p.outQ += a; if (x.disc > 0) p.disc += x.disc; if (!x.dt || !win || x.dt >= win) p.winNet += dir * a; if (x.dt && x.dt > p.lastAny) p.lastAny = x.dt; if (dir < 0 && (isNaN(x.src) || x.src === 2 || x.src === 6 || !(si.src >= 0))) { if (x.dt && x.dt > p.last) p.last = x.dt; if (!win || !x.dt || x.dt >= win) p.sold += a; }
-      const cst = x.pp > 0 ? x.pp : x.pr > 0 ? x.pr : 0;
-      if (dir > 0) { const c0 = cst || p.lastBuy || (p.avg > 0 ? p.avg : p.buy > 0 ? p.buy : 0); if (cst) { p.lastBuy = cst; } p.lots.push({ q: a, c: c0 }); p.tq += a; p.tv += a * c0; }
-      else { let r = a; while (r > 1e-9 && p.lots.length) { const l = p.lots[0], u = Math.min(l.q, r); l.q -= u; r -= u; if (l.q <= 1e-9) p.lots.shift(); } const ac = p.tq > 0 ? p.tv / p.tq : 0, u2 = Math.min(a, p.tq); p.tv -= u2 * ac; p.tq -= u2; } });
-    let match = 0, cmp = 0; Object.values(prods).forEach(p => { if (!isNaN(p.bal) && p.mv) { cmp++; if (Math.abs(p.bal - p.net) < 0.01) match++; } });
-    const tots = { sys: 0, wac: 0, fifo: 0 }, out = [];
-    Object.values(prods).forEach(p => { if (/^0$|^no$|^false$/i.test(p.trk) && !p.mv) return; const q = !isNaN(p.bal) ? p.bal : p.net; if (!p.mv && !q) return;
-      const fb = p.avg > 0 ? p.avg : p.buy > 0 ? p.buy : p.lastBuy > 0 ? p.lastBuy : 0, rq = p.lots.reduce((t, l) => t + l.q, 0), fv = p.lots.reduce((t, l) => t + l.q * l.c, 0);
-      const cs = fb, cw = p.tq > 0 && p.tv > 0 ? p.tv / p.tq : fb, cf = rq > 0 && fv > 0 ? fv / rq : fb;
-      tots.sys += Math.max(q, 0) * cs; tots.wac += Math.max(q, 0) * cw; tots.fifo += Math.max(q, 0) * cf;
-      const c = meth === 'fifo' ? cf : meth === 'wac' ? cw : cs;
+    // store / category names from any loaded lookup file (Store.id+Store.name, Category.id+name)
+    const storeNames = {}, catNames = {};
+    (H().S.ds || []).forEach(d => { if (!d || !d.headers) return; const hd = d.headers.map(norm);
+      const sId = hd.findIndex(h => /^store\.id$/i.test(h)), sNm = hd.findIndex(h => /^store\.name$/i.test(h));
+      if (sId >= 0 && sNm >= 0) d.rows.forEach(r => { storeNames[norm(r[sId])] = norm(r[sNm]); });
+      const cId = hd.findIndex(h => /^(category|productcategory)\.id$/i.test(h)), cNm = hd.findIndex(h => /^(category|productcategory)\.(name|title)$/i.test(h));
+      if (cId >= 0 && cNm >= 0) d.rows.forEach(r => { catNames[norm(r[cId])] = norm(r[cNm]); }); });
+    let match = 0, cmp = 0; const tots = { sys: 0, wac: 0, fifo: 0 }, out = [], raw = [];
+    Object.values(prods).forEach(p => {
+      const k = calcItem(p, p.moves, meth, '', si.src >= 0); p.k = k;
+      if (!isNaN(p.bal) && k.mv) { cmp++; if (Math.abs(p.bal - k.net) < 0.01) match++; }
+      if (/^0$|^no$|^false$/i.test(p.trk) && !k.mv) return; if (!k.mv && !k.q) return;
+      tots.sys += k.closeS; tots.wac += k.closeW; tots.fifo += k.closeF;
       const svcN = /^(دفعة|توريد وتركيب|توريد و تركيب|تركيب|خدمة|عمالة|مقاولة|أعمال|اعمال)/.test(String(p.name || p.code || '').trim()), trkOff = /^0$|^no$|^false$/i.test(p.trk);
-      const svc = trkOff ? 'تتبع المخزون مقفول لهذا الصنف (خدمة أو غير مخزني)' : (p.mv && p.inQ === 0 && p.outQ > 0 && !(cs > 0) && !(q > 0)) || (svcN && p.inQ === 0 && !(q > 0)) ? 'خرج بالبيع بدون أي دخول وبدون تكلفة: غالبًا خدمة أو دفعة مقاولة وليس بضاعة' : '';
-      out.push([p.name || ('منتج ' + p.id), p.code, q, c, p.sold, p.unit > 0 ? p.unit : '', p.last || '', '', q - p.winNet, p.mv ? p.net : '', svc]); });
-    const noMov = Object.values(prods).filter(p => !p.mv && !(p.bal > 0)).length, trkOffN = Object.values(prods).filter(p => /^0$|^no$|^false$/i.test(p.trk)).length;
-    const pname = id => { const p = prods[String(id)]; return p ? (p.code ? p.code + ' - ' : '') + (p.name || ('منتج ' + p.id)) : 'منتج ' + id; }; const info = { pname, tots, meth: meth || 'sys', products: P.rows.length, moves: S.rows.length, used: out.length, match, cmp, signed, hasTy, balFromProduct: pi.bal >= 0, costFrom: meth === 'fifo' ? 'FIFO' : meth === 'wac' ? 'المتوسط المرجح' : (pi.avg >= 0 ? 'average_price' : pi.buy >= 0 ? 'buy_price' : 'purchase_price (stock)'), mvl: Object.values(prods).filter(p => p.mv).map(p => ({ name: p.name || ('منتج ' + p.id), code: p.code, inQ: r2(p.inQ), outQ: r2(p.outQ), net: r2(p.inQ - p.outQ), disc: r2(p.disc) })).sort((a, b) => (b.inQ + b.outQ) - (a.inQ + a.outQ)), hasDisc: si.disc >= 0, noMov, trkOffN, nBal: Object.values(prods).filter(p => p.bal > 0).length, lastMove: maxD, noName: Object.values(prods).filter(p => !p.name).length };
-    return { d: { name: 'daftra', headers: ['الصنف', 'الكود', 'الكمية', 'التكلفة', 'المباع', 'سعر البيع', 'آخر بيع', 'الجرد', 'الافتتاحي', 'صافي الحركات', 'تصنيف'], rows: out }, m: { name: 0, code: 1, qty: 2, cost: 3, sold: 4, price: 5, last: 6, open: 8, net: 9, svc: 10, __sale: true }, info };
+      const svc = trkOff ? 'تتبع المخزون مقفول لهذا الصنف (خدمة أو غير مخزني)' : (k.mv && k.inQ === 0 && k.outQ > 0 && !(k.cs > 0) && !(k.q > 0)) || (svcN && k.inQ === 0 && !(k.q > 0)) ? 'خرج بالبيع بدون أي دخول وبدون تكلفة: غالبًا خدمة أو دفعة مقاولة وليس بضاعة' : '';
+      out.push([p.name || ('منتج ' + p.id), p.code, k.q, k.c, k.sold, p.unit > 0 ? p.unit : '', k.last || '', '', k.openQ, k.mv ? k.net : '', svc]);
+      raw.push({ p: { id: p.id, name: p.name, code: p.code, bal: p.bal, avg: p.avg, buy: p.buy, unit: p.unit, trk: p.trk, cat: p.cat }, moves: p.moves, hasSrc: si.src >= 0, svc });
+    });
+    const noMov = Object.values(prods).filter(p => !p.k.mv && !(p.bal > 0)).length, trkOffN = Object.values(prods).filter(p => /^0$|^no$|^false$/i.test(p.trk)).length;
+    const pname = id => { const p = prods[String(id)]; return p ? (p.code ? p.code + ' - ' : '') + (p.name || ('منتج ' + p.id)) : 'منتج ' + id; };
+    const info = { pname, tots: { sys: r2(tots.sys), wac: r2(tots.wac), fifo: r2(tots.fifo) }, meth: meth || 'sys', products: P.rows.length, moves: S.rows.length, used: out.length, match, cmp, signed, hasTy, balFromProduct: pi.bal >= 0, costFrom: meth === 'fifo' ? 'FIFO' : meth === 'wac' ? 'المتوسط المرجح' : (pi.avg >= 0 ? 'average_price' : pi.buy >= 0 ? 'buy_price' : 'purchase_price (stock)'), mvl: Object.values(prods).filter(p => p.k.mv).map(p => ({ name: p.name || ('منتج ' + p.id), code: p.code, inQ: p.k.inQ, outQ: p.k.outQ, net: r2(p.k.inQ - p.k.outQ), disc: p.k.disc })).sort((a, b) => (b.inQ + b.outQ) - (a.inQ + a.outQ)), hasDisc: si.disc >= 0, noMov, trkOffN, nBal: Object.values(prods).filter(p => p.bal > 0).length, lastMove: maxD, noName: Object.values(prods).filter(p => !p.name).length, storeNames, catNames, inboundV: r2(Object.values(prods).reduce((t, p) => t + (p.k ? p.k.inboundV : 0), 0)), hasExpiry: si.exp >= 0, hasBatch: si.batch >= 0 };
+    return { d: { name: 'daftra', headers: ['الصنف', 'الكود', 'الكمية', 'التكلفة', 'المباع', 'سعر البيع', 'آخر بيع', 'الجرد', 'الافتتاحي', 'صافي الحركات', 'تصنيف'], rows: out }, m: { name: 0, code: 1, qty: 2, cost: 3, sold: 4, price: 5, last: 6, open: 8, net: 9, svc: 10, __sale: true, __raw: raw, __meth: meth || 'sys', __storeNames: storeNames, __catNames: catNames, __hasExpiry: si.exp >= 0, __hasBatch: si.batch >= 0 }, info };
   }
   // ---- suppliers tied to inventory (needs the purchase-orders export; items are read from the order lines)
   function isPO(d) { return d && d.headers && colOf(d, /^supplier_id$/) >= 0 && (colOf(d, /^(purchaseorderitem|items|purchase_order_items)$/) >= 0 || d.headers.some(h => /purchaseorder/i.test(norm(h)))) && colOf(d, /^product_id$/) < 0; }
@@ -66,20 +124,110 @@
     const list = Object.values(bs).map(b => { const ld = b.ls.map(l => l.dt).filter(Boolean).sort().pop() || '', lat = b.ls.filter(l => l.dt === ld).sort((x, y) => String(y.oid).localeCompare(String(x.oid)))[0], lo = b.ls.filter(l => !lat || l.oid === lat.oid), lq = lo.reduce((t, l) => t + l.q, 0), la = lo.reduce((t, l) => t + l.q * l.u, 0); return { name: b.name, q: r2(b.q), amt: r2(b.amt), avg: b.q ? r2(b.amt / b.q) : 0, items: b.items.size, n: b.n, orders: b.ords.size, lastDt: ld, lastPrice: lq ? r2(la / lq) : 0, maxP: r2(Math.max(0, ...b.ls.map(l => l.u))), topItem: (() => { const m = {}; b.ls.forEach(l => m[l.pid] = (m[l.pid] || 0) + l.q); const k = Object.keys(m).sort((x, y) => m[y] - m[x])[0]; return k === undefined ? '' : prodName(k) + ' (' + r2(m[k]) + ')'; })() }; }).sort((a, b) => b.q - a.q);
     const cmpP = Object.keys(pp).map(k => { const arr = Object.keys(pp[k]).map(sp => ({ name: names[sp] || ('مورد ' + sp), avg: pp[k][sp].q ? pp[k][sp].amt / pp[k][sp].q : 0 })).filter(x => x.avg > 0).sort((a, b) => a.avg - b.avg); return arr.length > 1 ? { item: prodName(k), best: arr[0], worst: arr[arr.length - 1], n: arr.length } : null; }).filter(Boolean).sort((a, b) => (b.worst.avg - b.best.avg) / b.best.avg - (a.worst.avg - a.best.avg) / a.best.avg).slice(0, 10);
     const byItem = Object.keys(pp).map(k => ({ item: prodName(k), sups: Object.keys(pp[k]).map(sp => ({ name: names[sp] || ('مورد ' + sp), q: r2(pp[k][sp].q), avg: pp[k][sp].q ? r2(pp[k][sp].amt / pp[k][sp].q) : 0 })).sort((a, b) => b.q - a.q) }));
-    return { list, cmpP, lines: lines.length, byItem };
+    const totAmt = r2(lines.reduce((t, l) => t + l.q * l.u, 0)), totQ = r2(lines.reduce((t, l) => t + l.q, 0));
+    list.forEach(x => { x.share = totAmt ? r2(x.amt / totAmt * 100) : 0; x.shareQ = totQ ? r2(x.q / totQ * 100) : 0; });
+    const price = {}; lines.forEach(l => { if (!(l.u > 0)) return; const o = price[l.pid] = price[l.pid] || { pid: l.pid, item: prodName(l.pid), q: 0, amt: 0, min: Infinity, max: 0, minSup: '', minDt: '', ls: [] };
+      o.q += l.q; o.amt += l.q * l.u; o.ls.push(l); if (l.u < o.min) { o.min = l.u; o.minSup = names[l.sup] || ('مورد ' + l.sup); o.minDt = l.dt || ''; } if (l.u > o.max) o.max = l.u; });
+    const prices = Object.values(price).map(o => { const avg = o.q ? o.amt / o.q : 0, ls = o.ls.slice().sort((a, b) => (a.dt || '').localeCompare(b.dt || ''));
+      const first = ls[0], lastL = ls[ls.length - 1];
+      return { item: o.item, q: r2(o.q), min: r2(o.min), avg: r2(avg), max: r2(o.max), minSup: o.minSup, minDt: o.minDt,
+        saving: r2(Math.max(0, (avg - o.min) * o.q)), trend: ls.length > 1 && first.u > 0 ? r2((lastL.u - first.u) / first.u * 100) : null,
+        firstP: first ? r2(first.u) : 0, lastP: lastL ? r2(lastL.u) : 0, nSup: new Set(o.ls.map(l => l.sup)).size }; }).sort((a, b) => b.saving - a.saving);
+    return { list, cmpP, lines: lines.length, byItem, totAmt, totQ, prices };
   }
   function analyze(d, m, o) {
-    const g = (r, k) => m[k] === undefined ? '' : r[m[k]]; let items = [], errs = []; const seen = {};
-    d.rows.forEach((r, i) => { const name = norm(g(r, 'name')), code = norm(g(r, 'code')); if (!name && !code && isNaN(num(g(r, 'qty')))) return; const q = num(g(r, 'qty')), c = num(g(r, 'cost')), s = num(g(r, 'sold')), p = num(g(r, 'price')), ph = num(g(r, 'phys')), last = iso(g(r, 'last')); const it = { row: i + 2, name: name || code, code, q: isNaN(q) ? 0 : q, c: isNaN(c) ? 0 : c, sold: isNaN(s) ? 0 : s, hasSold: !isNaN(s), price: isNaN(p) ? 0 : p, phys: ph, hasPhys: !isNaN(ph), last, issues: [] };
-      if (!name) it.issues.push(iss('اسم الصنف', '(فارغ)', 'اسم الصنف فارغ', 'اكتب اسم الصنف في بطاقة المنتج بالبرنامج')); if (isNaN(q)) it.issues.push(iss('الكمية', JSON.stringify(norm(g(r, 'qty'))), 'القيمة مش رقم فمش مقروءة', 'صحّح الكمية في البرنامج أو تأكد إنك اخترت عمود الكمية الصحيح')); else if (q < 0) it.issues.push(iss('الكمية', q, 'كمية سالبة (بعت أكتر من اللي اشتريت أو سجلت)', 'راجع فواتير البيع المسجلة قبل الشراء، أو سجّل تسوية جرد')); if (isNaN(c) || c < 0) it.issues.push(iss('تكلفة الوحدة', JSON.stringify(norm(g(r, 'cost'))), 'التكلفة غير مقروءة أو سالبة', 'أدخل سعر الشراء/التكلفة للصنف في البرنامج')); else if (c === 0 && it.q > 0) it.issues.push(iss('تكلفة الوحدة', 0, 'تكلفة صفر لصنف له رصيد (فقيمة المخزون ناقصة)', 'أدخل سعر شراء للصنف أو سجّل فاتورة شراء له')); if (it.price > 0 && it.c > it.price) it.issues.push(iss('التكلفة/السعر', fmt(it.c) + ' > ' + fmt(it.price), 'التكلفة أعلى من سعر البيع (بيع بخسارة)', 'راجع سعر البيع أو التكلفة'));
-      const k = code || name; if (seen[k]) it.issues.push(iss('الصنف/الكود', k, 'مكرر (نفس الكود/الاسم في الصف ' + seen[k] + ')', 'ادمج الصنفين أو غيّر الكود')); else seen[k] = it.row; it.openQ = m.open !== undefined ? num(g(r, 'open')) : NaN; it.net = m.net !== undefined ? num(g(r, 'net')) : NaN; it.val = r2(Math.max(it.q, 0) * it.c); it.negV = it.q < 0 ? r2(it.q * it.c) : 0; it.svc = m.svc !== undefined ? norm(g(r, 'svc')) : ''; it.cogs = r2(it.sold * it.c); items.push(it); });
-    const svcItems = items.filter(x => x.svc); items = items.filter(x => !x.svc); const negV = r2(items.reduce((t, x) => t + x.negV, 0));
-    const asof = o.asof || items.map(x => x.last).filter(Boolean).sort().pop() || ''; const dd = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
-    items.forEach(it => { it.days = it.last && asof ? dd(it.last, asof) : null; it.dead = m.__sale ? (it.q > 0 && (!it.last || it.days === null || it.days > o.dead)) : it.q > 0 && ((m.sold !== undefined && it.sold <= 0 && (!it.last || it.days === null || it.days > o.dead)) || (it.last && it.days > o.dead && !(it.sold > 0))); if (!m.__sale && it.q > 0 && m.sold === undefined && it.days === null) it.dead = false; if (it.hasPhys) { it.var = r2(it.phys - it.q); it.varV = r2(it.var * it.c); } });
+    const g = (r, k) => m[k] === undefined ? '' : r[m[k]]; let items = []; const seen = {};
+    const asofX = o.asof || '';
+    d.rows.forEach((r, i) => {
+      const raw = m.__raw && m.__raw[i];
+      const k = raw ? calcItem(raw.p, raw.moves, m.__meth || 'sys', asofX, raw.hasSrc) : null;
+      const name = norm(g(r, 'name')), code = norm(g(r, 'code'));
+      if (!name && !code && isNaN(num(g(r, 'qty')))) return;
+      const q = k ? k.q : num(g(r, 'qty')), c = k ? k.c : num(g(r, 'cost')), sld = k ? k.sold : num(g(r, 'sold')), p = num(g(r, 'price')), ph = num(g(r, 'phys'));
+      const it = { row: i + 2, name: name || code, code, q: isNaN(q) ? 0 : q, c: isNaN(c) ? 0 : c, sold: isNaN(sld) ? 0 : sld, hasSold: !isNaN(sld), price: isNaN(p) ? 0 : p, phys: ph, hasPhys: !isNaN(ph), last: k ? k.last : iso(g(r, 'last')), lastIn: k ? k.lastIn : '', lastAny: k ? k.lastAny : iso(g(r, 'last')), issues: [] };
+      if (!name) it.issues.push(iss('اسم الصنف', '(فارغ)', 'اسم الصنف فارغ', 'اكتب اسم الصنف في بطاقة المنتج بالبرنامج'));
+      if (isNaN(q)) it.issues.push(iss('الكمية', JSON.stringify(norm(g(r, 'qty'))), 'القيمة مش رقم فمش مقروءة', 'صحّح الكمية في البرنامج أو تأكد إنك اخترت عمود الكمية الصحيح'));
+      else if (q < 0) it.issues.push(iss('الكمية', q, 'كمية سالبة (بعت أكتر من اللي اشتريت أو سجلت)', 'راجع فواتير البيع المسجلة قبل الشراء، أو سجّل تسوية جرد'));
+      if (isNaN(c) || c < 0) it.issues.push(iss('تكلفة الوحدة', JSON.stringify(norm(g(r, 'cost'))), 'التكلفة غير مقروءة أو سالبة', 'أدخل سعر الشراء/التكلفة للصنف في البرنامج'));
+      else if (c === 0 && it.q > 0) it.issues.push(iss('تكلفة الوحدة', 0, 'تكلفة صفر لصنف له رصيد (فقيمة المخزون ناقصة)', 'أدخل سعر شراء للصنف أو سجّل فاتورة شراء له'));
+      if (it.price > 0 && it.c > it.price) it.issues.push(iss('التكلفة/السعر', fmt(it.c) + ' > ' + fmt(it.price), 'التكلفة أعلى من سعر البيع (بيع بخسارة)', 'راجع سعر البيع أو التكلفة'));
+      const kk = code || name; if (seen[kk]) it.issues.push(iss('الصنف/الكود', kk, 'مكرر (نفس الكود/الاسم في الصف ' + seen[kk] + ')', 'ادمج الصنفين أو غيّر الكود')); else seen[kk] = it.row;
+      it.openQ = k ? k.openQ : (m.open !== undefined ? num(g(r, 'open')) : NaN);
+      it.openV = k ? k.openV : NaN; it.purchQ = k ? k.purchQ : NaN; it.purchV = k ? k.purchV : NaN; it.inboundV = k ? k.inboundV : NaN;
+      it.net = k ? k.net : (m.net !== undefined ? num(g(r, 'net')) : NaN);
+      it.val = r2(Math.max(it.q, 0) * it.c); it.negV = it.q < 0 ? r2(it.q * it.c) : 0;
+      it.svc = m.svc !== undefined ? norm(g(r, 'svc')) : '';
+      it.cogs = k ? k.cogs : r2(it.sold * it.c);
+      it.cogsF = k ? k.cogsF : it.cogs; it.cogsW = k ? k.cogsW : it.cogs;
+      it.closeF = k ? k.closeF : it.val; it.closeW = k ? k.closeW : it.val; it.closeS = k ? k.closeS : it.val;
+      it.sales = k ? k.sales : (it.c > 0 && it.price > 0 ? r2(it.sold * it.price) : 0);
+      it.gp = r2(it.sales - it.cogs); it.margin = it.sales > 0 ? r2(it.gp / it.sales * 100) : null;
+      it.cat = raw ? (raw.p.cat || '') : ''; it.stores = k ? k.stores : {}; it.expiry = k ? k.expiry : ''; it.batch = k ? k.batch : '';
+      it.inQ = k ? k.inQ : NaN; it.outQ = k ? k.outQ : NaN; it.disc = k ? k.disc : 0; it.period = k ? k.period : '';
+      items.push(it);
+    });
+    const svcItems = items.filter(x => x.svc); items = items.filter(x => !x.svc);
+    const negV = r2(items.reduce((t, x) => t + x.negV, 0));
+    const asof = asofX || items.map(x => x.lastAny || x.last).filter(Boolean).sort().pop() || '';
+    const dd = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+    items.forEach(it => {
+      it.days = it.last && asof ? dd(it.last, asof) : null;
+      it.daysIn = it.lastIn && asof ? dd(it.lastIn, asof) : null;
+      it.cover = it.sold > 0 && it.q > 0 ? r2(it.q / (it.sold / 365)) : (it.q > 0 ? null : 0);
+      it.avgInvI = !isNaN(it.openV) ? r2((Math.max(it.openV, 0) + it.val) / 2) : it.val;
+      it.turnI = it.avgInvI > 0 && it.cogs > 0 ? r2(it.cogs / it.avgInvI) : (it.cogs > 0 ? null : 0);
+      it.daysI = it.turnI ? r2(365 / it.turnI) : null;
+      const slow = it.q > 0 && it.cover !== null && it.cover >= 1825;
+      const staleSale = !it.last || it.days === null || it.days > o.dead;
+      const staleIn = it.lastIn ? (it.daysIn === null || it.daysIn > o.dead) : (m.__sale ? true : (!it.last || it.days === null || it.days > o.dead));
+      it.dead = it.q > 0 && (slow || ((it.sold <= 0 || staleSale) && staleIn));
+      if (!m.__sale && it.q > 0 && m.sold === undefined && it.days === null && !slow) it.dead = false;
+      it.slow = slow; it.cls = it.q <= 0 ? '-' : it.dead ? 'راكد/بطيء' : (it.turnI !== null && it.turnI >= 4 ? 'سريع' : it.turnI !== null && it.turnI >= 1 ? 'متوسط' : 'بطيء');
+      it.rop = it.sold > 0 ? r2(it.sold / 365 * 21) : 0;
+      it.nrv = it.q > 0 && it.price > 0 && it.c > it.price ? r2(it.q * (it.c - it.price)) : 0;
+      if (it.hasPhys) { it.var = r2(it.phys - it.q); it.varV = r2(it.var * it.c); }
+    });
     const tot = r2(items.reduce((t, x) => t + x.val, 0)), cogs = r2(items.reduce((t, x) => t + x.cogs, 0)), deadV = r2(items.filter(x => x.dead).reduce((t, x) => t + x.val, 0));
-    const withSales = items.filter(x => x.sold > 0).sort((a, b) => b.sold - a.sold), avgInv = m.open !== undefined ? r2((items.reduce((t, x) => t + Math.max(isNaN(x.openQ) ? x.q : x.openQ, 0) * x.c, 0) + tot) / 2) : tot, turn = avgInv > 0 && m.sold !== undefined ? r2(cogs / avgInv) : null, movDiff = items.filter(x => !isNaN(x.net) && Math.abs(x.q - x.net) > 0.0001);
+    const sales = r2(items.reduce((t, x) => t + x.sales, 0)), gp = r2(sales - cogs), margin = sales > 0 ? r2(gp / sales * 100) : null;
+    const hasOpenV = items.some(x => !isNaN(x.openV));
+    const openV = hasOpenV ? r2(items.reduce((t, x) => t + (isNaN(x.openV) ? 0 : x.openV), 0)) : null;
+    const purchV = hasOpenV ? r2(items.reduce((t, x) => t + (isNaN(x.purchV) ? 0 : x.purchV), 0)) : null;
+    const inboundV = hasOpenV ? r2(items.reduce((t, x) => t + (isNaN(x.inboundV) ? 0 : x.inboundV), 0)) : null;
+    const withSales = items.filter(x => x.sold > 0).sort((a, b) => b.sold - a.sold);
+    const avgInv = hasOpenV ? r2((Math.max(openV, 0) + tot) / 2) : (m.open !== undefined ? r2((items.reduce((t, x) => t + Math.max(isNaN(x.openQ) ? x.q : x.openQ, 0) * x.c, 0) + tot) / 2) : tot);
+    const turn = avgInv > 0 && m.sold !== undefined ? r2(cogs / avgInv) : null;
+    const movDiff = items.filter(x => !isNaN(x.net) && Math.abs(x.q - x.net) > 0.0001 && !asofX);
     const vars = items.filter(x => x.hasPhys && Math.abs(x.var) > 0.0001), varNet = r2(vars.reduce((t, x) => t + x.varV, 0));
-    return { items, errs: items.filter(x => x.issues.length), tot, cogs, turn, daysOfStock: turn ? r2(365 / turn) : null, dead: items.filter(x => x.dead).sort((a, b) => b.val - a.val || b.q - a.q), deadV, top: withSales.slice(0, 10), bottom: withSales.length > 10 ? withSales.slice(-5).reverse() : [], svc: svcItems, negV, nNeg: items.filter(x => x.q < 0).length, vars, varNet, hasPhys: items.some(x => x.hasPhys), hasSold: m.sold !== undefined, asof, avgInv, movDiff, sale: !!m.__sale };
+    // FIFO vs weighted-average comparison (both always computed from movements)
+    const cmpMeth = m.__raw ? (() => { const mk = (cf, cl) => { const cg = r2(items.reduce((t, x) => t + x[cf], 0)), cv = r2(items.reduce((t, x) => t + x[cl], 0));
+      const av = r2((Math.max(openV || 0, 0) + cv) / 2); return { cogs: cg, close: cv, gp: r2(sales - cg), margin: sales > 0 ? r2((sales - cg) / sales * 100) : null, turn: av > 0 ? r2(cg / av) : null, avgInv: av }; };
+      return { fifo: mk('cogsF', 'closeF'), wac: mk('cogsW', 'closeW') }; })() : null;
+    // warehouse / category splits
+    const storeNames = m.__storeNames || {}, catNames = m.__catNames || {};
+    const byStore = {}, byCat = {};
+    items.forEach(it => { Object.keys(it.stores || {}).forEach(sid => { const o2 = byStore[sid] = byStore[sid] || { id: sid, name: storeNames[sid] || ('مخزن ' + sid), q: 0, val: 0, cogs: 0, openV: 0, items: 0 };
+        const sq = it.stores[sid]; o2.q = r2(o2.q + sq); o2.val = r2(o2.val + sq * it.c); if (sq !== 0) o2.items++;
+        if (it.q > 0 && sq > 0) { o2.cogs = r2(o2.cogs + it.cogs * sq / it.q); o2.openV = r2(o2.openV + (isNaN(it.openV) ? 0 : it.openV) * sq / it.q); } });
+      if (it.cat) { const o2 = byCat[it.cat] = byCat[it.cat] || { id: it.cat, name: catNames[it.cat] || ('فئة ' + it.cat), q: 0, val: 0, cogs: 0, openV: 0, sales: 0, items: 0 };
+        o2.q = r2(o2.q + it.q); o2.val = r2(o2.val + it.val); o2.cogs = r2(o2.cogs + it.cogs); o2.sales = r2(o2.sales + it.sales); o2.openV = r2(o2.openV + (isNaN(it.openV) ? 0 : it.openV)); o2.items++; } });
+    const finGrp = o2 => { const av = r2((Math.max(o2.openV, 0) + Math.max(o2.val, 0)) / 2); o2.turn = av > 0 && o2.cogs > 0 ? r2(o2.cogs / av) : null; o2.days = o2.turn ? r2(365 / o2.turn) : null; return o2; };
+    // ABC Pareto by COGS (fallback sales, then stock value)
+    const abcBase = items.filter(x => x.cogs > 0).length ? 'cogs' : (sales > 0 ? 'sales' : 'val');
+    const abcSorted = items.slice().sort((a, b) => b[abcBase] - a[abcBase]), abcTot = abcSorted.reduce((t, x) => t + Math.max(x[abcBase], 0), 0);
+    let cum = 0; abcSorted.forEach(x => { cum += Math.max(x[abcBase], 0); const pc = abcTot ? cum / abcTot * 100 : 100; x.abc = pc <= 80 ? 'A' : pc <= 95 ? 'B' : 'C'; x.abcShare = abcTot ? r2(Math.max(x[abcBase], 0) / abcTot * 100) : 0; x.abcCum = r2(pc); });
+    const aging = [['٠-٩٠ يوم', 0, 90], ['٩١-١٨٠ يوم', 91, 180], ['١٨١-٣٦٥ يوم', 181, 365], ['أكثر من سنة', 366, 1e9], ['بدون تاريخ وارد', -1, -1]].map(([lb, lo, hi]) => {
+      const sel = items.filter(x => x.q > 0 && (lo < 0 ? x.daysIn === null && !x.last : ((x.daysIn !== null ? x.daysIn : x.days) !== null && (x.daysIn !== null ? x.daysIn : x.days) >= lo && (x.daysIn !== null ? x.daysIn : x.days) <= hi)));
+      return { lb, n: sel.length, val: r2(sel.reduce((t, x) => t + x.val, 0)) }; });
+    const topBy = key => items.filter(x => x[key] > 0).sort((a, b) => b[key] - a[key]).slice(0, 10);
+    return { items, errs: items.filter(x => x.issues.length), tot, cogs, sales, gp, margin, openV, purchV, inboundV, cmpMeth,
+      turn, daysOfStock: turn ? r2(365 / turn) : null, dead: items.filter(x => x.dead).sort((a, b) => b.val - a.val || b.q - a.q), deadV,
+      top: withSales.slice(0, 10), topVal: topBy('sales'), topGp: topBy('gp'), bottom: withSales.length > 10 ? withSales.slice(-5).reverse() : [],
+      svc: svcItems, negV, nNeg: items.filter(x => x.q < 0).length, vars, varNet, hasPhys: items.some(x => x.hasPhys), hasSold: m.sold !== undefined,
+      asof, asofExplicit: !!asofX, avgInv, movDiff, sale: !!m.__sale, period: (items.find(x => x.period) || {}).period || (asof || '').slice(0, 4),
+      byStore: Object.values(byStore).map(finGrp).sort((a, b) => b.val - a.val), byCat: Object.values(byCat).map(finGrp).sort((a, b) => b.val - a.val),
+      abc: abcSorted, abcBase, aging, hasExpiry: !!m.__hasExpiry, hasBatch: !!m.__hasBatch,
+      mvl: m.__raw ? items.filter(x => !isNaN(x.inQ) && (x.inQ || x.outQ)).map(x => ({ name: x.name, code: x.code, inQ: x.inQ, outQ: x.outQ, net: r2(x.inQ - x.outQ), disc: r2(x.disc || 0) })).sort((a, b) => (b.inQ + b.outQ) - (a.inQ + a.outQ)) : null,
+      vt: m.__raw ? { sys: r2(items.reduce((t, x) => t + x.closeS, 0)), wac: r2(items.reduce((t, x) => t + x.closeW, 0)), fifo: r2(items.reduce((t, x) => t + x.closeF, 0)) } : null };
   }
   const CO = () => { try { return (window.__RHCO && window.__RHCO.name && window.__RHCO.name()) || ''; } catch (e) { return ''; } };
   const tbl = (head, rows) => '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><tr>' + head.map(h => '<th style="background:#14285a;color:#fff;padding:6px;text-align:start;-webkit-print-color-adjust:exact;print-color-adjust:exact">' + h + '</th>').join('') + '</tr>' + rows.map((r, i) => '<tr style="background:' + (i % 2 ? '#f4f6fb' : '#fff') + '">' + r.map(c => '<td style="padding:5px 6px;border-bottom:1px solid #e3e7f0">' + c + '</td>').join('') + '</tr>').join('') + '</table></div>';
@@ -92,7 +240,7 @@
     const rows = Object.keys(m).map(k => ({ k, v: Math.round(m[k] * 100) / 100 })).sort((a, b) => Math.abs(b.v) - Math.abs(a.v)); return { rows, tot: Math.round(rows.reduce((t, x) => t + x.v, 0) * 100) / 100 };
   }
   function recSec(R) {
-    const G = glInv(R.asof), I = R.info || {};
+    const G = glInv(R.asofExplicit ? R.asof : ''), I = R.info || {};
     if (!G) return sec(T('٧. تسوية المخزون مع الدفتر (ميزان المراجعة)', '7. Stock vs ledger'), '<p style="font-size:13px;margin:0">' + T('لمقارنة رصيد المخزون بحساب المخزون في الدفتر (مثل «بضاعة مستوردة») حمّل ملف القيود اليومية (أو دفتر الأستاذ) من تبويب القيود، وبعدها يظهر هنا الفرق وسببه.', 'Load the journal file to reconcile.') + '</p>');
     if (!G.rows.length) return sec(T('٧. تسوية المخزون مع الدفتر (ميزان المراجعة)', '7. Stock vs ledger'), '<p style="font-size:13px;margin:0">' + T('لم أجد في القيود المحمّلة حساب أصول اسمه فيه «مخزون» أو «بضاعة». لو الحساب باسم تاني، قولّي اسمه.', 'No inventory account found in the journal.') + '</p>');
     const gap = Math.round((G.tot - R.tot) * 100) / 100, ok = Math.abs(gap) < 1;
@@ -101,7 +249,88 @@
     else if (gap > 0) ex = T('الدفتر أكبر من تقرير المخزون بمقدار ' + fmt(gap) + '. معناها إن فيه بضاعة مسجّلة في الحسابات ' + (R.items.length ? '' : '(ومفيش أي بضاعة ظاهرة في التقرير) ') + 'لكنها مش ظاهرة كأصناف بكميات. الأسباب المحتملة: (١) البضاعة اتسجلت بقيد يومية أو فاتورة شراء بدون تتبع مخزون، (٢) ملف حركات المخزون ناقص (فيه ' + (I.moves || 0) + ' حركة فقط)، (٣) أصناف البضاعة تتبع المخزون عليها مقفول فاتصنفت غير مخزنية' + (I.trkOffN ? ' (' + I.trkOffN + ' صنف)' : '') + '، (٤) ' + (I.noMov || 0) + ' منتج في ملف المنتجات ليس له رصيد ولا حركة، (٥) تكلفة الأصناف صفر في الملف فقيمتها صفر في التقرير.', 'Ledger is higher than the stock report.');
     else ex = T('تقرير المخزون أكبر من الدفتر بمقدار ' + fmt(-gap) + ': غالبًا استلام بضاعة بالكميات لم يُسجَّل له قيد في الحسابات، أو تكلفة الأصناف في الملف أعلى من المسجّل في الدفتر.', 'Report is higher than the ledger.');
     const need = ok ? '' : '<div style="background:#fff3e0;border:1px solid #ff9800;border-radius:8px;padding:9px 11px;font-size:12.5px;line-height:1.9;margin-top:8px"><b>' + T('عشان بضاعة الحساب تظهر في التقرير محتاج: ', 'To make the goods appear: ') + '</b><ol style="margin:4px 0">' + '<li>' + T('تصدير كل المنتجات مع الرصيد (stock_balance) من كل المخازن، مش مخزن واحد.', 'All products with stock balance from all warehouses.') + '</li><li>' + T('تصدير كل حركات المخزون (StockTransaction) بدون فلتر تاريخ ولا مخزن. الملف الحالي فيه ' + (I.moves || 0) + ' حركة لـ ' + (I.products || 0) + ' منتج.', 'All stock movements, no filters.') + '</li><li>' + T('لو البضاعة المستوردة اتشرت بأوامر شراء، حمّل أوامر الشراء وبنودها (من تبويب الربط) لأن الأداة تقرأ منها الكميات والموردين.', 'Purchase orders and items.') + '</li><li>' + T('في دفترة: افتح كارت صنف من البضاعة وتأكد إن «تتبع المخزون» مفعّل، وإن فيه فاتورة شراء أو رصيد افتتاحي بكمية وتكلفة. لو البضاعة داخلة بقيد يومية فقط، الدفتر هيبان فيه رصيد وتقرير الكميات فاضي، والحل إضافة رصيد افتتاحي بالكميات أو فواتير شراء.', 'Make sure tracking is on and quantities were entered.') + '</li></ol></div>';
-    return sec(T('٧. تسوية المخزون مع الدفتر (ميزان المراجعة)', '7. Stock vs ledger'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('بيقارن قيمة المخزون في التقرير بأرصدة حسابات المخزون والبضاعة في القيود المحمّلة' + (R.asof ? ' حتى ' + R.asof : '') + '.', 'Compares report stock value to ledger inventory accounts.') + '</div>' + tbl(['حساب المخزون في الدفتر', 'الرصيد'], G.rows.map(x => [esc(x.k), fmt(x.v)]).concat([['<b>' + T('إجمالي حسابات المخزون في الدفتر', 'Ledger total') + '</b>', '<b>' + fmt(G.tot) + '</b>']])) + tbl(['البند', 'المبلغ'], [[T('قيمة المخزون في التقرير (كميات موجبة × تكلفة)', 'Report stock value'), fmt(R.tot)], [T('رصيد الدفتر', 'Ledger'), fmt(G.tot)], ['<b>' + T('الفرق (الدفتر - التقرير)', 'Difference') + '</b>', '<b style="color:' + (ok ? '#0b6e4f' : '#c2185b') + '">' + fmt(gap) + '</b>']]) + '<div style="font-size:13px;line-height:1.9;margin-top:6px;background:' + (ok ? '#ecfdf5' : '#fff3e0') + ';border-radius:8px;padding:8px 10px">' + ex + '</div>' + need);
+    return sec(T('٧. تسوية المخزون مع الدفتر (ميزان المراجعة)', '7. Stock vs ledger'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('بيقارن قيمة المخزون في التقرير بأرصدة حسابات المخزون والبضاعة في القيود المحمّلة' + (R.asofExplicit ? ' حتى ' + R.asof : ' (كل القيود، بدون قطع بتاريخ آخر بيع)') + '.', 'Compares report stock value to ledger inventory accounts.') + '</div>' + tbl(['حساب المخزون في الدفتر', 'الرصيد'], G.rows.map(x => [esc(x.k), fmt(x.v)]).concat([['<b>' + T('إجمالي حسابات المخزون في الدفتر', 'Ledger total') + '</b>', '<b>' + fmt(G.tot) + '</b>']])) + tbl(['البند', 'المبلغ'], [[T('قيمة المخزون في التقرير (كميات موجبة × تكلفة)', 'Report stock value'), fmt(R.tot)], [T('رصيد الدفتر', 'Ledger'), fmt(G.tot)], ['<b>' + T('الفرق (الدفتر - التقرير)', 'Difference') + '</b>', '<b style="color:' + (ok ? '#0b6e4f' : '#c2185b') + '">' + fmt(gap) + '</b>']]) + '<div style="font-size:13px;line-height:1.9;margin-top:6px;background:' + (ok ? '#ecfdf5' : '#fff3e0') + ';border-radius:8px;padding:8px 10px">' + ex + '</div>' + need);
+  }
+
+  const bar = (v, mx, col) => '<div style="background:#e5e7eb;border-radius:4px;height:10px;min-width:60px"><div style="background:' + (col || '#1f77b4') + ';height:10px;border-radius:4px;width:' + (mx > 0 ? Math.max(2, Math.min(100, v / mx * 100)) : 0) + '%;-webkit-print-color-adjust:exact;print-color-adjust:exact"></div></div>';
+  function purchRec(R) {
+    if (!R.supp || !R.supp.list.length) return '';
+    const po = R.supp.totAmt, inbound = R.inboundV !== null && R.inboundV !== undefined ? R.inboundV : (R.info ? R.info.inboundV : null);
+    const G = glSup(), glCr = G ? r2(G.reduce((t, x) => t + x.cr, 0)) : null;
+    const rows = [[T('مشتريات أوامر الشراء (PO)', 'Purchase orders'), fmt(po)], [T('قيمة الوارد للمخزون من الحركات (كل الفترات)', 'Stock-in value (movements)'), inbound === null || inbound === undefined ? T('غير متاح', 'n/a') : fmt(inbound)],
+      ['<b>' + T('فرق المشتريات (أوامر الشراء − الوارد)', 'Difference PO - stock-in') + '</b>', inbound === null || inbound === undefined ? '-' : '<b>' + fmt(r2(po - inbound)) + '</b>'],
+      [T('دائن حسابات الموردين في الدفتر (مشتريات مسجلة)', 'Supplier GL credits'), glCr === null ? T('غير متاح (لا قيود محمّلة)', 'n/a (no journal)') : fmt(glCr)],
+      [T('فرق أوامر الشراء عن دائن الموردين', 'PO vs supplier GL'), glCr === null ? '-' : fmt(r2(po - glCr))]];
+    return sec(T('مطابقة المشتريات: أوامر الشراء ↔ الوارد للمخزون ↔ الموردين بالدفتر', 'Purchases reconciliation'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('الفرق ممكن يكون: أوامر شراء لسه ما استلمتش، ضريبة/خدمات في الأمر، توقيت تسجيل، أو وارد بدون أمر شراء. الأرقام للمراجعة مش قيد.', 'Differences: unreceived orders, VAT/services, timing.') + '</div>' + tbl(['البند', 'المبلغ'], rows));
+  }
+  function dashSec(R) {
+    let h = '';
+    const share = v => R.sales > 0 ? r2(v / R.sales * 100) : 0;
+    const topRows = arr => arr.map((x, i) => [i + 1, esc(x.code || '-'), esc(x.name), x.sold, fmt(x.sales), fmt(x.cogs), fmt(x.gp), x.margin === null ? '-' : x.margin + '%', x.turnI === null ? '-' : x.turnI, x.daysI === null ? '-' : x.daysI, fmt(x.val), share(x.sales) + '%', bar(x.sales, arr[0] ? arr[0].sales : 0)]);
+    if (R.top && R.top.length) h += sec(T('لوحة المخزون: أعلى صنف (أعلى ١٠)', 'Dashboard: top 10 items'),
+      '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('أعلى صنف بالكمية: «' + esc(R.top[0].name) + '» (' + R.top[0].sold + '). وأعلى صنف بقيمة المبيعات: «' + esc((R.topVal[0] || R.top[0]).name) + '» (' + fmt((R.topVal[0] || R.top[0]).sales) + '). وأعلى صنف بمجمل الربح: «' + esc((R.topGp[0] || R.top[0]).name) + '» (' + fmt((R.topGp[0] || R.top[0]).gp) + '). الجدول مرتب بالكمية المباعة في فترة ' + (R.period || '') + '، والدوران = تكلفة مبيعات الصنف ÷ متوسط مخزونه، والأيام = ٣٦٥ ÷ الدوران.', 'Top items by qty/value/profit.') + '</div>' +
+      tbl(['#', 'الكود', 'الصنف', 'الكمية المباعة', 'المبيعات', 'تكلفة المبيعات', 'مجمل الربح', 'هامش الربح', 'الدوران', 'أيام المخزون', 'قيمة المخزون', 'حصة المبيعات %', ''], topRows(R.top)));
+    // turnover ranking per item
+    const ranked = R.items.filter(x => x.q > 0 || x.cogs > 0).slice().sort((a, b) => (b.turnI || 0) - (a.turnI || 0)).slice(0, 15);
+    if (ranked.length) h += sec(T('معدل دوران المخزون لكل صنف (ترتيب وتصنيف سريع/بطيء/راكد)', 'Turnover per item'),
+      '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('الدوران العام ' + (R.turn === null ? '-' : R.turn) + ' مرة (' + (R.daysOfStock === null ? '-' : R.daysOfStock) + ' يوم). تصنيف الصنف: سريع دوران ≥٤، متوسط ≥١، بطيء أقل من ١، راكد/بطيء لو مفيش بيع من أكثر من ' + IV.dead + ' يوم وآخر وارد قديم أو تغطية ≥٥ سنوات. أيام التغطية = الرصيد ÷ متوسط البيع اليومي.', 'Turnover ranking.') + '</div>' +
+      tbl(['الترتيب', 'الكود', 'الصنف', 'الدوران', 'أيام المخزون', 'أيام التغطية', 'التصنيف', 'قيمة المخزون'], ranked.map((x, i) => [i + 1, esc(x.code || '-'), esc(x.name), x.turnI === null ? '-' : x.turnI, x.daysI === null ? '-' : x.daysI, x.cover === null ? T('بدون بيع', 'no sales') : fmt(x.cover), esc(x.cls), fmt(x.val)])));
+    // ABC
+    if (R.abc && R.abc.length) { const cnt = c => R.abc.filter(x => x.abc === c).length;
+      h += sec(T('تحليل ABC (باريتو)', 'ABC Pareto analysis'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('التصنيف حسب ' + (R.abcBase === 'cogs' ? 'تكلفة المبيعات' : R.abcBase === 'sales' ? 'المبيعات' : 'قيمة المخزون') + ': A أول ٨٠٪ تراكمي (' + cnt('A') + ' صنف)، B لحد ٩٥٪ (' + cnt('B') + ' صنف)، C الباقي (' + cnt('C') + ' صنف). ركّز الرقابة والجرد على A.', 'ABC by COGS.') + '</div>' +
+      tbl(['الكود', 'الصنف', 'القيمة', 'حصة %', 'تراكمي %', 'ABC', ''], R.abc.slice(0, 20).map(x => [esc(x.code || '-'), esc(x.name), fmt(x[R.abcBase]), x.abcShare + '%', x.abcCum + '%', '<b>' + x.abc + '</b>', bar(x.abcCum, 100, x.abc === 'A' ? '#0b6e4f' : x.abc === 'B' ? '#ff7f0e' : '#9ca3af')]))); }
+    // warehouse / category
+    const grpTbl = (arr, lb) => arr.length ? tbl([lb, 'أصناف', 'الكمية', 'قيمة المخزون', 'تكلفة المبيعات', 'الدوران', 'أيام المخزون', ''], arr.map(x => [esc(x.name), x.items, x.q, fmt(x.val), fmt(x.cogs), x.turn === null ? '-' : x.turn, x.days === null ? '-' : x.days, bar(Math.max(x.val, 0), Math.max(...arr.map(y => Math.max(y.val, 0)), 1))])) : '<p style="font-size:13px;margin:0">' + T('غير متاح في الملف المحمّل (لا يوجد عمود ' + lb + ').', 'Not available in the loaded file.') + '</p>';
+    h += sec(T('المخزون حسب المخزن (store_id)', 'Stock by warehouse'), grpTbl(R.byStore || [], 'المخزن') + '<div style="font-size:11px;color:#555;margin-top:4px">' + T('كمية كل مخزن = وارد − صادر حركاته، وقيمتها × تكلفة الوحدة الحالية (تشمل السالب إن وجد). دوران المخزن تقريبي بتوزيع تكلفة مبيعات الصنف على مخازنه بنسبة الرصيد.', 'Per-warehouse net movements.') + '</div>');
+    h += sec(T('المخزون حسب الفئة (category_id)', 'Stock by category'), grpTbl(R.byCat || [], 'الفئة'));
+    // reorder / NRV / expiry / aging
+    const rop = R.items.filter(x => x.sold > 0 && x.q <= x.rop).sort((a, b) => a.q - b.q).slice(0, 15);
+    const nrvItems = R.items.filter(x => x.nrv > 0);
+    h += sec(T('نقطة إعادة الطلب، صافي القيمة القابلة للتحقق، الصلاحية والتشغيلة، تقادم المخزون', 'Reorder point, NRV, expiry/batch, aging'),
+      '<div style="font-size:12.5px;line-height:1.9">' + T('نقطة إعادة الطلب = متوسط البيع اليومي × ٢١ يوم (مهلة توريد ١٤ + أمان ٧، افتراض قابل للتعديل في الكود). الحد الأدنى/الأقصى غير متاح في الملف (لا توجد أعمدة min/max).', 'Reorder point = daily sales x 21 days.') + '</div>' +
+      (rop.length ? tbl(['الكود', 'الصنف', 'الرصيد', 'نقطة إعادة الطلب', 'المباع'], rop.map(x => [esc(x.code || '-'), esc(x.name), x.q, x.rop, x.sold])) : '<p style="font-size:13px;margin:4px 0;color:#0b6e4f">' + T('لا صنف وصل نقطة إعادة الطلب حسب الافتراض.', 'Nothing at reorder point.') + '</p>') +
+      '<div style="font-size:12.5px;line-height:1.9;margin-top:8px"><b>' + T('صافي القيمة القابلة للتحقق (NRV): ', 'NRV: ') + '</b>' + (nrvItems.length ? T('تحذير: ' + nrvItems.length + ' صنف تكلفته أعلى من سعر بيعه، مخصص هبوط مقترح ' + fmt(r2(nrvItems.reduce((t, x) => t + x.nrv, 0))) + ' = الرصيد × (التكلفة − سعر البيع).', 'NRV warning.') : T('لا تحذير: لا صنف تكلفته أعلى من سعر بيعه المعلن.', 'No NRV warning.')) + '</div>' +
+      (nrvItems.length ? tbl(['الكود', 'الصنف', 'الرصيد', 'التكلفة', 'سعر البيع', 'مخصص مقترح'], nrvItems.slice(0, 15).map(x => [esc(x.code || '-'), esc(x.name), x.q, fmt(x.c), fmt(x.price), fmt(x.nrv)])) : '') +
+      '<div style="font-size:12.5px;line-height:1.9;margin-top:8px"><b>' + T('الصلاحية والتشغيلة: ', 'Expiry/batch: ') + '</b>' + ((R.hasExpiry || R.hasBatch) ? tbl(['الكود', 'الصنف', 'أقرب صلاحية', 'تشغيلة'], R.items.filter(x => x.expiry || x.batch).slice(0, 20).map(x => [esc(x.code || '-'), esc(x.name), esc(x.expiry || '-'), esc(x.batch || '-')])) : T('غير متاح: ملف الحركات لا يحتوي عمود صلاحية (expiry) ولا تشغيلة (batch/lot)، فلا يمكن تتبع قرب الانتهاء.', 'Unavailable: no expiry/batch column.')) + '</div>' +
+      '<h4 style="margin:10px 0 4px">' + T('تقادم المخزون (حسب آخر وارد)', 'Inventory aging (by last inbound)') + '</h4>' +
+      tbl(['العمر', 'أصناف', 'القيمة', ''], (R.aging || []).map(x => [x.lb, x.n, fmt(x.val), bar(x.val, Math.max(...(R.aging || []).map(y => y.val), 1), '#c2185b')])));
+    return h;
+  }
+  function extraSec(R) {
+    let h = '';
+    // sales <-> COGS + gross profit
+    h += sec(T('مجمل الربح وهامش الربح (مطابقة المبيعات ↔ تكلفة المبيعات)', 'Gross profit and margin'),
+      tbl(['البند', 'المبلغ'], [[T('إيراد المبيعات (فترة ' + (R.period || '') + '، لأصناف لها تكلفة)', 'Sales revenue'), fmt(R.sales)],
+        [T('تكلفة البضاعة المباعة COGS', 'COGS'), fmt(R.cogs)],
+        ['<b>' + T('مجمل الربح', 'Gross profit') + '</b>', '<b>' + fmt(R.gp) + '</b>'],
+        [T('هامش الربح %', 'Gross margin %'), R.margin === null ? '-' : R.margin + '%']]) +
+      '<div style="font-size:12px;color:#444;margin-top:4px">' + T('مجمل الربح = إيراد المبيعات − تكلفة المبيعات. المبيعات من سعر حركة البيع أو سعر بيع الصنف × الكمية المباعة.', 'GP = sales - COGS.') + '</div>');
+    // FIFO vs WAC comparison
+    if (R.cmpMeth) { const F = R.cmpMeth.fifo, W = R.cmpMeth.wac;
+      h += sec(T('مقارنة التقييم: FIFO (الوارد أولًا يُصرف أولًا) ↔ المتوسط المرجح', 'FIFO vs weighted average'),
+        tbl(['البند', 'FIFO', 'المتوسط المرجح', 'الفرق (FIFO − المتوسط)'], [
+          [T('قيمة مخزون آخر الفترة', 'Closing stock'), fmt(F.close), fmt(W.close), fmt(r2(F.close - W.close))],
+          [T('تكلفة البضاعة المباعة', 'COGS'), fmt(F.cogs), fmt(W.cogs), fmt(r2(F.cogs - W.cogs))],
+          [T('مجمل الربح', 'Gross profit'), fmt(F.gp), fmt(W.gp), fmt(r2(F.gp - W.gp))],
+          [T('هامش الربح %', 'Margin %'), F.margin === null ? '-' : F.margin + '%', W.margin === null ? '-' : W.margin + '%', (F.margin === null || W.margin === null) ? '-' : r2(F.margin - W.margin) + '%'],
+          [T('دوران المخزون', 'Turnover'), F.turn === null ? '-' : F.turn, W.turn === null ? '-' : W.turn, (F.turn === null || W.turn === null) ? '-' : r2(F.turn - W.turn)]]) +
+        '<div style="font-size:12.5px;line-height:1.9;margin-top:6px;background:#eef6ff;border-radius:8px;padding:8px 10px">' + T('ليه الفرق؟ FIFO بيصرف أقدم تكلفة الأول، فلو الأسعار طالعة تكون تكلفة مبيعاته أقل ومخزون آخره أغلى (أحدث أسعار) ومجمل ربحه أعلى. المتوسط المرجح بيوزع التكلفة بالتساوي فبيهدّي تقلب الأسعار. الطريقة المعروضة في باقي التقرير هي المختارة من فلتر «طريقة تقييم المخزون» وبتتحفظ اختيارك.', 'Why the difference.') + '</div>');
+    } else h += sec(T('مقارنة التقييم: FIFO ↔ المتوسط المرجح', 'FIFO vs weighted average'), '<p style="font-size:13px;margin:0">' + T('غير متاح لملف يدوي بدون حركات شراء بتواريخ وأسعار؛ يحتاج ملف حركات المخزون.', 'Needs movement lots.') + '</p>');
+    // item-level equation
+    if (R.openV !== null && R.openV !== undefined) {
+      const closeNet = r2(R.tot + R.negV), diff = r2(R.openV + R.purchV - R.cogs - closeNet);
+      h += sec(T('معادلة المخزون على مستوى الصنف: أول الفترة + المشتريات − تكلفة المبيعات = آخر الفترة', 'Opening + purchases - COGS = closing'),
+        tbl(['البند', 'المبلغ'], [[T('مخزون أول الفترة (شامل قيود الافتتاحي في ١ يناير)', 'Opening stock'), fmt(R.openV)],
+          [T('مشتريات/وارد الفترة (قيمة)', 'Purchases (value)'), fmt(R.purchV)],
+          [T('تكلفة البضاعة المباعة', 'COGS'), fmt(R.cogs)],
+          [T('مخزون آخر الفترة (صافي شامل السالب)', 'Closing (net)'), fmt(closeNet)],
+          ['<b>' + T('فرق المعادلة (فروق تقييم/حركات غير بيع)', 'Equation difference') + '</b>', '<b>' + fmt(diff) + '</b>']]) +
+        tbl(['الكود', 'الصنف', 'أول الفترة (قيمة)', 'مشتريات (قيمة)', 'تكلفة المبيعات', 'آخر الفترة (قيمة)'],
+          R.items.slice().sort((a, b) => Math.abs(b.purchV || 0) - Math.abs(a.purchV || 0)).slice(0, 15).map(x => [esc(x.code || '-'), esc(x.name), fmt(x.openV || 0), fmt(x.purchV || 0), fmt(x.cogs), fmt(r2(x.val + x.negV))])));
+    } else h += sec(T('معادلة المخزون: أول الفترة + المشتريات − تكلفة المبيعات = آخر الفترة', 'Inventory equation'), '<p style="font-size:13px;margin:0">' + T('غير متاح لملف يدوي: لا توجد حركات شراء/افتتاحي، فالمشتريات وأول الفترة غير معروفين.', 'Unavailable for a manual file.') + '</p>');
+    h += dashSec(R);
+    h += purchRec(R);
+    return h;
   }
   function report(R) {
     const bad = R.errs.length + R.dead.length + R.vars.length;
@@ -111,10 +340,11 @@
     if (R.vt) h += '<div style="font-size:12.5px;line-height:1.9;margin:8px 0;background:#eef6ff;border-radius:8px;padding:9px 11px"><b>' + T('قيمة المخزون بثلاث طرق: ', 'Stock value, three methods: ') + '</b>' + T('كما في البرنامج ' + fmt(R.vt.sys) + ' | المتوسط المرجح ' + fmt(R.vt.wac) + ' | FIFO (الوارد أولًا يُصرف أولًا) ' + fmt(R.vt.fifo) + '. المعروض في التقرير حسب الطريقة المختارة: ' + R.vm + '. متوسط المخزون (للدوران) = (أول الفترة + آخرها) ÷ 2 = ' + fmt(R.avgInv) + '.', 'sys ' + fmt(R.vt.sys)) + '</div>';
     h += sec(T('١. المتبقي في المخزن', '1. On hand'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('القيمة = الكمية × تكلفة الوحدة. الجدول مرتب من الأعلى قيمة.', 'Value = quantity × unit cost, highest first.') + '</div>' + tbl(['الكود', 'الصنف', 'الكمية', 'تكلفة الوحدة', 'القيمة', 'المباع', 'آخر بيع'], R.items.slice().sort((a, b) => b.val - a.val).slice(0, 30).map(x => [esc(x.code || '-'), esc(x.name), x.q, fmt(x.c), fmt(x.val), x.hasSold ? x.sold : '-', x.last || '-'])) + (R.items.length > 30 ? '<div style="font-size:11px;color:#555">' + T('أكبر 30 صنفًا بالقيمة، والباقي في ملف Excel.', 'Top 30 by value; the rest are in Excel.') + '</div>' : ''));
     h += sec(T('٢. أكثر وأقل الأصناف مبيعًا', '2. Best and worst sellers'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('بيعرض: الأصناف الأكتر بيعًا بالكمية في آخر 365 يومًا، والأقل بيعًا من الأصناف اللي اتباعت فعلًا.', 'Top items by quantity sold in the last 365 days.') + '</div>' + (R.hasSold ? (R.top.length ? '<div style="font-size:13px;margin-bottom:6px"><b>' + T('الأكثر مبيعًا: ', 'Best: ') + '</b>' + esc(R.top[0].name) + ' (' + R.top[0].sold + ')' + (R.bottom.length ? ' | <b>' + T('الأقل مبيعًا (من الأصناف التي بيعت): ', 'Worst (among items sold): ') + '</b>' + esc(R.bottom[0].name) + ' (' + R.bottom[0].sold + ')' : ' <span style="color:#8a6d00">' + T('(الأصناف المباعة قليلة (' + R.top.length + ') فكلها في قائمة الأكثر مبيعًا ولا توجد قائمة أقل مبيعًا منفصلة)', 'few items sold') + '</span>') + '</div>' + tbl(['الترتيب', 'الكود', 'الصنف', 'الكمية المباعة', 'تكلفة المبيعات'], R.top.map((x, i) => ['أعلى ' + (i + 1), esc(x.code || '-'), esc(x.name), x.sold, fmt(x.cogs)]).concat(R.bottom.map((x, i) => ['أقل ' + (i + 1), esc(x.code || '-'), esc(x.name), x.sold, fmt(x.cogs)]))) : '<p style="font-size:13px;margin:0">' + T('لا توجد مبيعات في الملف.', 'No sales in the file.') + '</p>') : '<p style="font-size:13px;margin:0">' + T('لم يُحدد عمود الكمية المباعة. اربطه من الإعدادات أعلاه لتظهر المبيعات والدوران.', 'Map the sold-quantity column to see sales and turnover.') + '</p>'));
-    h += sec(T('٣. الراكد وغير المتحرك', '3. Slow / dead stock'), '<div style="background:#fff8e1;border-radius:8px;padding:9px 11px;font-size:12.5px;line-height:1.9;margin-bottom:8px"><b>' + T('يعني إيه راكد؟ ', 'What is dead stock? ') + '</b>' + T('الصنف الراكد هو صنف له رصيد في المخزن (الكمية أكبر من صفر) ولم يُبَع ولم يخرج من المخزن من أكثر من ' + IV.dead + ' يومًا (تقدر تغيّر عدد الأيام من خانة «راكد بعد»)، أو لم يُبَع أبدًا في الفترة المحمّلة. الأيام تُحسب من آخر بيع حتى ' + (R.asof || 'آخر تاريخ في الملف') + '. القيمة = الكمية × تكلفة الوحدة، أي فلوس واقفة في المخزن. إجمالي الراكد: <b>' + fmt(R.deadV) + '</b> في ' + R.dead.length + ' صنف.', 'Dead stock: on hand but not sold for more than ' + IV.dead + ' days.') + '</div>' + (R.dead.length ? tbl(['الكود', 'الصنف', 'الكمية', 'تكلفة الوحدة', 'القيمة', 'آخر بيع', 'أيام بلا حركة', 'ليه ظهر؟'], R.dead.slice(0, 50).map(x => [esc(x.code || '-'), esc(x.name), x.q, fmt(x.c), fmt(x.val), x.last || T('لم يُبَع', 'never sold'), x.days === null ? '-' : x.days, x.last ? T('رصيد ' + x.q + ' ولا بيع من ' + x.days + ' يوم', 'Stock, no sale for ' + x.days + ' days') : T('رصيد ' + x.q + ' ولا يوجد بيع له في الملف', 'Stock, never sold')])) + (R.dead.length > 50 ? '<div style="font-size:11px;color:#555">' + T('أكبر 50 صنفًا راكدًا بالقيمة، والباقي في ملف Excel.', 'Top 50 by value; rest in Excel.') + '</div>' : '') : '<p style="font-size:13px;margin:0;color:#0b6e4f;font-weight:700">' + T('لا يوجد راكد حسب الإعدادات.', 'No dead stock under the settings.') + '</p>'));
-    h += sec(T('٤. انحراف المخزون (الجرد الفعلي مقابل الدفتر)', '4. Count variance (physical vs book)'), R.hasPhys ? (R.vars.length ? tbl(['الكود', 'الصنف', 'بالدفتر', 'بالجرد', 'الفرق (كمية)', 'قيمة الفرق', 'الحالة'], R.vars.map(x => [esc(x.code || '-'), esc(x.name), x.q, x.phys, x.var, fmt(x.varV), x.var < 0 ? '<b style="color:#c2185b">' + T('عجز يحتاج تسوية', 'Shortage, needs adjustment') + '</b>' : '<b style="color:#ff7f0e">' + T('زيادة تحتاج تسوية', 'Overage, needs adjustment') + '</b>'])) + '<div style="font-size:12px;margin-top:6px">' + T('صافي الفرق ', 'Net variance ') + '<b>' + fmt(R.varNet) + '</b>' + T(' (سالب = عجز).', ' (negative = shortage).') + '</div>' : '<p style="font-size:13px;margin:0;color:#0b6e4f;font-weight:700">' + T('الجرد مطابق للدفتر.', 'Count matches the books.') + '</p>') : '<p style="font-size:13px;margin:0">' + T('لم يُحدد عمود الجرد الفعلي.', 'Counted-quantity column not mapped.') + '</p>');
+    h += sec(T('٣. الراكد وغير المتحرك', '3. Slow / dead stock'), '<div style="background:#fff8e1;border-radius:8px;padding:9px 11px;font-size:12.5px;line-height:1.9;margin-bottom:8px"><b>' + T('يعني إيه راكد؟ ', 'What is dead stock? ') + '</b>' + T('الصنف الراكد هو صنف له رصيد في المخزن (الكمية أكبر من صفر) ولم يُبَع ولم يخرج من المخزن من أكثر من ' + IV.dead + ' يومًا (تقدر تغيّر عدد الأيام من خانة «راكد بعد»)، أو لم يُبَع أبدًا في الفترة المحمّلة. الأيام تُحسب من آخر بيع حتى ' + (R.asof || 'آخر تاريخ في الملف') + '. القيمة = الكمية × تكلفة الوحدة، أي فلوس واقفة في المخزن. إجمالي الراكد: <b>' + fmt(R.deadV) + '</b> في ' + R.dead.length + ' صنف.', 'Dead stock: on hand but not sold for more than ' + IV.dead + ' days.') + '</div>' + (R.dead.length ? tbl(['الكود', 'الصنف', 'الكمية', 'تكلفة الوحدة', 'القيمة', 'آخر بيع', 'آخر وارد', 'أيام بلا بيع', 'أيام التغطية', 'ليه ظهر؟'], R.dead.slice(0, 50).map(x => [esc(x.code || '-'), esc(x.name), x.q, fmt(x.c), fmt(x.val), x.last || T('لم يُبَع', 'never sold'), x.lastIn || '-', x.days === null ? '-' : x.days, x.cover === null ? T('بدون بيع', 'no sales') : fmt(x.cover), x.slow ? T('بطيء: تغطية ' + fmt(x.cover) + ' يوم (بيع ' + x.sold + ' ورصيد ' + x.q + ')', 'Slow: ' + fmt(x.cover) + ' days cover') : x.last ? T('رصيد ' + x.q + ' ولا بيع من ' + x.days + ' يوم وآخر وارد ' + (x.lastIn || '-'), 'Stock, no sale') : T('رصيد ' + x.q + ' ولا يوجد بيع له وآخر وارد ' + (x.lastIn || 'غير معروف'), 'Stock, never sold')])) + (R.dead.length > 50 ? '<div style="font-size:11px;color:#555">' + T('أكبر 50 صنفًا راكدًا بالقيمة، والباقي في ملف Excel.', 'Top 50 by value; rest in Excel.') + '</div>' : '') : '<p style="font-size:13px;margin:0;color:#0b6e4f;font-weight:700">' + T('لا يوجد راكد حسب الإعدادات.', 'No dead stock under the settings.') + '</p>'));
+    h += sec(T('٤. انحراف المخزون (الجرد الفعلي مقابل الدفتر)', '4. Count variance (physical vs book)'), R.hasPhys ? (R.vars.length ? tbl(['الكود', 'الصنف', 'بالدفتر', 'بالجرد', 'الفرق (كمية)', 'قيمة الفرق', 'الحالة'], R.vars.map(x => [esc(x.code || '-'), esc(x.name), x.q, x.phys, x.var, fmt(x.varV), x.var < 0 ? '<b style="color:#c2185b">' + T('عجز يحتاج تسوية', 'Shortage, needs adjustment') + '</b>' : '<b style="color:#ff7f0e">' + T('زيادة تحتاج تسوية', 'Overage, needs adjustment') + '</b>'])) + '<div style="font-size:12px;margin-top:6px;line-height:1.9">' + T('صافي الفرق ', 'Net variance ') + '<b>' + fmt(R.varNet) + '</b>' + T(' (سالب = عجز). نسبة العجز = |صافي الفرق| ÷ قيمة المخزون بالدفتر = ', ' Shrinkage % = |variance| / book stock = ') + '<b>' + (R.tot > 0 ? r2(Math.abs(R.varNet) / R.tot * 100) + '%' : '-') + '</b></div>' + (R.varNet !== 0 ? '<div style="background:#fff3e0;border:1px solid #ff9800;border-radius:8px;padding:9px 11px;font-size:12.5px;line-height:1.9;margin-top:8px"><b>' + T('قيد تسوية مقترح (لا يُسجَّل تلقائيًا): ', 'Proposed adjustment entry (not posted): ') + '</b>' + (R.varNet < 0 ? T('مدين: عجز مخزون/تكلفة البضاعة المباعة ' + fmt(-R.varNet) + ' — دائن: المخزون ' + fmt(-R.varNet), 'Dr Shrinkage / Cr Inventory ' + fmt(-R.varNet)) : T('مدين: المخزون ' + fmt(R.varNet) + ' — دائن: فائض جرد/تكلفة البضاعة المباعة ' + fmt(R.varNet), 'Dr Inventory / Cr Overage ' + fmt(R.varNet))) + '</div>' : '') : '<p style="font-size:13px;margin:0;color:#0b6e4f;font-weight:700">' + T('الجرد مطابق للدفتر.', 'Count matches the books.') + '</p>') : '<p style="font-size:13px;margin:0">' + T('لم يُحدد عمود الجرد الفعلي.', 'Counted-quantity column not mapped.') + '</p>');
     if (R.movDiff && R.movDiff.length) h += sec(T('٤ب. فرق رصيد المنتج عن حركات المخزون', '4b. Product balance vs stock movements'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('رصيد المنتج في البرنامج لا يساوي مجموع حركات الدخول والخروج. السبب غالبًا: حركات غير مسحوبة أو رصيد افتتاحي أو تعديل يدوي. المطلوب: راجع هذه الأصناف في دفترة.', 'The product balance differs from the sum of movements.') + '</div>' + tbl(['الكود', 'الصنف', 'رصيد المنتج', 'صافي الحركات', 'الفرق (كمية)', 'قيمة الفرق'], R.movDiff.slice().sort((a, b) => Math.abs((b.q - b.net) * b.c) - Math.abs((a.q - a.net) * a.c)).slice(0, 30).map(x => [esc(x.code || '-'), esc(x.name), x.q, x.net, r2(x.q - x.net), fmt((x.q - x.net) * x.c)])));
     if (R.mvl && R.mvl.length) { const tin = R.mvl.reduce((t, x) => t + x.inQ, 0), tout = R.mvl.reduce((t, x) => t + x.outQ, 0), td = R.mvl.reduce((t, x) => t + x.disc, 0); h += sec(T('٤د. حركة المخزون: الوارد والصادر والخصم', '4d. Stock movement: in, out, discount'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('بيعرض لكل صنف: كام دخل المخزن (شراء/إرجاع)، وكام خرج (بيع/صرف)، والصافي = الوارد − الصادر. عمود الخصم هو مجموع حقل الخصم في حركات الملف' + (R.hasDisc ? '' : ' (الملف لا يحتوي حقل خصم)') + '. إجمالي الوارد ' + fmt(tin) + '، إجمالي الصادر ' + fmt(tout) + (R.hasDisc ? '، إجمالي الخصم ' + fmt(td) : '') + '. الأكثر حركة أولًا (أول 25).', 'In/out per item.') + '</div>' + tbl(['الكود', 'الصنف', 'الوارد', 'الصادر', 'الصافي', 'الخصم'], R.mvl.slice(0, 25).map(x => [esc(x.code), esc(x.name), x.inQ, x.outQ, x.net, R.hasDisc ? fmt(x.disc) : '-']))); }
+    h += extraSec(R);
     h += lgHtml();
     h += recSec(R);
     if (R.svc && R.svc.length) h += sec(T('٦. أصناف خدمية أو دفعات (خارج رصيد المخزون)', '6. Services / progress billings (excluded)'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('الأصناف دي خرجت بالبيع في الحركات ولم يدخل منها أي كمية ولا لها تكلفة، أو تتبع المخزون مقفول عليها، فالأرجح خدمات أو دفعات مقاولة (مثل «توريد وتركيب» و«دفعة من...»). تم استبعادها من قيمة المخزون والراكد والأخطاء. لو بعضها بضاعة فعلًا، يبقى الشراء الخاص بها مش مسجّل كحركة مخزون.', 'Excluded from stock.') + '</div>' + tbl(['الكود', 'الصنف', 'الكمية المباعة/الصافي', 'السبب'], R.svc.slice(0, 40).map(x => [esc(x.code || '-'), esc(x.name), x.q, esc(x.svc)])) + (R.svc.length > 40 ? '<div style="font-size:11px;color:#555">' + T('أول 40 صنفًا من ' + R.svc.length, 'First 40') + '</div>' : ''));
@@ -158,7 +388,9 @@
     const A = accs.map(k => { const o = { k, byY: {} }; yrs.forEach(y => { let op = 0, d = 0, c = 0; M.forEach(l => { if (l.code + ' - ' + l.acct !== k) return; const yy = l.date.slice(0, 4), v = (+l.dr || 0) - (+l.cr || 0); if (yy < y) op += v; else if (yy === y) { d += +l.dr || 0; c += +l.cr || 0; } }); o.byY[y] = r2(op + d - c); }); return o; });
     const cp = l => { const oth = (byEk[l.ek] || []).filter(x => x !== l && !isI(x)); const m = {}; oth.forEach(x => { const k = x.acct || x.code; m[k] = (m[k] || 0) + (+x.dr || 0) + (+x.cr || 0); }); return Object.keys(m).sort((a, b) => m[b] - m[a]).slice(0, 3); };
     const cg = {}; L.forEach(l => { if (/^5/.test(String(l.code)) && /تكلفة (المبيعات|البضاعة|بضاعة|المباع)|cost of (goods|sales)|cogs/i.test(l.acct)) { const yy = l.date.slice(0, 4); cg[yy] = (cg[yy] || 0) + (+l.dr || 0) - (+l.cr || 0); } });
-    return { yrs, accs, Y, A, M, cp, ALL, cg };
+    const sl = {}; L.forEach(l => { if (/^4/.test(String(l.code)) && /إيراد|ايراد|مبيعات|sales|revenue/i.test(l.acct) && !/مردود|خصم/i.test(l.acct)) { const yy = l.date.slice(0, 4); sl[yy] = (sl[yy] || 0) + (+l.cr || 0) - (+l.dr || 0); } });
+    Object.keys(cg).forEach(k => cg[k] = r2(cg[k])); Object.keys(sl).forEach(k => sl[k] = r2(sl[k]));
+    return { yrs, accs, Y, A, M, cp, ALL, cg, sl };
   }
   function lgHtml() {
     const D = lgData();
@@ -181,6 +413,7 @@
       const cg = D.cg[y], av = (YR.open + YR.close) / 2, tov = cg && av > 0 ? cg / av : null;
       let a2 = '<ul style="margin:4px 0;padding-inline-start:22px;line-height:2;font-size:13px"><li><b>' + T('اللي يقدر يعرضه من القيود: ', 'What the ledger can show: ') + '</b>' + T('رصيد البضاعة آخر كل سنة، الإضافات والخروج، حركة كل شهر، القيود نفسها، ومين الحساب المقابل (المورد أو المصروف).', 'Balances, movements, entries, counter accounts.') + '</li>';
       a2 += '<li>' + (tov !== null ? T('دوران المخزون من الدفتر لسنة ' + y + ': تكلفة البضاعة المباعة ' + fmt(r2(cg)) + ' ÷ متوسط الرصيد ' + fmt(r2(av)) + ' = ' + (Math.round(tov * 100) / 100) + ' مرة (يعني البضاعة بتتصرف كل ' + Math.round(365 / tov) + ' يوم تقريبًا). تقدير من الحسابات مش من الأصناف.', 'Turnover from the ledger.') : T('دوران المخزون: ما لقيتش حساب «تكلفة البضاعة المباعة» له حركة في ' + y + '، فلا يمكن حساب الدوران من الدفتر.', 'No cost-of-goods-sold account with movement, turnover not computable.')) + '</li>';
+      a2 += '<li>' + (D.sl[y] !== undefined && cg !== undefined ? T('مجمل الربح من الدفتر لسنة ' + y + ': إيراد المبيعات ' + fmt(D.sl[y]) + ' − تكلفة البضاعة المباعة ' + fmt(r2(cg)) + ' = مجمل الربح ' + fmt(r2(D.sl[y] - cg)) + '، وهامش الربح ' + (D.sl[y] ? r2((D.sl[y] - cg) / D.sl[y] * 100) : 0) + '٪. ومعادلة المخزون: أول ' + fmt(YR.open) + ' + إضافات/مشتريات ' + fmt(YR.dr) + ' − آخر ' + fmt(YR.close) + ' = خروج ' + fmt(YR.cr) + '.', 'Gross profit from ledger.') : T('مجمل الربح من الدفتر: يحتاج حساب إيراد مبيعات وحساب تكلفة بضاعة مباعة لهما حركة في ' + y + ' (غير متاح كاملًا).', 'Gross profit n/a.')) + '</li>';
       a2 += '<li><b>' + T('اللي مش ممكن بدون بيانات مخزون: ', 'Not possible without stock data: ') + '</b>' + T('تحليل على مستوى الصنف (أكتر صنف مبيعًا، تكلفة كل صنف، الراكد، الكميات، الجرد، دوران كل صنف). القيد اليدوي بيسجل مبلغ بس، من غير صنف ولا كمية.', 'Item-level analysis needs item/quantity data.') + '</li></ul>';
       h += box(a2, '#eef6ff'); }
     // entries of the selected year
@@ -224,7 +457,8 @@
       return h + a + '<div class="row" style="margin-top:8px"><label style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" id="iv-man"> ' + T('متقدم: ربط يدوي (لملفات من برامج أخرى فقط)', 'Advanced: manual mapping') + '</label></div></div>';
     }
     if (Pi && Si && !IV.manual) {
-      if (!IV.meth) IV.meth = 'sys'; const B = buildDaftra(Pi[1], Si[1], IV.dead, IV.meth), I = B.info; IV.ci = applyCount(B, C.filter(x => x !== Pi && x !== Si)); const R = analyze(B.d, B.m, IV); R.mvl = I.mvl; R.info = I; R.hasDisc = I.hasDisc; R.vt = I.tots; R.vm = ({ sys: 'كما في البرنامج', wac: 'المتوسط المرجح', fifo: 'FIFO' })[IV.meth]; const POi = C.find(x => isPO(x[1])), POLi = C.find(x => isPOL(x[1])), SUPi = C.find(x => isSup(x[1])); if (POi) R.supp = buildSupp(POi[1], SUPi && SUPi[1], POLi && POLi[1], I.pname); IV.R = R; IV.B = B;
+      if (!IV.meth) { try { IV.meth = localStorage.getItem('rh_inv_meth') || 'wac'; } catch (e) { IV.meth = 'wac'; } if (!/^(sys|wac|fifo)$/.test(IV.meth)) IV.meth = 'wac'; }
+      const B = buildDaftra(Pi[1], Si[1], IV.dead, IV.meth), I = B.info; IV.ci = applyCount(B, C.filter(x => x !== Pi && x !== Si)); const R = analyze(B.d, B.m, IV); if (!R.mvl) R.mvl = I.mvl; R.info = I; R.hasDisc = I.hasDisc; if (!R.vt) R.vt = I.tots; R.vm = ({ sys: 'كما في البرنامج', wac: 'المتوسط المرجح', fifo: 'FIFO' })[IV.meth]; const POi = C.find(x => isPO(x[1])), POLi = C.find(x => isPOL(x[1])), SUPi = C.find(x => isSup(x[1])); if (POi) R.supp = buildSupp(POi[1], SUPi && SUPi[1], POLi && POLi[1], I.pname); IV.R = R; IV.B = B;
       let a = '<div class="row"><label>' + T('راكد بعد (يوم)', 'Dead after (days)') + '<input type="number" id="iv-dead" min="1" value="' + IV.dead + '" style="min-width:80px"></label><label>' + T('حتى تاريخ (اختياري)', 'As of (optional)') + '<input type="date" id="iv-asof" value="' + esc(IV.asof) + '"></label><label>' + T('طريقة تقييم المخزون', 'Valuation') + '<select id="iv-meth"><option value="sys"' + (IV.meth === 'sys' ? ' selected' : '') + '>' + T('كما هو مسجل في البرنامج (متوسط التكلفة)', 'As in the program') + '</option><option value="wac"' + (IV.meth === 'wac' ? ' selected' : '') + '>' + T('المتوسط المرجح (محسوب من حركات الشراء)', 'Weighted average') + '</option><option value="fifo"' + (IV.meth === 'fifo' ? ' selected' : '') + '>' + T('الوارد أولًا يُصرف أولًا (FIFO)', 'FIFO') + '</option></select></label><label style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" id="iv-man"> ' + T('متقدم: ربط يدوي (لملفات من برامج أخرى فقط)', 'Advanced: manual mapping (other programs only)') + '</label></div>';
       a += '<div class="hint" style="line-height:1.9">' + T('تم الربط تلقائيًا من ملفات دفترة: «' + esc(Pi[1].name) + '» (' + I.products + ' منتج) + «' + esc(Si[1].name) + '» (' + I.moves + ' حركة)، والربط بينهم برقم المنتج. اسم الصنف والكود من المنتجات، والرصيد ' + (I.balFromProduct ? 'من رصيد المنتج' : 'من مجموع الحركات') + '، والتكلفة من ' + I.costFrom + '، والمبيعات من حركات الخروج في آخر 365 يومًا قبل ' + (I.lastMove || '-') + '. ' + (I.cmp ? 'تحقق: رصيد الحركات يطابق رصيد المنتج في ' + I.match + ' من ' + I.cmp + ' منتج.' : '') + (I.cmp && I.match < I.cmp * 0.8 ? ' <b style="color:#b45309">تنبيه: تطابق ضعيف، راجع اتجاه الحركات (دخول/خروج) قبل الاعتماد على المبيعات والراكد.</b>' : ''), 'Daftra files joined automatically by product id.') + '</div>';
       { const oth = C.filter(x => x !== Pi && x !== Si); a += '<div class="row" style="margin-top:8px"><label>' + T('ملف الجرد الفعلي (اختياري): اختر ملف عدّ المخزن لمقارنته بالرصيد', 'Physical count file (optional)') + '<select id="iv-cnt" style="min-width:260px"><option value="">— ' + T('بدون ملف جرد', 'No count file') + ' —</option>' + oth.map(x => '<option value="' + x[0] + '"' + (String(IV.cnt) === String(x[0]) ? ' selected' : '') + '>' + esc(x[1].name || ('ملف ' + (x[0] + 1))) + '</option>').join('') + '</select></label></div>';
@@ -233,6 +467,20 @@
       { const it = R.items.slice().sort((x, y) => String(x.name).localeCompare(String(y.name), 'ar')); const sel = IV.item !== undefined ? it.find(x => String(x.code) + '|' + x.name === IV.item) : null;
         a += '<div class="row" style="margin-top:8px"><label>' + T('اختر صنف من القائمة (من ملف المنتجات)', 'Pick an item') + '<select id="iv-item" style="min-width:280px"><option value="">— ' + T('كل الأصناف', 'All items') + ' —</option>' + it.map(x => '<option value="' + esc(String(x.code) + '|' + x.name) + '"' + (sel === x ? ' selected' : '') + '>' + esc((x.code ? x.code + ' - ' : '') + x.name) + '</option>').join('') + '</select></label></div>';
         if (sel) a += '<div style="background:#eef2ff;border-radius:8px;padding:10px;margin:8px 0;line-height:2"><b>' + esc(sel.name) + '</b> (' + T('الكود', 'code') + ': ' + esc(sel.code) + ')<br>' + T('الكمية: ', 'Qty: ') + fmt(sel.q) + ' | ' + T('تكلفة الوحدة: ', 'Unit cost: ') + fmt(sel.c) + ' | ' + T('القيمة: ', 'Value: ') + fmt(sel.val) + '<br>' + T('المباع في الفترة: ', 'Sold: ') + fmt(sel.sold) + ' | ' + T('آخر بيع: ', 'Last sale: ') + esc(sel.last || '-') + (sel.dead ? ' | <b style="color:#b45309">' + T('راكد', 'Dead stock') + '</b>' : '') + (sel.issues && sel.issues.length ? '<br><b style="color:#b45309">' + sel.issues.map(i => esc(i.f + ' (' + i.v + '): ' + i.p + ' ← ' + i.a)).join(' ، ') + '</b>' : '') + '</div>'; }
+      { const dl = (id, vals) => '<datalist id="' + id + '">' + vals.map(v => '<option value="' + esc(v) + '">').join('') + '</datalist>';
+        const f = IV.f || {};
+        a += '<div class="row" style="margin-top:8px;flex-wrap:wrap;gap:8px"><b>' + T('فلاتر بحث:', 'Search filters:') + '</b>'
+          + '<label>' + T('الفترة (سنة)', 'Period (year)') + '<input id="iv-f-period" list="iv-dl-period" value="' + esc(f.period || '') + '" placeholder="' + esc(R.period || '') + '" style="min-width:90px"></label>' + dl('iv-dl-period', [R.period || ''].filter(Boolean))
+          + '<label>' + T('المخزن', 'Warehouse') + '<input id="iv-f-store" list="iv-dl-store" value="' + esc(f.store || '') + '" placeholder="' + T('ابحث بالمخزن', 'search warehouse') + '"></label>' + dl('iv-dl-store', (R.byStore || []).map(x => x.name))
+          + '<label>' + T('الفئة', 'Category') + '<input id="iv-f-cat" list="iv-dl-cat" value="' + esc(f.cat || '') + '" placeholder="' + T('ابحث بالفئة', 'search category') + '"></label>' + dl('iv-dl-cat', (R.byCat || []).map(x => x.name))
+          + '<label>' + T('المورد', 'Supplier') + '<input id="iv-f-sup" list="iv-dl-sup" value="' + esc(f.sup || '') + '" placeholder="' + T('ابحث بالمورد', 'search supplier') + '"></label>' + dl('iv-dl-sup', R.supp ? R.supp.list.map(x => x.name) : [])
+          + '<label>' + T('الصنف', 'Item') + '<input id="iv-f-item" list="iv-dl-item" value="' + esc(f.item || '') + '" placeholder="' + T('ابحث بالصنف أو الكود', 'search item/code') + '"></label>' + dl('iv-dl-item', R.items.map(x => (x.code ? x.code + ' - ' : '') + x.name))
+          + '</div>';
+        const hit = (v, q) => !q || String(v).toLowerCase().includes(String(q).toLowerCase());
+        const selItems = R.items.filter(x => hit((x.code || '') + ' ' + x.name, f.item) && hit((R.byCat.find(c2 => c2.id === x.cat) || {}).name || x.cat, f.cat) && (!f.store || Object.keys(x.stores || {}).some(sid => hit((R.byStore.find(s2 => s2.id === sid) || {}).name || sid, f.store))));
+        if (f.item || f.cat || f.store || f.sup || f.period) a += '<div style="background:#eef2ff;border-radius:8px;padding:10px;margin:8px 0;line-height:1.9"><b>' + T('نتيجة الفلتر: ', 'Filter result: ') + '</b>' + T(selItems.length + ' صنف، قيمة مخزون ' + fmt(r2(selItems.reduce((t, x) => t + x.val, 0))) + '، مبيعات ' + fmt(r2(selItems.reduce((t, x) => t + x.sales, 0))) + '، مجمل ربح ' + fmt(r2(selItems.reduce((t, x) => t + x.gp, 0))) + (f.period && f.period !== R.period ? ' — تنبيه: الفترة المعروضة ' + R.period + '، غيّر «حتى تاريخ» لعرض سنة ' + esc(f.period) : '') + (f.sup && R.supp ? ' — المورد: ' + esc((R.supp.list.find(x => hit(x.name, f.sup)) || {}).name || 'غير موجود') + ' مشترياته ' + fmt((R.supp.list.find(x => hit(x.name, f.sup)) || {}).amt || 0) : ''), 'filtered') + '</div>'
+          + tbl(['الكود', 'الصنف', 'الكمية', 'القيمة', 'المباع', 'مجمل الربح', 'الدوران'], selItems.slice(0, 25).map(x => [esc(x.code || '-'), esc(x.name), x.q, fmt(x.val), x.sold, fmt(x.gp), x.turnI === null ? '-' : x.turnI]));
+      }
       return h + a + '<div class="row"><button class="btn" id="iv-pdf">🖨 ' + T('PDF / طباعة', 'PDF / Print') + '</button> <button class="btn" id="iv-xl">⬇ Excel</button></div></div><div class="card" id="ex-body">' + report(R) + '</div>';
     }
     const looksStock = C.some(x => /stocktransaction|stock_transaction/i.test((x[1].headers || []).join(' ')) || isStock(x[1]) || /stock/i.test(x[1].name || ''));
@@ -250,7 +498,8 @@
   function view() { let out = view0(); if (out.indexOf('id="ex-body"') < 0) { const k = out.indexOf('</h3>'); const blk = '<div class="card">' + lgHtml() + '</div>'; out = k >= 0 ? out.slice(0, k + 5) + '</div>' + blk + '<div class="card">' + out.slice(k + 5) : blk + out; } return out; }
   function bind() {
     { const gy = document.getElementById('lg-y'); if (gy) gy.onchange = e => { LG.y = e.target.value; window.__render(); }; const gx = document.getElementById('lg-xl'); if (gx) gx.onclick = lgXl; const gp = document.getElementById('lg-pick'); if (gp) gp.onchange = e => { if (e.target.value && LG.pick.indexOf(e.target.value) < 0) LG.pick.push(e.target.value); LG.y = ''; window.__render(); }; const ga = document.getElementById('lg-auto'); if (ga) ga.onclick = () => { LG.pick = []; LG.y = ''; window.__render(); }; document.querySelectorAll('[data-lgrm]').forEach(b => b.onclick = () => { LG.pick.splice(+b.dataset.lgrm, 1); LG.y = ''; window.__render(); }); }
-    const me = document.getElementById('iv-meth'); if (me) me.onchange = e => { IV.meth = e.target.value; window.__render(); };
+    const me = document.getElementById('iv-meth'); if (me) me.onchange = e => { IV.meth = e.target.value; try { localStorage.setItem('rh_inv_meth', IV.meth); } catch (err) {} window.__render(); };
+    ['period', 'store', 'cat', 'sup', 'item'].forEach(k2 => { const el = document.getElementById('iv-f-' + k2); if (el) el.onchange = e => { IV.f = IV.f || {}; IV.f[k2] = e.target.value; window.__render(); }; });
     const gs = document.getElementById('iv-gosales'); if (gs) gs.onclick = () => { H().S.tab = 'sales'; window.__render(); };
     const dgb = document.getElementById('iv-dg'); if (dgb) dgb.onclick = () => { IV.dg = !IV.dg; window.__render(); };
     const gc = document.getElementById('iv-goconn'); if (gc) gc.onclick = () => { H().S.tab = 'conn'; window.__render(); };
@@ -289,6 +538,16 @@
     } else {
       h += '<div style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;border-radius:8px;padding:10px 12px;margin:8px 0;line-height:1.9"><b>' + T('ناقص ملف: أوامر الشراء.', 'Missing: purchase orders.') + '</b> ' + T('تحليل الموردين بالأصناف والأسعار بيقرأ من ملف «أوامر الشراء» وملف «بنود أوامر الشراء» (يحتوي supplier_id ورقم المنتج والكمية والسعر). حمّلهم من تبويب «الربط مع دفترة» (اختار أوامر الشراء والموردين) أو من تصدير دفترة، وهيظهر: أكتر مورد، متوسط سعر كل مورد لكل صنف، والمقارنة. ملف حركات المخزون لا يحتوي اسم المورد فمش كافي.', 'Load purchase orders and items.') + '</div>';
       const G = glSup(); if (G) h += sec(T('بديل من الدفتر: مشتريات كل مورد (إجمالي، بدون أصناف)', 'From the ledger: purchases per supplier'), '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('من حسابات الموردين في القيود المحمّلة: الدائن = مشتريات وفواتير، المدين = سداد. ده بيجاوب «أكتر مورد» بالمبلغ بس، ولا يعطي متوسط سعر الأصناف.', 'Credits are purchases, debits payments.') + '</div>' + tbl(['حساب المورد', 'إجمالي المشتريات (دائن)', 'السداد (مدين)', 'الرصيد المستحق', 'آخر فاتورة'], G.slice(0, 25).map(x => [esc(x.k), fmt(x.cr), fmt(x.dr), fmt(x.cr - x.dr), x.last || '-'])));
+    }
+    if (R.supp && R.supp.list.length) {
+      const L2 = R.supp.list.slice().sort((a, b) => b.amt - a.amt);
+      h += sec(T('أكثر مورد اشترينا منه (بالقيمة والكمية)', 'Top suppliers by value/qty'),
+        '<div style="font-size:13px;margin-bottom:6px">' + T('أكثر مورد بالقيمة: «' + esc(L2[0].name) + '» (' + fmt(L2[0].amt) + '، حصة ' + L2[0].share + '٪). وأكثر مورد بالكمية: «' + esc(R.supp.list[0].name) + '» (' + R.supp.list[0].q + ' وحدة، حصة كمية ' + R.supp.list[0].shareQ + '٪). إجمالي المشتريات ' + fmt(R.supp.totAmt) + '.', 'Top supplier.') + '</div>' +
+        tbl(['المورد', 'قيمة المشتريات', 'حصة القيمة %', 'الكمية', 'حصة الكمية %', 'عدد الأصناف', 'متوسط السعر', ''], L2.slice(0, 15).map(x => [esc(x.name), fmt(x.amt), x.share + '%', x.q, x.shareQ + '%', x.items, fmt(x.avg), bar(x.amt, L2[0].amt, '#2ca02c')])));
+      if (R.supp.prices && R.supp.prices.length) h += sec(T('تحليل أقل سعر شراء لكل صنف', 'Lowest purchase price per item'),
+        '<div style="font-size:12px;color:#444;margin-bottom:6px">' + T('أقل/متوسط مرجح/أعلى سعر من أوامر الشراء. التوفير المحتمل = (المتوسط المرجح − أقل سعر) × الكمية المشتراة، يعني لو اشترينا الكل بأقل سعر تاريخي. الاتجاه = آخر سعر مقابل أول سعر.', 'Min/weighted-avg/max, potential saving.') + '</div>' +
+        tbl(['الصنف', 'الكمية المشتراة', 'أقل سعر', 'المورد صاحب أقل سعر', 'تاريخ أقل سعر', 'متوسط مرجح', 'أعلى سعر', 'توفير محتمل', 'اتجاه السعر'], R.supp.prices.slice(0, 20).map(x => [esc(x.item), x.q, fmt(x.min), esc(x.minSup), x.minDt || '-', fmt(x.avg), fmt(x.max), fmt(x.saving), x.trend === null ? '-' : (x.trend > 0 ? '+' : '') + x.trend + '% (' + 'أول ' + fmt(x.firstP) + '، آخر ' + fmt(x.lastP) + ')'])));
+      h += purchRec(R);
     }
     return h + '<div style="font-size:11px;color:#555;margin-top:10px">' + esc('إعداد: أحمد المغازي ومحمد اللواتي') + (CO() ? '<br>' + esc('الشركة: ' + CO()) : '') + '</div></div>';
   }

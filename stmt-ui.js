@@ -4,6 +4,7 @@
   const H = () => window.__H, $ = id => document.getElementById(id), esc = s => H().esc(s), fmt = n => H().fmt(n), tbl = (a, b, c) => H().tbl(a, b, c);
   const R2 = x => Math.round(x * 100) / 100;
   const ST = { kind: 'cust', from: '', to: '', pc: '1204', ps: '2211', sel: '' }; window.__STMTST = ST;
+  try { const pd = localStorage.getItem('rh_period_default'), y = new Date().getFullYear(); if (pd === 'year') { ST.from = y + '-01-01'; ST.to = y + '-12-31'; } else if (pd === 'lastyear') { ST.from = (y - 1) + '-01-01'; ST.to = (y - 1) + '-12-31'; } } catch (e) { }
   const num = x => parseFloat(String(x).replace(/,/g, '')) || 0;
   const dt = x => {
     const s = String(x ?? '').trim().replace(/[٠-٩۰-۹]/g, d=>String(d.charCodeAt(0)-(d<='٩'?0x660:0x6f0)));
@@ -206,6 +207,8 @@
   function pdData() {
     ensurePrefix(); const prev = ST.kind; ST.kind = 'cust'; const C = build(); ST.kind = prev; if (!C) return null;
     const ccAgg = {}; C.L.forEach(l => { const c = C.effCc(l); if (!c) return; c.split(' + ').forEach(cc => { const o = ccAgg[cc] || (ccAgg[cc] = { rev: 0, cost: 0 }); if (/^4/.test(l.code)) o.rev += l.cr - l.dr; else if (/^[5-9]/.test(l.code)) o.cost += l.dr - l.cr; }); });
+    // cost centers shared by more than one customer: their revenue/cost must not be credited in full to each
+    const ccOwners = {}; C.rows.forEach(r => { const c0 = CS[r.key] || {}; [...new Set(r.ccs.concat(c0.ccs || []))].filter(x => !(c0.hide || []).includes(x)).forEach(cc => { (ccOwners[cc] = ccOwners[cc] || []).push(r.key); }); });
     const today = new Date().toISOString().slice(0, 10);
     const rows = C.rows.map(r => {
       const c = CS[r.key] || {}, ccs = [...new Set(r.ccs.concat(c.ccs || []))].filter(x => !(c.hide || []).includes(x));
@@ -215,10 +218,17 @@
       const pays = r.all.filter(l => l.cr > 0).map(l => ({ date: l.date, no: l.no, ds: l.ds, amt: R2(l.cr) })), collected = sm(pays, p => p.amt);
       const value = +c.value || 0, pct = c.pct !== undefined && c.pct !== '' && c.pct !== null ? +c.pct : (value > 0 ? R2(billedEx / value * 100) : null);
       const tot = c.start && c.end ? days(c.start, c.end) : 0, el = c.start ? Math.max(0, days(c.start, today)) : 0, tpct = tot > 0 ? Math.min(100, R2(el / tot * 100)) : null;
-      const rev = sm(ccs, x => (ccAgg[x] || {}).rev || 0), cost = sm(ccs, x => (ccAgg[x] || {}).cost || 0), profit = R2((rev || billedEx) - cost);
-      return { key: r.key, c, ccs, inv, pays, billed, billedEx, exFromRev, collected, value, pct, tot, el, tpct, remDays: c.end ? days(today, c.end) : null, remValue: value ? R2(value - billedEx) : null, balance: R2(billed - collected), rev, cost, profit, margin: (rev || billedEx) ? R2(profit / (rev || billedEx) * 100) : null };
+      const ccRev = sm(ccs, x => (ccAgg[x] || {}).rev || 0), cost = sm(ccs, x => (ccAgg[x] || {}).cost || 0);
+      const sharedCcs = ccs.filter(x => (ccOwners[x] || []).length > 1);
+      const ownRev = exFromRev ? billedEx : 0;
+      // shared center: attribute only this customer's own invoiced revenue; exclusive center: center revenue.
+      // Cost stays the full center cost (not allocated) and is flagged, since no allocation basis is known.
+      const rev = sharedCcs.length && exFromRev ? ownRev : ccRev;
+      const profit = R2((rev || billedEx) - cost);
+      const warn = sharedCcs.length ? 'مركز تكلفة مشترك (' + sharedCcs.join('، ') + ') مع عملاء آخرين: الإيراد المعروض هو إيراد هذا العميل نفسه فقط (من فواتيره)، أما التكلفة فهي تكلفة المركز كاملة غير موزعة، فقد تتكرر عند كل عميل يشارك المركز ويكون الربح أقل من الحقيقي. وزّع التكلفة يدويًا أو افصل مراكز التكلفة لكل عميل.' : '';
+      return { key: r.key, c, ccs, inv, pays, billed, billedEx, exFromRev, collected, value, pct, tot, el, tpct, remDays: c.end ? days(today, c.end) : null, remValue: value ? R2(value - billedEx) : null, balance: R2(billed - collected), rev, ccRev, ownRev, sharedCcs, warn, cost, profit, margin: (rev || billedEx) ? R2(profit / (rev || billedEx) * 100) : null };
     }).filter(x => x.billed > 0 || x.value > 0 || x.ccs.length);
-    return { rows, ccAgg, ccNames: Object.keys(ccAgg).sort() };
+    return { rows, ccAgg, ccNames: Object.keys(ccAgg).sort(), shared: Object.keys(ccOwners).filter(x => ccOwners[x].length > 1) };
   }
   const bar = p => '<div style="background:#e5e7eb;border-radius:8px;height:18px;overflow:hidden"><div style="background:' + (p > 100 ? '#dc2626' : '#16a34a') + ';height:18px;width:' + Math.max(0, Math.min(100, p || 0)) + '%"></div></div>';
   function pdView() {
@@ -226,7 +236,8 @@
     if (!D) return h + '<div class="card">لا توجد قيود يومية محمّلة. اسحبها من دفترة أو ارفعها.</div>';
     h += '<div class="card"><div class="row"><label>العميل<select id="pdsel"><option value="">— كل العملاء (ملخص) —</option>' + D.rows.map(r => '<option value="' + esc(r.key) + '"' + (PD.sel === r.key ? ' selected' : '') + '>' + esc(r.key) + '</option>').join('') + '</select></label><button class="b" id="pdexp">حفظ العقود (ملف JSON)</button><button class="b" id="pdimp">فتح ملف عقود</button></div>';
     const cur = D.rows.find(r => r.key === PD.sel);
-    if (!cur) { h += tbl(['العميل', 'مراكز التكلفة', 'قيمة العقد', 'مستخلصات (قبل الضريبة)', 'تحصيل', 'رصيد العميل', 'إنجاز %', 'المتبقي من العقد', 'تكلفة', 'ربح', 'هامش %'], D.rows.map(r => [r.key, r.ccs.join('، '), r.value || '', r.billedEx, r.collected, r.balance, r.pct === null ? '' : r.pct, r.remValue === null ? '' : r.remValue, r.cost, r.profit, r.margin === null ? '' : r.margin]), { num: [2, 3, 4, 5, 6, 7, 8, 9, 10], limit: 500 }); return h + '</div>'; }
+    if (D.shared && D.shared.length) h += '<div class="hint" style="border:2px solid #b45309;padding:6px;margin:4px 0">⚠ مراكز تكلفة مشتركة بين أكثر من عميل: ' + esc(D.shared.join('، ')) + '. عند المشاركة الإيراد لكل عميل هو إيراده نفسه من فواتيره فقط، والتكلفة هي تكلفة المركز كاملة غير موزعة (قد تتكرر في مجموع العملاء).</div>';
+    if (!cur) { h += tbl(['العميل', 'مراكز التكلفة', 'قيمة العقد', 'مستخلصات (قبل الضريبة)', 'تحصيل', 'رصيد العميل', 'إنجاز %', 'المتبقي من العقد', 'تكلفة (المركز كاملة)', 'ربح', 'هامش %'], D.rows.map(r => [r.key, r.ccs.join('، '), r.value || '', r.billedEx, r.collected, r.balance, r.pct === null ? '' : r.pct, r.remValue === null ? '' : r.remValue, r.cost, r.profit, r.margin === null ? '' : r.margin]), { num: [2, 3, 4, 5, 6, 7, 8, 9, 10], limit: 500 }); return h + '</div>'; }
     const c = cur.c;
     h += '<h4>' + esc(cur.key) + '</h4>';
     h += '<div class="kpis"><div class="kpi"><small>قيمة العقد</small><div>' + (cur.value ? fmt(cur.value) : 'لم تُدخل') + '</div></div><div class="kpi"><small>مستخلصات (قبل الضريبة)' + (cur.exFromRev ? '' : ' *') + '</small><div>' + fmt(cur.billedEx) + '</div></div><div class="kpi"><small>المتبقي من العقد</small><div>' + (cur.remValue === null ? '—' : fmt(cur.remValue)) + '</div></div><div class="kpi ok"><small>تحصيل (على العميل)</small><div>' + fmt(cur.collected) + '</div></div><div class="kpi bad"><small>رصيد العميل (مستخلصات شامل − تحصيل)</small><div>' + fmt(cur.balance) + '</div></div><div class="kpi"><small>تكلفة المراكز</small><div>' + fmt(cur.cost) + '</div></div><div class="kpi ' + (cur.profit >= 0 ? 'ok' : 'bad') + '"><small>الربح</small><div>' + fmt(cur.profit) + (cur.margin === null ? '' : ' (' + cur.margin + '%)') + '</div></div></div>';
@@ -234,7 +245,8 @@
     h += '<div style="margin-top:8px">المدة ' + (cur.tpct === null ? '— (أدخل البداية والنهاية)' : 'مرّ ' + cur.tpct + '% من ' + cur.tot + ' يوم' + (cur.remDays !== null ? '، متبقي ' + cur.remDays + ' يوم' : '')) + (cur.tpct === null ? '' : bar(cur.tpct)) + '</div>';
     if (!cur.exFromRev) h += '<div class="hint">* لم أجد إيرادات 4xxx في قيود الفواتير، فالمستخلصات المعروضة بالشامل. الإنجاز قد يزيد قليلًا عن الحقيقي بقدر الضريبة.</div>';
     h += '<h4>بيانات العقد (محفوظة في متصفحك)</h4><div class="row"><label>قيمة العقد (قبل الضريبة)<input type="number" id="cv" value="' + (c.value || '') + '"></label><label>تاريخ البداية<input id="cs" value="' + esc(c.start || '') + '" placeholder="YYYY-MM-DD"></label><label>تاريخ النهاية<input id="ce" value="' + esc(c.end || '') + '" placeholder="YYYY-MM-DD"></label><label>نسبة إنجاز يدوية % (اختياري)<input type="number" id="cp" value="' + (c.pct === undefined ? '' : c.pct) + '"></label><button class="b" id="cpdf">استخراج من عقد PDF</button></div>' + (PD.note ? '<div class="hint">' + esc(PD.note) + '</div>' : '');
-    h += '<h4>مراكز التكلفة المرتبطة</h4>' + tbl(['مركز التكلفة', 'إيراد', 'تكلفة', 'ربح'], cur.ccs.map(x => { const a = D.ccAgg[x] || { rev: 0, cost: 0 }; return [x, R2(a.rev), R2(a.cost), R2(a.rev - a.cost)]; }), { num: [1, 2, 3] }) + '<div class="row">' + cur.ccs.map(x => '<button class="btn sm" data-ccrm="' + esc(x) + '">إزالة ' + esc(x) + '</button>').join(' ') + '</div>';
+    if (cur.warn) h += '<div class="hint" style="border:2px solid #b45309;padding:6px;margin:4px 0">⚠ ' + esc(cur.warn) + '</div>';
+    h += '<h4>مراكز التكلفة المرتبطة</h4>' + tbl(['مركز التكلفة', 'إيراد المركز كله', 'تكلفة المركز كله', 'ربح المركز كله'], cur.ccs.map(x => { const a = D.ccAgg[x] || { rev: 0, cost: 0 }; return [x, R2(a.rev), R2(a.cost), R2(a.rev - a.cost)]; }), { num: [1, 2, 3] }) + '<div class="row">' + cur.ccs.map(x => '<button class="btn sm" data-ccrm="' + esc(x) + '">إزالة ' + esc(x) + '</button>').join(' ') + '</div>';
     h += '<div class="row"><label>إضافة مركز تكلفة<select id="ccadd"><option value="">—</option>' + D.ccNames.filter(x => !cur.ccs.includes(x)).map(x => '<option value="' + esc(x) + '">' + esc(x) + '</option>').join('') + '</select></label></div>';
     h += '<h4>المستخلصات / الفواتير (' + cur.inv.length + ')</h4>' + tbl(['التاريخ', 'رقم القيد', 'البيان', 'المبلغ شامل', 'قبل الضريبة', 'مركز التكلفة'], cur.inv.map(i => [i.date, i.no, i.ds, i.gross, i.ex, i.cc]), { num: [3, 4], limit: 500 });
     h += '<h4>التحصيلات (' + cur.pays.length + ') وهي على العميل</h4>' + tbl(['التاريخ', 'رقم القيد', 'البيان', 'المبلغ'], cur.pays.map(p => [p.date, p.no, p.ds, p.amt]), { num: [3], limit: 500 });

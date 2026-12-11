@@ -17,7 +17,7 @@ const TYPES = { invoice: 'فاتورة', credit_note: 'إشعار دائن/مر�
 const DIRS = { purchase: 'مشتريات', sales: 'مبيعات' };
 const TERMS = { cash: 'كاش', credit: 'آجل' };
 const METH = { cash: 'نقداً', bank_transfer: 'تحويل بنكي', card: 'بطاقة/مدى', cheque: 'شيك', online: 'دفع إلكتروني' };
-const FLD = { seller_name: 'اسم المورد', seller_vat: 'الرقم الضريبي للمورد', seller_no: 'رقم المورد', buyer_name: 'اسم العميل', buyer_vat: 'الرقم الضريبي للعميل', inv_no: 'رقم الفاتورة', date: 'التاريخ', subtotal: 'المبلغ قبل الضريبة', vat: 'الضريبة', total: 'الإجمالي', terms: 'شروط الدفع', method: 'طريقة الدفع', items: 'البنود' };
+const FLD = { seller_name: 'اسم المورد', seller_vat: 'الرقم الضريبي للمورد', seller_no: 'رقم المورد', buyer_name: 'اسم العميل', buyer_vat: 'الرقم الضريبي للعميل', inv_no: 'رقم الفاتورة', date: 'التاريخ', due_date: 'تاريخ الاستحقاق', subtotal: 'المبلغ قبل الضريبة', vat: 'الضريبة', total: 'الإجمالي', terms: 'شروط الدفع', method: 'طريقة الدفع', items: 'البنود' };
 
 /* ---------- storage ---------- */
 const SS = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); v === null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch (e) { } };
@@ -174,10 +174,15 @@ function mkInv(file, d) {
   const items = (Array.isArray(d.items) ? d.items : []).map(i => ({ desc: String(i.description || i.desc || ''), qty: num(i.qty), unit: String(i.unit || ''), price: num(i.unit_price), net: num(i.amount_before_vat), vat: num(i.vat), total: num(i.total), page: parseInt(i.page) || pf }));
   items.forEach(i => { if (!i.total && (i.net || i.vat)) i.total = r2(i.net + i.vat); if (!i.net && i.total && i.vat) i.net = r2(i.total - i.vat); });
   const t = String(d.payment_terms || '').toLowerCase(), m = String(d.payment_method || '').toLowerCase();
+  let _sub = num(d.subtotal), _vat = num(d.vat), _tot = num(d.total), _disc = num(d.discount);
+  // deterministic completion only when exactly the missing piece can be derived; flag derived fields as unconfirmed
+  if (_tot > 0 && !_sub && !_vat) { _sub = r2(_tot / 1.15); _vat = r2(_tot - _sub); low.add('subtotal'); low.add('vat'); }
+  else if (_tot > 0 && _sub > 0 && !_vat && _tot - (_sub - _disc) > 0.005) { _vat = r2(_tot - (_sub - _disc)); low.add('vat'); }
+  else if (_tot > 0 && !_sub && _vat > 0) { _sub = r2(_tot - _vat + _disc); low.add('subtotal'); }
   return {
     id: ++uid, file: file.name, pf, pt, type: TYPES[d.doc_type] ? d.doc_type : 'other', direction: ['purchase', 'sales'].includes(d.direction) ? d.direction : '',
     seller_name: String(d.seller_name || ''), seller_vat: latin(d.seller_vat || '').replace(/\s/g, ''), seller_no: String(d.seller_no || ''), buyer_name: String(d.buyer_name || ''), buyer_vat: latin(d.buyer_vat || '').replace(/\s/g, ''),
-    inv_no: latin(d.invoice_no || d.inv_no || '').trim(), date: normDate(d.date), subtotal: num(d.subtotal), discount: num(d.discount), vat: num(d.vat), total: num(d.total), cur: String(d.currency || 'SAR'),
+    inv_no: latin(d.invoice_no || d.inv_no || '').trim(), date: normDate(d.date), due_date: normDate(d.due_date || d.due || ''), subtotal: _sub, discount: _disc, vat: _vat, total: _tot, cur: String(d.currency || 'SAR'),
     terms: TERMS[t] || '', method: METH[m] || (m && m !== 'unknown' ? String(d.payment_method) : ''), barcode: String(d.barcode_text || ''), items, low,
     notes: (Array.isArray(d.notes) ? d.notes : []).filter(n => n && n.note).map(n => ({ page: parseInt(n.page) || pf, field: String(n.field || ''), note: String(n.note) })),
     bank: { name: String(d.bank_name || ''), acct: String(d.account_no || ''), period: String(d.period || ''), tx: (Array.isArray(d.transactions) ? d.transactions : []).map(x => ({ date: normDate(x.date), desc: String(x.description || ''), ref: String(x.reference || ''), debit: num(x.debit), credit: num(x.credit), bal: x.balance === '' || x.balance == null ? '' : num(x.balance), page: parseInt(x.page) || pf })) },
@@ -212,12 +217,13 @@ function validate(inv) {
   if (!inv.seller_name) add('w', 'seller_name', 'اسم المورد غير واضح.');
   if (!inv.inv_no) add('w', 'inv_no', 'رقم الفاتورة غير موجود أو غير واضح.');
   if (!inv.date) add('w', 'date', 'التاريخ غير موجود أو غير واضح.'); else if (!dateValid(inv.date)) add('e', 'date', 'تاريخ غير صالح: ' + inv.date); else if (inv.date > new Date().toISOString().slice(0, 10)) add('w', 'date', 'تاريخ في المستقبل: ' + inv.date);
+  if (inv.due_date && !dateValid(inv.due_date)) add('e', 'due_date', 'تاريخ استحقاق غير صالح: ' + inv.due_date);
   if (!inv.total) add('e', 'total', 'الإجمالي غير موجود.');
   const sub = inv.subtotal, vat = inv.vat, tot = inv.total, disc = inv.discount;
   if (tot && (sub || vat)) { const d1 = Math.abs(sub + vat - tot), d2 = Math.abs(sub - disc + vat - tot); if (Math.min(d1, d2) > 0.05) add('e', 'total', 'قبل الضريبة (' + fmt(sub) + ') + الضريبة (' + fmt(vat) + ') لا يساوي الإجمالي (' + fmt(tot) + '). الفرق ' + fmt(r2(d1))); }
   const its = inv.items.filter(i => i.net); if (its.length && sub) { const s = r2(its.reduce((a, i) => a + i.net, 0)); if (Math.abs(s - sub) > Math.max(1, sub * 0.005) && Math.abs(s - disc - sub) > Math.max(1, sub * 0.005)) add('w', 'items', 'مجموع البنود (' + fmt(s) + ') يختلف عن المبلغ قبل الضريبة (' + fmt(sub) + ').'); }
   if (!inv.items.length) add('w', 'items', 'لم أستطع استخراج بنود لهذه الفاتورة.');
-  if (sub > 0 && vat > 0) { const r = vat / sub; if (Math.abs(r - 0.15) > 0.006) add('i', 'vat', 'نسبة الضريبة ' + (r * 100).toFixed(1) + '٪ وليست ١٥٪ (قد يكون فيها بنود معفاة).'); } else if (sub > 0 && !vat) add('i', 'vat', 'الفاتورة بدون ضريبة.');
+  if (sub > 0 && vat > 0) { const bases = [sub, sub - disc].filter(x => x > 0); if (!bases.some(b => Math.abs(vat / b - 0.15) <= 0.006)) { const eff = disc > 0 && sub - disc > 0 ? sub - disc : sub; add('i', 'vat', 'نسبة الضريبة ' + (vat / eff * 100).toFixed(1) + '٪ وليست ١٥٪ (قد يكون فيها بنود معفاة).'); } } else if (sub > 0 && !vat) add('i', 'vat', 'الفاتورة بدون ضريبة.');
   let qrBad = false;
   inv.qr.forEach(q => {
     const z = q.zatca, pg = String(q.page); if (!z) { add('i', '', 'تمت قراءة باركود/QR لكنه ليس بصيغة هيئة الزكاة: ' + q.raw.slice(0, 40), pg); return; }
@@ -306,7 +312,7 @@ function addFiles(list) {
   [...list].forEach(f => { const k = fkey(f); if (have.has(k)) return; have.add(k); S.files.push({ f, key: k, st: 'wait', msg: '', invs: [] }); add++; });
   if (add) toast('تمت إضافة ' + add + ' ملف'); renderFiles();
 }
-const SUMCOLS = [['م', null], ['الملف', 'file'], ['صفحة', 'page'], ['النوع', 'type'], ['الاتجاه', 'dir'], ['اسم المورد', 'seller_name'], ['الرقم الضريبي للمورد', 'seller_vat'], ['رقم المورد', 'seller_no'], ['اسم العميل', 'buyer_name'], ['الرقم الضريبي للعميل', 'buyer_vat'], ['رقم الفاتورة', 'inv_no'], ['التاريخ', 'date'], ['قبل الضريبة', 'subtotal'], ['الضريبة', 'vat'], ['الإجمالي', 'total'], ['شروط الدفع', 'terms'], ['طريقة الدفع', 'method'], ['QR/باركود', 'barcode'], ['الحالة', 'status']];
+const SUMCOLS = [['م', null], ['الملف', 'file'], ['صفحة', 'page'], ['النوع', 'type'], ['الاتجاه', 'dir'], ['اسم المورد', 'seller_name'], ['الرقم الضريبي للمورد', 'seller_vat'], ['رقم المورد', 'seller_no'], ['اسم العميل', 'buyer_name'], ['الرقم الضريبي للعميل', 'buyer_vat'], ['رقم الفاتورة', 'inv_no'], ['التاريخ', 'date'], ['تاريخ الاستحقاق', 'due_date'], ['قبل الضريبة', 'subtotal'], ['الضريبة', 'vat'], ['الإجمالي', 'total'], ['شروط الدفع', 'terms'], ['طريقة الدفع', 'method'], ['QR/باركود', 'barcode'], ['الحالة', 'status']];
 const NUMF = new Set(['subtotal', 'vat', 'total']);
 const isLow = (i, k) => i.low.has(k) || i.checks.some(x => x.field === k && x.sev !== 'i');
 const stText = i => { const s = sevOf(i); return s === 'e' ? '<span class="ir-sev-e">خطأ</span>' : s === 'w' ? '<span class="ir-sev-w">مراجعة</span>' : '<span class="ir-st ir-ok">سليمة</span>'; };
@@ -358,8 +364,8 @@ async function buildXlsx() {
     return ws;
   }
   const v = invs.filter(i => i.type !== 'bank_statement');
-  const sumCols = [{ h: 'م', k: 'n', w: 6 }, { h: 'الملف', k: 'file', w: 28 }, { h: 'الصفحات', k: 'pg', w: 11 }, { h: 'النوع', k: 'type', w: 14 }, { h: 'الاتجاه', k: 'dir', w: 10 }, { h: 'اسم المورد', k: 'seller_name', w: 28 }, { h: 'الرقم الضريبي للمورد', k: 'seller_vat', w: 19 }, { h: 'رقم المورد', k: 'seller_no', w: 12 }, { h: 'اسم العميل', k: 'buyer_name', w: 24 }, { h: 'الرقم الضريبي للعميل', k: 'buyer_vat', w: 19 }, { h: 'رقم الفاتورة', k: 'inv_no', w: 16 }, { h: 'التاريخ', k: 'date', w: 12, fmt: 'yyyy-mm-dd' }, { h: 'المبلغ قبل الضريبة', k: 'subtotal', w: 16, fmt: '#,##0.00' }, { h: 'الضريبة', k: 'vat', w: 13, fmt: '#,##0.00' }, { h: 'المبلغ بعد الضريبة', k: 'total', w: 16, fmt: '#,##0.00' }, { h: 'العملة', k: 'cur', w: 8 }, { h: 'شروط الدفع', k: 'terms', w: 11 }, { h: 'طريقة الدفع', k: 'method', w: 14 }, { h: 'QR/باركود', k: 'barcode', w: 16 }, { h: 'الحالة', k: 'st', w: 10 }, { h: 'ملاحظات', k: 'notes', w: 60, wrap: true }];
-  sheet('ملخص الفواتير', sumCols, v.map((i, n) => { const s = sevOf(i); return { v: [n + 1, i.file, i.pf === i.pt ? i.pf : i.pf + '-' + i.pt, TYPES[i.type], DIRS[i.direction] || '', i.seller_name, i.seller_vat, i.seller_no, i.buyer_name, i.buyer_vat, i.inv_no, toDate(i.date), i.subtotal || null, i.vat || null, i.total || null, i.cur, i.terms, i.method, i.barcode, s === 'e' ? 'خطأ' : s === 'w' ? 'مراجعة' : 'سليمة', i.checks.filter(c => c.sev !== 'i').map(c => 'ص' + c.page + ': ' + c.note).join(' | ')], fill: s === 'e' ? RED : s === 'w' ? ORG : null, low: [...i.low, ...i.checks.filter(c => c.sev !== 'i').map(c => c.field)].filter(k => k && k !== 'items') }; }));
+  const sumCols = [{ h: 'م', k: 'n', w: 6 }, { h: 'الملف', k: 'file', w: 28 }, { h: 'الصفحات', k: 'pg', w: 11 }, { h: 'النوع', k: 'type', w: 14 }, { h: 'الاتجاه', k: 'dir', w: 10 }, { h: 'اسم المورد', k: 'seller_name', w: 28 }, { h: 'الرقم الضريبي للمورد', k: 'seller_vat', w: 19 }, { h: 'رقم المورد', k: 'seller_no', w: 12 }, { h: 'اسم العميل', k: 'buyer_name', w: 24 }, { h: 'الرقم الضريبي للعميل', k: 'buyer_vat', w: 19 }, { h: 'رقم الفاتورة', k: 'inv_no', w: 16 }, { h: 'التاريخ', k: 'date', w: 12, fmt: 'yyyy-mm-dd' }, { h: 'المبلغ قبل الضريبة', k: 'subtotal', w: 16, fmt: '#,##0.00' }, { h: 'الضريبة', k: 'vat', w: 13, fmt: '#,##0.00' }, { h: 'المبلغ بعد الضريبة', k: 'total', w: 16, fmt: '#,##0.00' }, { h: 'تاريخ الاستحقاق', k: 'due_date', w: 13, fmt: 'yyyy-mm-dd' }, { h: 'العملة', k: 'cur', w: 8 }, { h: 'شروط الدفع', k: 'terms', w: 11 }, { h: 'طريقة الدفع', k: 'method', w: 14 }, { h: 'QR/باركود', k: 'barcode', w: 16 }, { h: 'الحالة', k: 'st', w: 10 }, { h: 'ملاحظات', k: 'notes', w: 60, wrap: true }];
+  sheet('ملخص الفواتير', sumCols, v.map((i, n) => { const s = sevOf(i); return { v: [n + 1, i.file, i.pf === i.pt ? i.pf : i.pf + '-' + i.pt, TYPES[i.type], DIRS[i.direction] || '', i.seller_name, i.seller_vat, i.seller_no, i.buyer_name, i.buyer_vat, i.inv_no, toDate(i.date), i.subtotal || null, i.vat || null, i.total || null, i.due_date ? toDate(i.due_date) : null, i.cur, i.terms, i.method, i.barcode, s === 'e' ? 'خطأ' : s === 'w' ? 'مراجعة' : 'سليمة', i.checks.filter(c => c.sev !== 'i').map(c => 'ص' + c.page + ': ' + c.note).join(' | ')], fill: s === 'e' ? RED : s === 'w' ? ORG : null, low: [...i.low, ...i.checks.filter(c => c.sev !== 'i').map(c => c.field)].filter(k => k && k !== 'items') }; }));
   const rowsI = []; v.forEach(i => i.items.forEach((t, n) => rowsI.push({ v: [i.file, t.page, i.inv_no, toDate(i.date), i.seller_name, i.seller_vat, n + 1, t.desc, t.qty || null, t.unit, t.price || null, t.net || null, t.vat || null, t.total || null] })));
   sheet('البنود', [{ h: 'الملف', k: 'f', w: 28 }, { h: 'الصفحة', k: 'p', w: 8 }, { h: 'رقم الفاتورة', k: 'no', w: 16 }, { h: 'التاريخ', k: 'd', w: 12, fmt: 'yyyy-mm-dd' }, { h: 'المورد', k: 's', w: 26 }, { h: 'الرقم الضريبي للمورد', k: 'sv', w: 19 }, { h: 'م', k: 'n', w: 5 }, { h: 'البند', k: 'desc', w: 40, wrap: true }, { h: 'الكمية', k: 'q', w: 10, fmt: '#,##0.###' }, { h: 'الوحدة', k: 'u', w: 9 }, { h: 'سعر الوحدة', k: 'pr', w: 13, fmt: '#,##0.00' }, { h: 'قبل الضريبة', k: 'net', w: 14, fmt: '#,##0.00' }, { h: 'الضريبة', k: 'vat', w: 12, fmt: '#,##0.00' }, { h: 'الإجمالي', k: 'tot', w: 14, fmt: '#,##0.00' }], rowsI);
   const IS = { e: 'خطأ', w: 'تنبيه', i: 'ملاحظة' };
@@ -397,7 +403,7 @@ function bind() {
 }
 function onEdit(e) {
   const inp = e.target.closest('input[data-k]'); if (!inp) return; const tr = inp.closest('tr'), inv = allInvs().find(i => i.id === +tr.dataset.id), k = inp.dataset.k; if (!inv) return;
-  const raw = inp.value.trim(); inv[k] = NUMF.has(k) ? num(raw) : k === 'date' ? normDate(raw) : /vat/.test(k) ? latin(raw).replace(/\s/g, '') : raw;
+  const raw = inp.value.trim(); inv[k] = NUMF.has(k) ? num(raw) : (k === 'date' || k === 'due_date') ? normDate(raw) : /vat/.test(k) ? latin(raw).replace(/\s/g, '') : raw;
   if (NUMF.has(k)) inp.value = inv[k] ? fmt(inv[k]) : ''; else inp.value = inv[k];
   inv.low.delete(k); validate(inv); dupPass(); const s = sevOf(inv); tr.className = s === 'e' ? 'ir-bad' : s === 'w' ? 'ir-warn' : ''; tr.querySelector('.ir-stc').innerHTML = stText(inv);
   tr.querySelectorAll('td').forEach(td => { const i2 = td.querySelector('input'); if (i2) td.classList.toggle('ir-low', isLow(inv, i2.dataset.k)); });

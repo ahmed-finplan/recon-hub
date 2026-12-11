@@ -161,19 +161,23 @@
   function daftraFile(P) {
     const map = {}; P.B.accts.forEach(a => { map[a.code] = a; }); const okEk = {}; P.ready.forEach(x => { okEk[x.ek] = 1; });
     const codeOf = {}, used = {}; let seq = 0; const rows = [['Journal Code', 'Journal Date', 'Currency', 'Journal Description', 'Account Name', 'Transaction Description', 'Debit', 'Credit']];
-    let nE = 0, nL = 0, tD = 0, tC = 0; const tl = {}; (P.B.T0 && P.B.T0.list || []).forEach(t => { tl[String(t.code)] = 1; }); const missing = {};
+    let nE = 0, nL = 0, tD = 0, tC = 0; const tl = {}, tnm = {}; (P.B.T0 && P.B.T0.list || []).forEach(t => { tl[String(t.code)] = 1; tnm[String(t.code)] = t.name; }); const missing = {}, ag0 = {}; const agg = (code, name, d, c) => { const g = ag0[code] || (ag0[code] = { name: name || '', n: 0, d: 0, c: 0 }); if (!g.name && name) g.name = name; g.n++; g.d += d; g.c += c; };
     P.B.L.forEach(l => { if (!P.B.inP(l.date) || !okEk[l.ek]) return; const a = map[l.code]; if (!a || a.sel === 'SKIP' || a.sel === 'NEW') return; const d = r2(+l.dr || 0), c = r2(+l.cr || 0); if (!d && !c) return;
       if (!codeOf[l.ek]) { let cd = String(l.no || '').trim(); if (!cd || used[cd]) cd = (cd || 'JRN') + '-' + (++seq); used[cd] = 1; codeOf[l.ek] = cd; nE++; }
       const m = String(l.date || '').match(/^(\d{4})-(\d{2})-(\d{2})/), dt = m ? m[3] + '/' + m[2] + '/' + m[1] : l.date;
       const tc = String(a.sel); if (P.B.T0 && P.B.T0.list && !tl[tc]) missing[tc] = (missing[tc] || 0) + 1;
-      rows.push([codeOf[l.ek], dt, '', (P.ready.find(x => x.ek === l.ek) || {}).p ? P.ready.find(x => x.ek === l.ek).p.journal_entry.description : '', tc, l.ds || '', d || '', c || '']); nL++; tD += d; tC += c; });
-    P.ready.forEach(x => { if (!x.rnd || !codeOf[x.ek]) return; const m = String(x.date || '').match(/^(\\d{4})-(\\d{2})-(\\d{2})/), dt = m ? m[3] + '/' + m[2] + '/' + m[1] : x.date; rows.push([codeOf[x.ek], dt, '', x.p.journal_entry.description, x.rnd.acct, 'تسوية فرق تقريب', x.rnd.side === 'dr' ? x.rnd.amt : '', x.rnd.side === 'cr' ? x.rnd.amt : '']); nL++; if (x.rnd.side === 'dr') tD += x.rnd.amt; else tC += x.rnd.amt; });
+      const tn = tnm[tc] || a.name || tc; agg(tc, tn, d, c);
+      rows.push([codeOf[l.ek], dt, '', (P.ready.find(x => x.ek === l.ek) || {}).p ? P.ready.find(x => x.ek === l.ek).p.journal_entry.description : '', tn, l.ds || '', d || '', c || '']); nL++; tD += d; tC += c; });
+    P.ready.forEach(x => { if (!x.rnd || !codeOf[x.ek]) return; const m = String(x.date || '').match(/^(\\d{4})-(\\d{2})-(\\d{2})/), dt = m ? m[3] + '/' + m[2] + '/' + m[1] : x.date; agg(String(x.rnd.acct), tnm[String(x.rnd.acct)] || String(x.rnd.acct), x.rnd.side === 'dr' ? x.rnd.amt : 0, x.rnd.side === 'cr' ? x.rnd.amt : 0); rows.push([codeOf[x.ek], dt, '', x.p.journal_entry.description, tnm[String(x.rnd.acct)] || String(x.rnd.acct), 'تسوية فرق تقريب', x.rnd.side === 'dr' ? x.rnd.amt : '', x.rnd.side === 'cr' ? x.rnd.amt : '']); nL++; if (x.rnd.side === 'dr') tD += x.rnd.amt; else tC += x.rnd.amt; });
     const ex = [['رقم القيد', 'التاريخ', 'إجمالي المدين', 'إجمالي الدائن', 'الفرق (مدين - دائن)', 'السبب']]; let xd = 0, xc = 0; P.blocked.forEach(b => { ex.push([b.no, b.date, b.sd, b.sc, r2((b.sd || 0) - (b.sc || 0)), b.why.join(' | ')]); xd += b.sd || 0; xc += b.sc || 0; }); ex.push(['الإجمالي (' + P.blocked.length + ' قيد)', '', r2(xd), r2(xc), r2(xd - xc), 'ما اتنقلتش - تتسجل يدوي في الشركة الجديدة']);
-    const mt = [['كود الحساب (الهدف)', 'اسم الحساب (المصدر)', 'عدد السطور', 'إجمالي المدين', 'إجمالي الدائن', 'الصافي']]; const ag = {}; rows.slice(1).forEach(r => { const k = r[4]; const g = ag[k] || (ag[k] = { n: 0, d: 0, c: 0 }); g.n++; g.d += +r[6] || 0; g.c += +r[7] || 0; }); const nm = {}; P.B.accts.forEach(a => { if (a.sel && a.sel !== 'SKIP' && a.sel !== 'NEW') nm[String(a.sel)] = nm[String(a.sel)] || a.name; });
-    Object.keys(ag).sort().forEach(k => mt.push([k, nm[k] || '', ag[k].n, r2(ag[k].d), r2(ag[k].c), r2(ag[k].d - ag[k].c)])); mt.push(['الإجمالي (' + nE + ' قيد)', '', nL, r2(tD), r2(tC), r2(tD - tC)]);
+    const mt = [['كود الحساب (الهدف)', 'اسم الحساب (الهدف)', 'عدد السطور', 'إجمالي المدين', 'إجمالي الدائن', 'الصافي']];
+    Object.keys(ag0).sort().forEach(k => mt.push([k, ag0[k].name || '', ag0[k].n, r2(ag0[k].d), r2(ag0[k].c), r2(ag0[k].d - ag0[k].c)])); mt.push(['الإجمالي (' + nE + ' قيد)', '', nL, r2(tD), r2(tC), r2(tD - tC)]);
     return { rows, ex, mt, nE, nL, tD: r2(tD), tC: r2(tC), missing };
   }
-  function csv(P) { const rows = [['رقم القيد', 'التاريخ', 'البيان', 'كود الحساب (الهدف)', 'اسم الحساب', 'مدين', 'دائن']]; const map = {}; P.B.accts.forEach(a => { map[a.code] = a; }); P.B.L.forEach(l => { if (!P.B.inP(l.date)) return; const a = map[l.code]; if (!a || a.sel === 'SKIP') return; const tc = a.sel === 'NEW' ? a.code : a.sel; rows.push([l.no, l.date, l.ds || '', tc, a.name, r2(+l.dr || 0) || '', r2(+l.cr || 0) || '']); }); return rows.map(r => r.map(csvq).join(',')).join('\r\n'); }
+  function csv(P) { const rows = [['رقم القيد', 'التاريخ', 'البيان', 'كود الحساب (الهدف)', 'اسم الحساب', 'مدين', 'دائن']]; const map = {}, okEk = {}, tnm = {}; P.B.accts.forEach(a => { map[a.code] = a; }); P.ready.forEach(x => { okEk[x.ek] = x; }); (P.B.T0 && P.B.T0.list || []).forEach(t => { tnm[String(t.code)] = t.name; });
+    P.B.L.forEach(l => { if (!P.B.inP(l.date) || !okEk[l.ek]) return; const a = map[l.code]; if (!a || a.sel === 'SKIP' || a.sel === 'NEW') return; const d = r2(+l.dr || 0), c = r2(+l.cr || 0); if (!d && !c) return; rows.push([l.no, l.date, l.ds || '', String(a.sel), tnm[String(a.sel)] || a.name, d || '', c || '']); });
+    P.ready.forEach(x => { if (!x.rnd) return; rows.push([x.no, x.date, 'تسوية فرق تقريب', String(x.rnd.acct), tnm[String(x.rnd.acct)] || '', x.rnd.side === 'dr' ? x.rnd.amt : '', x.rnd.side === 'cr' ? x.rnd.amt : '']); });
+    return rows.map(r => r.map(csvq).join(',')).join('\r\n'); }
   const nz = v => { const x = parseFloat(String(v == null ? '' : v).replace(/,/g, '').replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632))); return isNaN(x) ? 0 : x; };
   // read a Qoyod trial balance file (any loaded file with code + debit/credit or balance) -> {code: net debit}
   function readTb() {
@@ -261,7 +265,7 @@
   function view() {
     if (!Q.key && window.__QOYKEY) Q.key = window.__QOYKEY() || '';
     const P = plan(); const okc = document.getElementById('qy-ok') ? 1 : 0;
-    let h = '<div class="card"><h3>' + T('تجهيز ملفات الترحيل (دفترة إلى دفترة)', 'Prepare migration files') + '</h3>';
+    let h = '<div class="card"><h3>' + T('إرسال القيود إلى قيود', 'Send journal entries to Qoyod') + '</h3>';
     if (Q.log.length) h += box(Q.log.map(esc).join('<br>'), '#f1f5f9');
     if (!P) return h + box(T('حمّل ملف القيود وافتح تبويب الترحيل وظبّط ربط الحسابات الأول.', 'Load journals and set the account mapping in the migration tab first.'), '#fee2e2') + '</div>';
     h += '<div class="row" style="gap:8px;margin-top:8px"><span id="qy-df-hold">' + T('ملف الاستيراد المباشر لدفترة موقوف لحد مراجعة ربط الحسابات والعملات. التقارير للقراءة فقط.', 'Daftra import file is paused pending account and currency review. Report downloads are read-only.') + '</span> <button class="btn" id="qy-dfm">' + T('تقرير المطابقة بعد الاستيراد (CSV)', 'Post-import match report (CSV)') + '</button> '+ '<button class="btn" id="qy-dfi">' + T('تقرير الفواتير والمدفوعات والعملاء… غير المنقولة (CSV)', 'Other skipped records (CSV)') + '</button> '+ '<button class="btn" id="qy-dfx">' + T('القيود المستبعدة وأسبابها (CSV)', 'Excluded entries (CSV)') + '</button></div>';

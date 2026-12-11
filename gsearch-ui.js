@@ -6,7 +6,8 @@
   let IDX = null, SIG = '', SEL = null;
   function index() {
     const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { L = null; } if (!L || !L.length) return null;
-    const sig = L.length + '|' + L[0].date + '|' + L[L.length - 1].no; if (IDX && SIG === sig) return IDX; SIG = sig;
+    let _h = 5381; for (const l of L) { const t = l.date + '|' + l.no + '|' + l.code + '|' + l.acct + '|' + l.dr + '|' + l.cr + '|' + (l.ds || '') + '|' + (l.cc || '') + ';'; for (let i = 0; i < t.length; i++) _h = ((_h << 5) + _h + t.charCodeAt(i)) | 0; }
+    const sig = L.length + '|' + _h; if (IDX && SIG === sig) return IDX; SIG = sig;
     try { window.__JST && __JST.build(); } catch (e) { }
     const ST = window.__STMTST || {}, pc = ST.pc || '1204', ps = ST.ps || '2211', acc = {}, cc = {}, en2 = {};
     L.forEach(l => { const k = l.code + ' - ' + l.acct; (acc[k] = acc[k] || []).push(l); if (l.cc) (cc[l.cc] = cc[l.cc] || []).push(l); if (l.no) (en2[l.no] = en2[l.no] || []).push(l); });

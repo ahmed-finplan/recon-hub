@@ -36,12 +36,18 @@
     const cu = client && X.custs[client] ? X.custs[client] : Object.values(X.custs).find(r => client && normA(r.key).indexOf(normA(client)) >= 0) || null;
     const cc = ccName && X.ccs[ccName] ? X.ccs[ccName] : null;
     // revenue: lines on the linked cost center + revenue lines with no cc in entries touching the linked client (sales invoice client-only)
-    let rev = 0; const byEk = {}; X.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEk[k] = byEk[k] || []).push(l); });
+    let ccRev = 0; const byEk = {}; X.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEk[k] = byEk[k] || []).push(l); });
     X.L.forEach(l => { if (!/^4/.test(l.code)) return; const ccs = X.ccOf(l);
-      if (ccName && ccs.indexOf(ccName) >= 0) rev += l.cr - l.dr;
-      else if (!ccs.length && client) { const k = l.ek || (l.date + '|' + l.no); if ((byEk[k] || []).some(q => clientMatch({ client }, q.acct, q.code))) rev += l.cr - l.dr; } });
+      if (ccName && ccs.indexOf(ccName) >= 0) ccRev += l.cr - l.dr;
+      else if (!ccs.length && client) { const k = l.ek || (l.date + '|' + l.no); if ((byEk[k] || []).some(q => clientMatch({ client }, q.acct, q.code))) ccRev += l.cr - l.dr; } });
+    // shared cost center (other customers also post to it): attribute only this client's own invoiced
+    // revenue, not the whole center revenue. Cost stays the full center cost, flagged as unallocated.
+    const sharedWith = ccName ? Object.values(X.custs).filter(r => r !== cu && (r.ccs || []).indexOf(ccName) >= 0).map(r => r.key) : [];
+    const shared = sharedWith.length > 0;
+    const ownRev = cu ? cu.rev : null;
+    const rev = shared && ownRev !== null ? ownRev : ccRev;
     const invoiced = cu ? cu.rev : rev, invInc = cu ? cu.dr : null, paid = cu ? cu.cr : null;
-    return { invoiced: R2(invoiced), invInc: invInc === null ? null : R2(invInc), paid: paid === null ? null : R2(paid), cost: R2(cc ? cc.cost : 0), rev: R2(rev), ccName, client, mapped: !!map };
+    return { invoiced: R2(invoiced), invInc: invInc === null ? null : R2(invInc), paid: paid === null ? null : R2(paid), cost: R2(cc ? cc.cost : 0), rev: R2(rev), ccRev: R2(ccRev), ownRev: ownRev === null ? null : R2(ownRev), shared, sharedWith, ccName, client, mapped: !!map };
   }
   const noData = () => '<div class="card"><h3>لا توجد بيانات بعد</h3><div class="hint">ارفع ملف قيود اليومية (أو اسحبه من Daftra) ثم عُد إلى هنا. الأرقام الفعلية تؤخذ من قيود اليومية: الإيراد والتكلفة حسب مركز التكلفة، والفوترة والمدفوعات حسب حساب العميل.</div></div>';
 
@@ -64,10 +70,12 @@
     if (!C.items.length) return h + '<div class="card"><div class="hint">لا توجد عقود محفوظة بعد. تُحفظ في متصفحك فقط ولا تُرفع لأي خادم.</div></div>';
     const rows = C.items.map((c, i) => { const a = X ? actualFor(c, X) : { invoiced: 0, cost: 0, rev: 0, paid: null, invInc: null }; const ex = exVat(c); const pl = R2(a.rev - a.cost); return [i + 1, c.project, c.customer || '', c.cc || '', ex, incVat(c), a.invoiced, ex ? R2(a.invoiced / ex * 100) : '', a.cost, pl, R2(ex - a.cost), c.from || '', c.to || '', c.terms || '']; });
     const tot = k => R2(rows.reduce((t, r) => t + (+r[k] || 0), 0));
+    const sharedActs = X ? C.items.map(c => actualFor(c, X)).filter(a => a.shared) : [];
+    if (sharedActs.length) h += '<div class="hint" style="border:2px solid #b45309;padding:6px;margin:4px 0">⚠ مركز تكلفة مشترك: ' + sharedActs.map(a => esc(a.ccName) + ' (يشاركه أيضًا: ' + a.sharedWith.map(esc).join('، ') + ')').join('؛ ') + '. الإيراد لكل عقد هو إيراد عميله نفسه فقط، والتكلفة كاملة غير موزعة.</div>';
     h += '<div class="card"><h3>العقود المسجلة</h3><div class="kpis"><div class="kpi"><small>عدد العقود</small><div>' + rows.length + '</div></div><div class="kpi ok"><small>إجمالي قيمة العقود (بدون ضريبة)</small><div>' + fmt(tot(4)) + '</div></div><div class="kpi"><small>المفوتر (بدون ضريبة)</small><div>' + fmt(tot(6)) + '</div></div><div class="kpi bad"><small>التكلفة الفعلية</small><div>' + fmt(tot(8)) + '</div></div></div>' +
       tbl(['#', 'المشروع', 'العميل', 'مركز التكلفة', 'قيمة العقد (بدون ضريبة)', 'قيمة العقد (شاملة)', 'المفوتر (بدون ضريبة)', 'نسبة الإنجاز % (مفوتر ÷ عقد)', 'التكلفة الفعلية', 'ربح/خسارة فعلي (إيراد − تكلفة)', 'هامش متوقع (عقد − تكلفة)', 'من', 'إلى', 'الشروط'], rows, { num: [4, 5, 6, 7, 8, 9, 10], limit: 300 }) +
       '<div class="row" style="margin-top:8px">' + C.items.map((c, i) => '<span style="margin:2px"><button class="b" data-ct-open="' + i + '">كشف: ' + esc(c.project) + '</button> <button class="b r" data-ct-del="' + i + '">حذف</button></span>').join('') + '</div>' +
-      '<div class="hint">الإيراد والتكلفة من قيود اليومية حسب مركز التكلفة (إن كان القيد موزعًا على عدة مراكز تُحسب الأسطر كاملة لكل مركز مذكور). المفوتر = إيراد حسابات 4 المرتبط بقيود العميل. لم يُختبر على بيانات دفترة الحقيقية بعد.</div></div>';
+      '<div class="hint">الإيراد والتكلفة من قيود اليومية حسب مركز التكلفة (إن كان القيد موزعًا على عدة مراكز تُحسب الأسطر كاملة لكل مركز مذكور). لو مركز التكلفة مشترك بين أكثر من عميل، الإيراد المعروض للعقد هو إيراد عميله نفسه فقط من فواتيره، أما التكلفة فهي تكلفة المركز كاملة غير موزعة فقد تتكرر بين العقود ويكون الربح أقل من الحقيقي. المفوتر = إيراد حسابات 4 المرتبط بقيود العميل. لم يُختبر على بيانات دفترة الحقيقية بعد.</div></div>';
     return h;
   }
   function bindContracts() {

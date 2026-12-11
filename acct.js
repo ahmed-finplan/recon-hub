@@ -445,7 +445,7 @@
     ['الأصول الثابتة', /fixed asset|property|equipment|furniture|vehicle|accumulated dep|أصول ثابتة|أثاث|معدات|سيارات|مباني|أراضي|إهلاك|اهلاك/i],
     ['الأصول المتداولة', /cash|bank|receivable|inventory|stock|prepaid|advance|vat receivable|input vat|asset|صندوق|بنك|عملاء|مدينون|مخزون|مقدم|أصول|عهدة|عهد/i],
     ['الخصوم طويلة الأجل', /long.?term|loan|mortgage|end of service|قرض|طويلة|مكافأة نهاية/i],
-    ['الخصوم المتداولة', /payable|accrued|vat payable|output vat|liabilit|supplier|vendor|tax payable|موردون|مورد|دائنون|مستحق|ضريبة القيمة|خصوم|التزامات/i],
+    ['الخصوم المتداولة', /payable|accrued|vat payable|output vat|liabilit|supplier|vendor|tax payable|موردون|مورد|دائنون|مستحق|ضريب[ةه]\s*(ال)?قيمة|ضريبة|خصوم|التزامات/i],
     ['حقوق الملكية', /equity|capital|retained|owner|drawings|reserve|partner|رأس المال|أرباح مرحلة|احتياطي|جاري الشريك|حقوق/i],
     ['إيرادات المبيعات', /revenue|sales|income|service fee|إيراد|مبيعات|دخل/i],
     ['مصروفات إدارية وعمومية', /$^/]
@@ -461,6 +461,12 @@
     if (codeCat) {
       // the name overrides the code only when it clearly says cost of sales or depreciation expense and the code puts it on the balance sheet or in revenue
       if (codeCat === 'الأصول الثابتة' && /ضريب[ةه].{0,30}مدخلات|مدخلات.{0,20}ضريب|input vat|vat (receivable|recoverable|input)/i.test(String(name || ''))) return { cat: 'الأصول المتداولة', src: 'code+name', codeCat };
+      // presentation: bank/cash/receivables/inventory/prepaid are current even under a fixed-asset code prefix (e.g. bank 1101)
+      if (codeCat === 'الأصول الثابتة' && /بنك|مصرف|نقد|صندوق|خزين|عملاء|عميل|مدينون|ذمم مدينة|مخزون|بضاعة|مقدم|عهد|bank|cash|receivable|inventory|stock|prepaid|custody/i.test(String(name || '')) && !/مجمع|إهلاك|اهلاك|accumulated/i.test(String(name || ''))) return { cat: 'الأصول المتداولة', src: 'code+name', codeCat };
+      // presentation: VAT/tax payable is current even under a long-term code prefix (e.g. VAT 2212)
+      if (codeCat === 'الخصوم طويلة الأجل' && /ضريب[ةه]|\bvat\b|value added|tax payable/i.test(String(name || ''))) return { cat: 'الخصوم المتداولة', src: 'code+name', codeCat };
+      // presentation: a clearly fixed asset (car/equipment/furniture/building) under a current-asset prefix
+      if (codeCat === 'الأصول المتداولة' && /سيارات|مركبات|معدات|آلات|أثاث|اثاث|مباني|أراضي|اراضي|vehicle|equipment|furniture|building|land/i.test(String(name || '')) && !/مصروف|إيجار|ايجار|صيانة|expense|rent/i.test(String(name || ''))) return { cat: 'الأصول الثابتة', src: 'code+name', codeCat };
       const strong = nm === 'تكلفة المبيعات' || nm === 'مصروفات الإهلاك';
       if (strong && L1_OF[codeCat] !== 'المصروفات') return { cat: nm, src: 'conflict', codeCat };
       if (nm === 'مصروفات الإهلاك' && codeCat === 'مصروفات إدارية وعمومية' && /^5/.test(c)) return { cat: nm, src: 'code+name', codeCat };
@@ -504,21 +510,30 @@
   function vatLineClass(acct) { const n = String(acct || ''); if (/صادر|export/i.test(n)) return 'export'; if (/صفري|zero.?rat/i.test(n)) return 'zero'; if (/معف|exempt/i.test(n)) return 'exempt'; return 'std'; }
   function vatJournalCalc(lines, opt) {
     opt = opt || {}; const from = opt.from || '', to = opt.to || '';
-    const isRev = l => /^4/.test(l.code), isOut = l => /^215001/.test(l.code), isIn = l => /^215002/.test(l.code), isVat = l => isOut(l) || isIn(l);
+    const isRev = l => /^4/.test(l.code);
+    // VAT accounts: Daftra 215001 output / 215002 input, generic 215/2150, 2212, or a VAT-named account.
+    // A generic (single) VAT account is output in a sales entry, input in a purchase entry, settlement otherwise.
+    const isVatName = l => /ضريب[ةه]\s*(ال)?قيمة|ضريبة القيمة المضافة|value added|\bvat\b/i.test(String(l.acct || ''));
+    const isVat = l => /^215/.test(l.code) || ((/^2212/.test(l.code) || /^[12]/.test(l.code)) && isVatName(l));
+    const isIn = l => isVat(l) && (/^215002/.test(l.code) || /مدخلات|مشتريات|قابلة للخصم|مستردة|input|recoverable/i.test(String(l.acct || '')));
+    const isOut = l => isVat(l) && !isIn(l) && (/^215001/.test(l.code) || /مخرجات|مبيعات|مستحقة على المبيعات|output/i.test(String(l.acct || '')));
+    const isGenVat = l => isVat(l) && !isOut(l) && !isIn(l);
     // identical lines (same entry no, date, account, amounts) listed twice
     const seen = {}, dupLines = []; let all = [];
     lines.forEach(l => { const k = [l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.ds, l.date, l.code, Math.round(l.dr * 100), Math.round(l.cr * 100)].join('|'); if (seen[k]) { dupLines.push(l); if (opt.dedupe) return; } seen[k] = 1; all.push(l); });
     // group into entries
     const ent = {}; all.forEach(l => { const k = l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.date + '|' + l.ds; (ent[k] || (ent[k] = { key: k, lines: [], date: l.date, no: l.no })).lines.push(l); });
     const entries = Object.values(ent);
-    entries.forEach(e => { const L = e.lines; e.hasVat = L.some(isVat); const rexp = L.some(l => isRev(l) || /^5/.test(l.code) || (/^1/.test(l.code) && !isCashL(l))); const only5 = e.hasVat && !L.some(l => isRev(l) || (/^1/.test(l.code) && !isCashL(l))) && L.some(l => /^5/.test(l.code)); const fine = only5 && L.filter(l => /^5/.test(l.code)).reduce((x, l) => x + l.dr - l.cr, 0) > 0.005 && !L.some(l => isIn(l) && l.dr - l.cr > 0.005) && L.filter(isOut).reduce((x, l) => x + l.dr - l.cr, 0) > 0.005; e.settle = e.hasVat && (!rexp || fine); e.date = L.map(l => l.date).sort()[0]; e.out = L.filter(isOut).reduce((a, l) => a + l.cr - l.dr, 0); e.inn = L.filter(isIn).reduce((a, l) => a + l.dr - l.cr, 0); e.pay = e.settle ? (-e.out) - e.inn : 0; });
+    entries.forEach(e => { const L = e.lines; e.hasVat = L.some(isVat); const hasRev = L.some(isRev), purch = L.some(l => /^5/.test(l.code) || (/^1/.test(l.code) && !isCashL(l) && !isVat(l))); const rexp = hasRev || purch; const only5 = e.hasVat && !L.some(l => isRev(l) || (/^1/.test(l.code) && !isCashL(l) && !isVat(l))) && L.some(l => /^5/.test(l.code)); const fine = only5 && L.some(isCashL) && L.filter(l => /^5/.test(l.code)).reduce((x, l) => x + l.dr - l.cr, 0) > 0.005 && !L.some(l => isIn(l) && l.dr - l.cr > 0.005) && L.filter(l => isOut(l) || isGenVat(l)).reduce((x, l) => x + l.dr - l.cr, 0) > 0.005; e.settle = e.hasVat && (!rexp || fine); e.date = L.map(l => l.date).sort()[0];
+      e.outLines = L.filter(isOut).concat(hasRev ? L.filter(isGenVat) : []); e.inLines = L.filter(isIn).concat(!hasRev && purch ? L.filter(isGenVat) : []);
+      e.out = e.outLines.reduce((a, l) => a + l.cr - l.dr, 0); e.inn = e.inLines.reduce((a, l) => a + l.dr - l.cr, 0); e.pay = e.settle ? L.filter(isVat).reduce((a, l) => a + l.dr - l.cr, 0) : 0; });
     // pay = output cleared (debit) minus input applied (credit) = cash to the authority
-    entries.forEach(e => { if (e.settle) { const od = L2(e.lines.filter(isOut), l => l.dr - l.cr), ic = L2(e.lines.filter(isIn), l => l.cr - l.dr); e.pay = od - ic; e.fine = L2(e.lines.filter(l => /^5/.test(l.code)), l => l.dr - l.cr); } });
+    entries.forEach(e => { if (e.settle) { e.pay = L2(e.lines.filter(isVat), l => l.dr - l.cr); e.fine = L2(e.lines.filter(l => /^5/.test(l.code)), l => l.dr - l.cr); } });
     function L2(arr, f) { return arr.reduce((a, l) => a + f(l), 0); }
     const within = (x, a, b) => (!a || x >= a) && (!b || x <= b);
     const calc = (a, b) => {
       const E = entries.filter(e => !e.settle && within(e.date, a, b)); const r = { rev: [], out: [], inn: [], salesBase: 0, zeroBase: 0, exportBase: 0, exemptBase: 0, outVat: 0, inVat: 0, inBase: 0, setl: entries.filter(e => e.settle && within(e.date, a, b)) };
-      E.forEach(e => { let hasIn = false; e.lines.forEach(l => { if (isRev(l)) { const c = vatLineClass(l.acct), v = l.cr - l.dr; r.rev.push(Object.assign({ cls: c }, l)); if (c === 'std') r.salesBase += v; else if (c === 'zero') r.zeroBase += v; else if (c === 'export') r.exportBase += v; else r.exemptBase += v; } else if (isOut(l)) { r.out.push(l); r.outVat += l.cr - l.dr; } else if (isIn(l)) { r.inn.push(l); r.inVat += l.dr - l.cr; hasIn = true; } }); if (hasIn) r.inBase += e.lines.filter(l => !isVat(l) && (/^5/.test(l.code) || (/^1/.test(l.code) && !isCashL(l)))).reduce((s, l) => s + l.dr - l.cr, 0); });
+      E.forEach(e => { e.lines.forEach(l => { if (isRev(l)) { const c = vatLineClass(l.acct), v = l.cr - l.dr; r.rev.push(Object.assign({ cls: c }, l)); if (c === 'std') r.salesBase += v; else if (c === 'zero') r.zeroBase += v; else if (c === 'export') r.exportBase += v; else r.exemptBase += v; } }); r.out.push(...(e.outLines || [])); r.outVat += e.out || 0; r.inn.push(...(e.inLines || [])); r.inVat += e.inn || 0; if ((e.inLines || []).length) r.inBase += e.lines.filter(l => !isVat(l) && (/^5/.test(l.code) || (/^1/.test(l.code) && !isCashL(l)))).reduce((s, l) => s + l.dr - l.cr, 0); });
       r.accts = [...new Set(r.rev.concat(r.out, r.inn).map(l => l.code + ' - ' + l.acct))]; return r;
     };
     const cur = calc(from, to);
@@ -541,7 +556,7 @@
     const undated = sales.filter(r => !r.Date).length; const rows = sales.filter(r => r.Date && (!from || r.Date >= from) && (!to || r.Date <= to));
     const cl = {}; (clients || []).forEach(c => { cl[c['اسم العميل']] = c; });
     const inv = {}; let rowN = 0; rows.forEach(r => { const noNo = !S(r['Invoice Number']); const k = (noNo ? '#row' + (rowN++) : r['Invoice Number']) + '|' + r['نوع'] + '|' + r['Customer Name'] + '|' + r.Date; const o = inv[k] || (inv[k] = { no: r['Invoice Number'], type: r['نوع'], date: r.Date, customer: r['Customer Name'], base: 0, vat: 0, total: 0 }); o.base += r['قبل الضريبة']; o.vat += r['الضرائب']; o.total += r['الإجمالي']; });
-    const invs = Object.values(inv).map(o => Object.assign(o, { vatNo: ((cl[o.customer] || {})['الرقم الضريبي']) || '', rate: o.base ? o.vat / o.base * 100 : 0, odd: o.base && Math.abs(o.vat - o.base * 0.15) > Math.max(0.05, Math.abs(o.base) * 0.0005) })).sort((a, b) => a.date < b.date ? -1 : 1);
+    const invs = Object.values(inv).map(o => Object.assign(o, { vatNo: ((cl[o.customer] || {})['الرقم الضريبي']) || '', rate: o.base ? o.vat / o.base * 100 : 0, odd: o.base && Math.abs(o.vat) > 0.005 && Math.abs(o.vat - o.base * 0.15) > Math.max(0.05, Math.abs(o.base) * 0.0005) })).sort((a, b) => a.date < b.date ? -1 : 1);
     const mon = {}; invs.forEach(o => { const k = o.date.slice(0, 7); const m = mon[k] || (mon[k] = { month: k, base: 0, vat: 0, retBase: 0, retVat: 0, n: 0 }); if (o.type === 'مرتجع') { m.retBase += -Math.abs(o.base); m.retVat += -Math.abs(o.vat); } else { m.base += o.base; m.vat += o.vat; m.n++; } });
     const allSale = invs.filter(o => o.type !== 'مرتجع'), ret = invs.filter(o => o.type === 'مرتجع');
     // returns always reduce the return: take the absolute value whatever sign the source used. Sales with no VAT at all are zero-rated or exempt and do not belong in Box 1 (standard rate).
