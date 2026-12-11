@@ -526,30 +526,95 @@
   function vatLineClass(acct) { const n = String(acct || ''); if (/صادر|export/i.test(n)) return 'export'; if (/صفري|zero.?rat/i.test(n)) return 'zero'; if (/معف|exempt/i.test(n)) return 'exempt'; return 'std'; }
   function vatJournalCalc(lines, opt) {
     opt = opt || {}; const from = opt.from || '', to = opt.to || '';
+    const ard = x => String(x == null ? '' : x).replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632)).replace(/[\u06F0-\u06F9]/g, c => String(c.charCodeAt(0) - 1776));
+    // Normalise account code/name: Daftra codes may be blank with the code at the
+    // start of the account name ("215001 ضريبة..."), or carry Arabic digits.
+    const norm = l => {
+      let code = ard(l.code || '').trim(), acct = String(l.acct || '').trim();
+      const cm = code.match(/^([1-6]\d*)/); code = cm ? cm[1] : '';
+      if (!code && acct) { const m = ard(acct).match(/^\s*([1-6]\d{0,9})\s*[-–—:]?\s+(.+)$/); if (m) { code = m[1]; acct = m[2].trim() || acct; } }
+      return Object.assign({}, l, { code, acct, src: String(l.src || l.source || ''), ds: String(l.ds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
+    };
     const isRev = l => /^4/.test(l.code);
-    // VAT accounts: Daftra 215001 output / 215002 input, generic 215/2150, 2212, or a VAT-named account.
-    // A generic (single) VAT account is output in a sales entry, input in a purchase entry, settlement otherwise.
+    // VAT accounts: Daftra 215001 output / 215002 input, generic 215/2150, 2212, or a VAT-named
+    // balance-sheet account (code 1/2 or no code). A 5xxx "VAT expense" is not a VAT account.
     const isVatName = l => /ضريب[ةه]\s*(ال)?قيمة|ضريبة القيمة المضافة|value added|\bvat\b/i.test(String(l.acct || ''));
-    const isVat = l => /^215/.test(l.code) || ((/^2212/.test(l.code) || /^[12]/.test(l.code)) && isVatName(l));
+    const isVat = l => /^215/.test(l.code) || ((/^2212/.test(l.code) || /^[12]/.test(l.code) || !l.code) && isVatName(l));
     const isIn = l => isVat(l) && (/^215002/.test(l.code) || /مدخلات|مشتريات|قابلة للخصم|مستردة|input|recoverable/i.test(String(l.acct || '')));
     const isOut = l => isVat(l) && !isIn(l) && (/^215001/.test(l.code) || /مخرجات|مبيعات|مستحقة على المبيعات|output/i.test(String(l.acct || '')));
     const isGenVat = l => isVat(l) && !isOut(l) && !isIn(l);
-    // identical lines (same entry no, date, account, amounts) listed twice
+    // Purchase base lines: expenses/cost (5xxx), fixed assets, inventory, WIP.
+    // Receivables, custody and partner current accounts are never a purchase base.
+    const isPurchBase = l => !isVat(l) && (/^5/.test(l.code) || /^11[1-5]/.test(l.code) || /^1203/.test(l.code) || /^1213/.test(l.code) || (/^1/.test(l.code) && /مخزون|بضاعة|أصول ثابتة|مشاريع تحت التنفيذ|inventory|fixed asset/i.test(l.acct || '')));
+    const sum = (arr, f) => arr.reduce((a, l) => a + f(l), 0);
+    // identical lines (same source, entry no, date, account, amounts) listed twice
     const seen = {}, dupLines = []; let all = [];
-    lines.forEach(l => { const k = [l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.ds, l.date, l.code, Math.round(l.dr * 100), Math.round(l.cr * 100)].join('|'); if (seen[k]) { dupLines.push(l); if (opt.dedupe) return; } seen[k] = 1; all.push(l); });
-    // group into entries
-    const ent = {}; all.forEach(l => { const k = l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.date + '|' + l.ds; (ent[k] || (ent[k] = { key: k, lines: [], date: l.date, no: l.no })).lines.push(l); });
+    lines.map(norm).forEach(l => { const k = [l.src, l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.ds, l.date, l.code, Math.round(l.dr * 100), Math.round(l.cr * 100)].join('|'); if (seen[k]) { dupLines.push(l); if (opt.dedupe) return; } seen[k] = 1; all.push(l); });
+    // Group into entries. Entry numbers repeat across source types and years in
+    // Daftra, so the key is source + date + number, never the number alone:
+    // grouping by number alone merges a sale with a later settlement and the
+    // settlement debit cancels the period's output VAT (Ahmed's screenshot:
+    // sales 1,601,735 with VAT 193.46, input VAT negative).
+    const ent = {}; all.forEach((l, i) => { const k = l.no !== '' && l.no !== null && l.no !== undefined ? [l.src, l.date, 'n' + l.no].join('|') : l.ds ? l.date + '|d' + l.ds : 'x' + i; (ent[k] || (ent[k] = { key: k, lines: [], date: l.date, no: l.no })).lines.push(l); });
     const entries = Object.values(ent);
-    entries.forEach(e => { const L = e.lines; e.hasVat = L.some(isVat); const hasRev = L.some(isRev), purch = L.some(l => /^5/.test(l.code) || (/^1/.test(l.code) && !isCashL(l) && !isVat(l))); const rexp = hasRev || purch; const only5 = e.hasVat && !L.some(l => isRev(l) || (/^1/.test(l.code) && !isCashL(l) && !isVat(l))) && L.some(l => /^5/.test(l.code)); const fine = only5 && L.some(isCashL) && L.filter(l => /^5/.test(l.code)).reduce((x, l) => x + l.dr - l.cr, 0) > 0.005 && !L.some(l => isIn(l) && l.dr - l.cr > 0.005) && L.filter(l => isOut(l) || isGenVat(l)).reduce((x, l) => x + l.dr - l.cr, 0) > 0.005; e.settle = e.hasVat && (!rexp || fine); e.date = L.map(l => l.date).sort()[0];
-      e.outLines = L.filter(isOut).concat(hasRev ? L.filter(isGenVat) : []); e.inLines = L.filter(isIn).concat(!hasRev && purch ? L.filter(isGenVat) : []);
-      e.out = e.outLines.reduce((a, l) => a + l.cr - l.dr, 0); e.inn = e.inLines.reduce((a, l) => a + l.dr - l.cr, 0); e.pay = e.settle ? L.filter(isVat).reduce((a, l) => a + l.dr - l.cr, 0) : 0; });
-    // pay = output cleared (debit) minus input applied (credit) = cash to the authority
-    entries.forEach(e => { if (e.settle) { e.pay = L2(e.lines.filter(isVat), l => l.dr - l.cr); e.fine = L2(e.lines.filter(l => /^5/.test(l.code)), l => l.dr - l.cr); } });
-    function L2(arr, f) { return arr.reduce((a, l) => a + f(l), 0); }
+    entries.forEach(e => {
+      const L = e.lines; e.date = L.map(l => l.date).sort()[0];
+      e.desc = L.map(l => l.ds).join(' ');
+      const rev = L.filter(isRev), purch = L.filter(isPurchBase);
+      e.revCr = sum(rev, l => l.cr); e.revDr = sum(rev, l => l.dr);
+      e.purchDr = sum(purch, l => l.dr); e.purchCr = sum(purch, l => l.cr); e.purchNet = e.purchDr - e.purchCr;
+      e.hasVat = L.some(isVat);
+      // Opening/closing entries are not period sales/purchases/VAT. Classify by
+      // substance: opening narration, or a P&L-zeroing entry against equity.
+      // A mid-year entry merely NAMED إقفال against inventory stays operating.
+      const equity = L.some(l => /^3/.test(l.code) || /رأس المال|أرباح مرحلة|احتياطي|retained|equity/i.test(l.acct || ''));
+      const expCr = sum(L.filter(l => /^5/.test(l.code)), l => l.cr);
+      e.excluded = e.hasVat || rev.length ? (/رصيد افتتاحي|أرصدة افتتاحية|قيد افتتاحي|opening balance/i.test(e.desc) && !e.revCr && !e.purchDr) || (equity && e.revDr > 0.005 && expCr > 0.005 && /إقفال|اقفال|ترحيل|closing/i.test(e.desc)) : false;
+      // Classify each VAT component by substance, not by what else is in the entry.
+      // A settlement clearing (output debit + input credit, or an output debit /
+      // input credit with no matching return) is excluded from the period's
+      // output/input VAT even when the same entry carries a fine, a partner
+      // current account or a bank line.
+      const outL = L.filter(isOut), inL = L.filter(isIn), genL = L.filter(isGenVat);
+      const outDr = sum(outL, l => l.dr), outCr = sum(outL, l => l.cr), inDr = sum(inL, l => l.dr), inCr = sum(inL, l => l.cr);
+      e.out = 0; e.inn = 0; e.pay = 0; e.fine = 0; e.outLines = []; e.inLines = [];
+      if (!e.excluded) {
+        const clearing = outDr > 0.005 && inCr > 0.005 && e.revDr < 0.005 && e.purchCr < 0.005;
+        if (clearing) { e.pay += outDr - inCr; }
+        else {
+          if (outCr - outDr >= 0 || e.revDr > 0.005) { e.out += outCr - outDr; e.outLines.push(...outL); }
+          else e.pay += outDr - outCr; // output debit with no sales return = settlement
+          if (inDr - inCr >= 0 || e.purchCr > 0.005) { e.inn += inDr - inCr; e.inLines.push(...inL); }
+          else e.pay += inDr - inCr; // input credit with no purchase return = settlement application
+        }
+        // Generic single VAT account (215): credit beside revenue = output,
+        // debit beside a purchase base = input, otherwise settlement/refund.
+        // A cash purchase (expense + 15% VAT debit + bank credit) is input VAT,
+        // not a fine; a settlement+fine (VAT debit far above 15% of the expense,
+        // no supplier) is a payment with the expense as the fine.
+        const genDr = sum(genL, l => l.dr);
+        const supplier = L.some(l => /^2211/.test(l.code) || /مورد|supplier|payable/i.test(l.acct || ''));
+        const finePattern = genDr > 0.005 && e.purchDr > 0.005 && e.revCr < 0.005 && !supplier && Math.abs(genDr - e.purchNet * 0.15) > Math.max(1, Math.abs(e.purchNet) * 0.02) && (genDr > e.purchNet || /غرام|تسوية|سداد|هيئة الزكاة|zatca|fine|settle/i.test(e.desc));
+        genL.forEach(l => {
+          if (l.cr > 0.005) { if (e.revCr > 0.005) { e.out += l.cr; e.outLines.push(l); } else if (e.purchCr > 0.005) { e.inn -= l.cr; e.inLines.push(l); } else e.pay -= l.cr; }
+          if (l.dr > 0.005) { if (finePattern) e.pay += l.dr; else if (e.purchDr > 0.005) { e.inn += l.dr; e.inLines.push(l); } else if (e.revDr > 0.005) { e.out -= l.dr; e.outLines.push(l); } else e.pay += l.dr; }
+        });
+        if (finePattern) e.fine = e.purchNet;
+        else if (e.pay > 0.005 && /غرام|fine/i.test(e.desc)) e.fine = sum(L.filter(l => /^5/.test(l.code)), l => l.dr - l.cr);
+      }
+      e.settle = !e.excluded && e.hasVat && Math.abs(e.pay) > 0.005 && Math.abs(e.out) < 0.005 && Math.abs(e.inn) < 0.005;
+      e.inBase = Math.abs(e.inn) > 0.005 ? (Math.abs(e.purchNet) > 0.005 ? e.purchNet : e.inn / 0.15) : 0;
+      e.moveOut = outCr - outDr; e.moveIn = inDr - inCr; e.moveGen = sum(genL, l => l.dr - l.cr);
+    });
     const within = (x, a, b) => (!a || x >= a) && (!b || x <= b);
     const calc = (a, b) => {
-      const E = entries.filter(e => !e.settle && within(e.date, a, b)); const r = { rev: [], out: [], inn: [], salesBase: 0, zeroBase: 0, exportBase: 0, exemptBase: 0, outVat: 0, inVat: 0, inBase: 0, setl: entries.filter(e => e.settle && within(e.date, a, b)) };
-      E.forEach(e => { e.lines.forEach(l => { if (isRev(l)) { const c = vatLineClass(l.acct), v = l.cr - l.dr; r.rev.push(Object.assign({ cls: c }, l)); if (c === 'std') r.salesBase += v; else if (c === 'zero') r.zeroBase += v; else if (c === 'export') r.exportBase += v; else r.exemptBase += v; } }); r.out.push(...(e.outLines || [])); r.outVat += e.out || 0; r.inn.push(...(e.inLines || [])); r.inVat += e.inn || 0; if ((e.inLines || []).length) r.inBase += e.lines.filter(l => !isVat(l) && (/^5/.test(l.code) || (/^1/.test(l.code) && !isCashL(l)))).reduce((s, l) => s + l.dr - l.cr, 0); });
+      const E = entries.filter(e => !e.excluded && within(e.date, a, b));
+      const r = { rev: [], out: [], inn: [], salesBase: 0, zeroBase: 0, exportBase: 0, exemptBase: 0, outVat: 0, inVat: 0, inBase: 0, moveOut: 0, moveIn: 0, moveGen: 0, settlePay: 0, setl: entries.filter(e => e.settle && within(e.date, a, b)) };
+      E.forEach(e => {
+        e.lines.forEach(l => { if (isRev(l)) { const c = vatLineClass(l.acct), v = l.cr - l.dr; r.rev.push(Object.assign({ cls: c }, l)); if (c === 'std') r.salesBase += v; else if (c === 'zero') r.zeroBase += v; else if (c === 'export') r.exportBase += v; else r.exemptBase += v; } });
+        r.out.push(...e.outLines); r.outVat += e.out; r.inn.push(...e.inLines); r.inVat += e.inn; r.inBase += e.inBase;
+        r.moveOut += e.moveOut; r.moveIn += e.moveIn; r.moveGen += e.moveGen; r.settlePay += e.pay;
+      });
       r.accts = [...new Set(r.rev.concat(r.out, r.inn).map(l => l.code + ' - ' + l.acct))]; return r;
     };
     const cur = calc(from, to);
@@ -558,13 +623,13 @@
     if (dates.length) { let y = +dates[0].slice(0, 4), q = Math.floor((+dates[0].slice(5, 7) - 1) / 3) + 1; const yl = +dates[dates.length - 1].slice(0, 4), ql = Math.floor((+dates[dates.length - 1].slice(5, 7) - 1) / 3) + 1;
       while (y < yl || (y === yl && q <= ql)) { const a = y + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(y, q * 3, 0)).toISOString().slice(0, 10); const c = calc(a, b); qsAll.push({ y, q, a, b, c, net: c.outVat - c.inVat, paid: 0, pays: [] }); if (++q > 4) { q = 1; y++; } } }
     let carry = 0; qsAll.forEach(Q => { Q.carryIn = carry; Q.due = Q.net - carry; if (Q.due < -0.5) { carry = -Q.due; Q.credit = carry; } else carry = 0; Q.rem = Math.max(Q.due, 0); });
-    const prior = []; const pays = entries.filter(e => e.settle && Math.abs(e.pay) > 0.005).sort((x, y) => x.date < y.date ? -1 : 1);
+    const prior = []; const pays = entries.filter(e => !e.excluded && Math.abs(e.pay) > 0.005).sort((x, y) => x.date < y.date ? -1 : 1);
     pays.forEach(e => { let amt = e.pay; const cand = qsAll.filter(Q => Q.a <= e.date); if (amt > 0) { for (const Q of cand) { if (amt < 0.005) break; if (Q.rem > 0.005) { const t = Math.min(Q.rem, amt); Q.rem -= t; Q.paid += t; Q.pays.push({ date: e.date, no: e.no, amount: t }); amt -= t; } } if (amt > 0.005) { const last = cand[cand.length - 1]; if (last && last.due > 0.5) { last.paid += amt; last.over = (last.over || 0) + amt; last.pays.push({ date: e.date, no: e.no, amount: amt }); } else prior.push({ date: e.date, no: e.no, amount: amt }); } } else { const last = cand.find(Q => Q.credit > 0) || null; if (last) { last.paid += amt; last.pays.push({ date: e.date, no: e.no, amount: amt }); } else prior.push({ date: e.date, no: e.no, amount: amt }); } });
     qsAll.forEach(Q => { Q.setl = Q.paid; Q.st = Math.abs(Q.net) < 0.5 && !Q.carryIn ? 'لا ضريبة' : Q.due < -0.5 ? 'رصيد دائن يُرحَّل للربع التالي' : Math.abs(Q.due) < 0.5 ? 'لا ضريبة مستحقة بعد الرصيد المرحّل' : Q.rem < 1 && Q.paid > Q.due + 1 ? 'مدفوع بزيادة' : Q.rem < 1 ? 'تم تسويته' : Q.paid > 0.5 ? 'تسوية جزئية' : 'لم يُسوَّ'; });
     const y0 = from ? from.slice(0, 4) : to ? to.slice(0, 4) : (dates.length ? dates[dates.length - 1].slice(0, 4) : String(new Date().getFullYear()));
     const qs = [1, 2, 3, 4].map(q => qsAll.find(Q => String(Q.y) === y0 && Q.q === q) || (() => { const a = y0 + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(+y0, q * 3, 0)).toISOString().slice(0, 10); return { y: +y0, q, a, b, c: calc(a, b), net: 0, paid: 0, pays: [], carryIn: 0, due: 0, rem: 0, setl: 0, st: 'لا ضريبة' }; })());
     const qa = from && qsAll.find(Q => Q.a === from); cur.carryIn = qa ? qa.carryIn : 0;
-    return { cur, qs, qsAll, year: y0, lines: all.length, dups: dupLines.length, dupEx: dupLines.slice(0, 5).map(l => (l.no || '') + ' ' + l.code + ' ' + (l.dr || l.cr)), dedupe: !!opt.dedupe, settlements: entries.filter(e => e.settle), prior };
+    return { cur, qs, qsAll, year: y0, lines: all.length, dups: dupLines.length, dupEx: dupLines.slice(0, 5).map(l => (l.no || '') + ' ' + l.code + ' ' + (l.dr || l.cr)), dedupe: !!opt.dedupe, settlements: entries.filter(e => e.settle), excluded: entries.filter(e => e.excluded), prior };
   }
   // ---- VAT (ZATCA return layout: 16 boxes) and tax report
   const r2 = x => Math.round(x * 100) / 100;
