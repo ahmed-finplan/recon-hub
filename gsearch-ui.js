@@ -40,7 +40,7 @@
         '<div style="overflow:auto;max-height:46vh"><table class="t"><tr><th>' + T('التاريخ', 'Date') + '</th><th>' + T('القيد', 'Entry') + '</th><th>' + T('الحساب', 'Account') + '</th><th>' + T('البيان', 'Description') + '</th><th>' + T('مدين', 'Debit') + '</th><th>' + T('دائن', 'Credit') + '</th></tr>' + L.slice(-60).map(l => '<tr><td>' + esc(l.date) + '</td><td>' + esc(l.no) + '</td><td>' + esc(l.code + ' ' + l.acct) + '</td><td>' + esc(l.ds) + '</td><td>' + fmt(l.dr) + '</td><td>' + fmt(l.cr) + '</td></tr>').join('') + '</table></div>' + (L.length > 60 ? '<small>' + T('آخر 60 حركة', 'Last 60 lines') + '</small>' : ''));
       SEL = h;
     }
-    inp.oninput = results; inp.onfocus = () => { if (inp.value.length >= 2 && !SEL) results(); };
+    inp.oninput = results; inp.onkeydown = e => { if (e.key === 'Escape') { inp.value = ''; show(''); inp.blur(); } }; document.addEventListener('keydown', e => { if (e.key === 'Escape' && box.style.display !== 'none') { show(''); } }); inp.onfocus = () => { if (inp.value.length >= 2 && !SEL) results(); };
     box.onclick = e => { const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.gs) return detail(window.__gsHits[+b.dataset.gs]);
       if (b.dataset.back) return results();

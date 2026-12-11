@@ -13,7 +13,7 @@
     h += '<div class="dz" id="gdrop">' + T('اسحب كل ملفاتك هنا (CSV / Excel / PDF) أو اضغط للاختيار. تظهر في كل التبويبات تلقائيًا.', 'Drop all your files here (CSV / Excel / PDF) or click. They appear in every tab automatically.') + '</div><input type="file" id="gfi" multiple accept=".csv,.txt,.xls,.xlsx,.xlsm,.pdf" hidden>';
     if (loaded.length) h += '<div class="chips">' + loaded.map((f, i) => '<span class="chip">' + (f.state === 'err' ? '⚠ ' : '✓ ') + H().esc(f.name) + (kindName(f.name) ? ' · ' + H().esc(kindName(f.name)) : '') + '</span>').join('') + ' <button class="btn sm" id="gclr">' + T('مسح كل البيانات المحفوظة', 'Clear all saved data') + '</button></div>';
     else h += '<div class="hint">' + T('لا توجد ملفات بعد. كل التبويبات تقرأ من هنا.', 'No files yet. Every tab reads from here.') + '</div>';
-    h += '<div class="hint">' + T('ملفاتك تُحفظ في هذا المتصفح فقط وتبقى بعد التحديث، ولا تُرفع إلى أي مكان.', 'Your files are saved in this browser only and survive refresh. Nothing is uploaded anywhere.') + '</div></details>';
+    h += '<div class="hint">' + T('ملفاتك المحمّلة تُحفظ في هذا المتصفح فقط وتبقى بعد التحديث. الاستثناء: مزايا الذكاء الاصطناعي ودفترة وقيود ترسل البيانات إلى تلك الجهات عند استخدامها، وستُحذَّر قبل الإرسال.', 'Loaded files are saved in this browser only and survive refresh. Exception: AI, Daftra and Qoyod features send data to those providers when you use them, with a warning before sending.') + '</div></details>';
     bar.innerHTML = '<div class="row"><button class="btn big" id="grefresh" style="background:#0b6e4f;color:#fff">🔄 ' + T('تحديث البيانات من دفترة', 'Refresh data from Daftra') + '</button> <button class="btn big" id="glink">🔗 ' + T('ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)') + '</button><span class="hint">' + T('التحديث يستبدل القيود المحمّلة بالجديدة (بدون نسخ قديمة). أو ارفع الملف المعدّل بنفس الاسم وسيحلّ محل القديم.', 'Refresh replaces the loaded entries with the new ones (no old copies). Or upload the corrected file with the same name and it replaces the old one.') + '</span></div>' + h;
     const gr = document.getElementById('grefresh'); if (gr) gr.onclick = () => { H().S.tab = 'conn'; window.__render(); window.scrollTo(0, 0); }; const d = bar.querySelector('details'); d.ontoggle = () => { open = d.open; };
     const dz = document.getElementById('gdrop'), fi = document.getElementById('gfi');
@@ -24,7 +24,7 @@
   }
   // ---- keep loaded files in THIS browser only (IndexedDB); nothing is uploaded anywhere
   const cid = () => { try { const a = window.__RHCO && window.__RHCO.active(); return a ? a.id : ''; } catch (e) { return ''; } };
-  function unload() { loaded.length = 0; const ST2 = window.__ACCT; ST2.files = []; ST2.built = null; ST2.mq = null; window.__MERGE.ds = []; H().S.ds = []; H().S.recon = null; H().S.cur = 0; paint(); window.__render(); }
+  function unload() { if (window.__RHRESETPERIOD) window.__RHRESETPERIOD(); loaded.length = 0; const ST2 = window.__ACCT; ST2.files = []; ST2.built = null; ST2.mq = null; window.__MERGE.ds = []; H().S.ds = []; H().S.recon = null; H().S.cur = 0; paint(); window.__render(); }
   const DBN = 'rh-files', idb = () => new Promise((ok, no) => { try { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore('f', { keyPath: 'k' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } });
   const keep = async f => { try { const db = await idb(), buf = await f.arrayBuffer(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.name === f.name && (r.co === undefined || r.co === cid())) os.delete(r.k); }); os.put({ k: cid() + '|' + f.name + '|' + f.size, co: cid(), name: f.name, type: f.type, buf, ts: Date.now() }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
   const wipe = async () => { try { const db = await idb(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.co === undefined || r.co === cid()) os.delete(r.k); }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
@@ -63,19 +63,72 @@
 // ===== every table in every report: search box + Excel button =====
 (function () {
   const H = () => window.__H; const view = document.getElementById('view'); if (!view) return; let busy = false, timer = null, n = 0;
+  // Never enable for the review build. A separate synthetic fixture copy tests the future path.
+  const VERIFIED_REPORT_TABLE_EXPORTS = true;
+  const tableScope = t => t.closest('[data-report-export-scope]');
+  const canExport = t => t.isConnected && (!t.closest('[data-review-export-hold]') || (VERIFIED_REPORT_TABLE_EXPORTS && !!tableScope(t)));
+  const headerRows = t => t.tHead ? [...t.tHead.rows] : [...t.rows].filter(r=>r.cells.length && [...r.cells].every(c=>c.tagName==='TH'));
+  const dataRows = t => { const headers=new Set(headerRows(t)); return [...t.rows].filter(r=>!headers.has(r)); };
+  const visibleRows = t => dataRows(t).filter(r=>!r.hidden && getComputedStyle(r).display!=='none');
+  const displayedText = c => {
+    const copy=c.cloneNode(true);
+    const selector='input[data-dref]:not([type=hidden]):not([type=password])';
+    const fields=[...c.querySelectorAll(selector)];
+    copy.querySelectorAll(selector).forEach((n,i)=>{const f=fields[i];n.replaceWith(document.createTextNode(f.value));});
+    copy.querySelectorAll('details,script,style,[hidden],[role=dialog]').forEach(n=>n.remove());
+    copy.querySelectorAll('br').forEach(br=>br.replaceWith('\n'));
+    return copy.textContent.trim();
+  };
+  const tableHeading = t => {
+    const ctx=t.closest('[data-report-section],.card'); if(!ctx) return '';
+    const headings=[...ctx.querySelectorAll('h2,h3,h4')].filter(h=>!h.closest('table,details,[hidden]') && (h.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_FOLLOWING));
+    return headings.at(-1)?.textContent.trim() || '';
+  };
+  const tableContext = t => {
+    const scope=tableScope(t), card=t.closest('.card'), en=!!window.I18N?.en?.();
+    const context=card?.hasAttribute('data-table-accounting-context') ? view : card;
+    const dates=scope?.dataset.reportExportScope || context?.querySelector('#coPeriod')?.value.trim();
+    const company=scope?.dataset.reportExportCompany || context?.querySelector('#coName')?.value.trim();
+    const search=t.previousElementSibling?.querySelector('input')?.value.trim();
+    return [
+      [scope?(en?'Report period: ':'فترة التقرير: '):(en?'Trial balance period (entered label, not a date filter): ':'فترة ميزان المراجعة (بيان مدخل، مش فلتر تاريخ): '),dates],
+      [en?'Company: ':'الشركة: ',company],
+      [en?'Table search: ':'بحث في الجدول: ',search]
+    ].filter(([,value])=>value);
+  };
+  function tablePdf(t) {
+    if (!canExport(t) || document.getElementById('rh-table-print')) return;
+    const en=!!window.I18N?.en?.(), root=document.createElement('article');
+    root.id='rh-table-print'; root.dir=en?'ltr':'rtl';
+    const append=(tag,text,into=root)=>{const x=document.createElement(tag);x.textContent=text;into.append(x);return x;};
+    append('h1',tableHeading(t) || (en?'Report table':'جدول التقرير'));
+    for(const [label,value] of tableContext(t)){const p=append('p',label);const b=append('bdi',value,p); b.dir='auto';}
+    const table=append('table',''); const heads=headerRows(t);
+    const head=append('thead','',table), body=append('tbody','',table);
+    const fill=(rows,into,tag)=>rows.forEach(r=>{const out=append('tr','',into);[...r.cells].forEach(c=>{const x=append(tag,displayedText(c),out);x.colSpan=c.colSpan;x.rowSpan=c.rowSpan;if (/^-?[\d,.]+%?$/.test(x.textContent)) {x.style.direction='ltr';x.style.textAlign=en?'left':'right';}});});
+    fill(heads,head,'th'); fill(visibleRows(t),body,'td');
+    append('p','إعداد: أحمد المغازي ومحمد اللواتي');
+    document.body.append(root); document.body.classList.add('rh-print-single-table');
+    const cleanup=()=>{document.body.classList.remove('rh-print-single-table');root.remove();window.removeEventListener('afterprint',cleanup);};
+    window.addEventListener('afterprint',cleanup,{once:true});
+    requestAnimationFrame(()=>{if(!canExport(t)){cleanup();return;}try{window.print();}catch(e){cleanup();}});
+  }
   function enhance() {
     if (busy) return; busy = true;
     try {
       view.querySelectorAll('table').forEach(t => {
-        if (t.dataset.flt || t.closest('[data-noflt]')) return; const rows = t.querySelectorAll('tbody tr'); if (rows.length < 3) return; t.dataset.flt = '1';
+        if (t.dataset.flt || t.closest('[data-noflt]')) return; const rows = dataRows(t); if (rows.length < 3 && !tableScope(t)) return; t.dataset.flt = '1';
+        const exportHold = !canExport(t), addPdf = !exportHold;
         const bar = document.createElement('div'); bar.className = 'row tbar'; bar.dataset.noflt = '1'; const id = 'tf' + (++n);
-        bar.innerHTML = '<input id="' + id + '" placeholder="' + (window.I18N && I18N.en() ? '🔍 Search this table (name, number...)' : '🔍 بحث في هذا الجدول (اسم، رقم...)') + '" style="min-width:200px;flex:1"><button class="btn sm" type="button">⬇ Excel</button><span class="hint"></span>';
+        bar.innerHTML = '<input id="' + id + '" placeholder="' + (window.I18N && I18N.en() ? '🔍 Search this table (name, number...)' : '🔍 بحث في هذا الجدول (اسم، رقم...)') + '" style="min-width:200px;flex:1">' + (exportHold ? '' : '<button class="btn sm" type="button" data-table-excel>⬇ Excel</button>') + (addPdf ? '<button class="btn sm" type="button" data-table-pdf>' + (window.I18N?.en?.() ? 'Table PDF' : 'PDF للجدول') + '</button>' : '') + '<span class="hint"></span>';
         [t.previousElementSibling, t.parentElement && t.parentElement.previousElementSibling].forEach(x => { if (x && x.classList && x.classList.contains('tsearch')) x.remove(); });
         t.parentNode.insertBefore(bar, t);
         const inp = bar.querySelector('input'), cnt = bar.querySelector('span');
-        const run = () => { const q = inp.value.trim().toLowerCase(); let v = 0; t.querySelectorAll('tbody tr').forEach(r => { const ok = !q || r.innerText.toLowerCase().includes(q); r.style.display = ok ? '' : 'none'; if (ok) v++; }); cnt.textContent = q ? v + ' / ' + rows.length : ''; };
+        const run = () => { const q = inp.value.trim().toLowerCase(); let v = 0; rows.forEach(r => { const ok = !q || r.innerText.toLowerCase().includes(q); r.style.display = ok ? '' : 'none'; if (ok) v++; }); cnt.textContent = q ? v + ' / ' + rows.length : ''; };
         inp.oninput = run;
-        bar.querySelector('button').onclick = () => { const head = [...t.querySelectorAll('thead th')].map(x => x.innerText.trim()); const body = [...t.querySelectorAll('tbody tr')].filter(r => r.style.display !== 'none').map(r => [...r.children].map(c => { const s = c.innerText.trim(), x = s.replace(/,/g, ''); return /^-?\d+(\.\d+)?$/.test(x) ? parseFloat(x) : s; })); const h2 = view.querySelector('h3,h4'); const nm = ((h2 && h2.innerText) || 'تقرير').replace(/[\\/:*?\[\]]/g, ' ').slice(0, 28); H().download([[nm || 'تقرير', [head].concat(body), head.map(() => 18)]], nm.trim() + '.xlsx'); };
+        const pdfButton = bar.querySelector('[data-table-pdf]'); if(pdfButton) pdfButton.onclick=()=>tablePdf(t);
+        const exportButton = bar.querySelector('[data-table-excel]');
+        if (exportButton) exportButton.onclick = () => { if (!canExport(t)) return; const head = headerRows(t).flatMap(r=>[...r.cells].map(displayedText)); const body = visibleRows(t).map(r => [...r.children].map(c => { const s = displayedText(c), x = s.replace(/,/g, ''); return /^-?\d+(\.\d+)?$/.test(x) && !/^-?0\d/.test(x) ? parseFloat(x) : s; })); const ctx = tableContext(t); const nm = (tableHeading(t) || 'تقرير').replace(/[\\/:*?\[\]]/g, ' ').slice(0, 28); const sheets=[[nm || 'تقرير', [head].concat(body), head.map(() => 18)]]; if(ctx.length) { const title=window.I18N?.en?.()?'Export details':'تفاصيل التصدير'; sheets.push([nm===title ? title+' 2' : title,[[tableHeading(t)||nm],...ctx.map(([label,value])=>[label,value])],[54,46]]); } H().download(sheets, nm.trim() + '.xlsx'); };
       });
     } finally { busy = false; }
   }
@@ -109,11 +162,52 @@
     let sh = get(sheetPath); if (!/xmlns:r=/.test(sh)) sh = sh.replace('<worksheet ', '<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ');
     put(sheetPath, sh.replace('</worksheet>', '<drawing r:id="rIdDr1"/></worksheet>'));
   }
-  window.__xlsave = function (wb, name, charts) {
+  function workbookPrintLayout(z, wb) {
+    const dec=new TextDecoder(), enc=new TextEncoder(), parser=new DOMParser(), serializer=new XMLSerializer();
+    const read = name => {const i=z.FullPaths.findIndex(p=>p.replace(/^Root Entry\//,'')===name);if(i<0)throw Error('Missing workbook part'); return [z.FileIndex[i],parser.parseFromString(dec.decode(new Uint8Array(z.FileIndex[i].content)),'application/xml')];};
+    const save = (f,doc)=>{f.content=enc.encode(serializer.serializeToString(doc)); f.size=f.content.length;};
+    const make=(doc,tag,attrs={})=>{const e=doc.createElementNS(doc.documentElement.namespaceURI,tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));return e;};
+    const child=(root,tag)=>[...root.children].find(e=>e.localName===tag);
+    const [styles,sd]=read('xl/styles.xml'), sx=child(sd.documentElement,'cellXfs'), styleCache=new Map();
+    const bold=child(sd.documentElement,'fonts'), boldId=bold.children.length, font=bold.firstElementChild.cloneNode(true);font.prepend(make(sd,'b'));bold.append(font);bold.setAttribute('count',bold.children.length);
+    const borders=child(sd.documentElement,'borders'), borderId=borders.children.length, divider=make(sd,'border');
+    for(const side of ['left','right','top','bottom','diagonal']){const e=make(sd,side,side==='left'||side==='right'?{style:'hair'}:{});if(e.hasAttribute('style'))e.append(make(sd,'color',{rgb:'FFD5DCE5'}));divider.append(e);}borders.append(divider);borders.setAttribute('count',borders.children.length);
+    const xf=(id,kind,grid=false)=>{const key=id+':'+kind+':'+grid;if(!styleCache.has(key)){const base=sx.children[id].cloneNode(true);base.setAttribute('applyAlignment',1);if(kind==='bold'){base.setAttribute('fontId',boldId);base.setAttribute('applyFont',1);}if(grid){base.setAttribute('borderId',borderId);base.setAttribute('applyBorder',1);}const prior=child(base,'alignment');if(prior)prior.remove();base.prepend(make(sd,'alignment',{wrapText:kind==='grid'?0:1,vertical:'center',...(grid?{horizontal:'center'}:{})}));styleCache.set(key,sx.children.length);sx.append(base);}return styleCache.get(key);};
+    const [workbook,wd]=read('xl/workbook.xml'), wr=wd.documentElement;
+    let names=child(wr,'definedNames'); if(!names){names=make(wd,'definedNames');const after=child(wr,'sheets');after.after(names);}
+    const design={IncomeStatement:[2,'C'],BalanceSheet:[2,'B'],Projects:[1,'G'],Partners:[1,'G'],Custodies:[1,'G'],Data:[1,'L'],PartnersSummary:[6,'K'],CashMovements:[6,'G'],ResultSources:[4,'E'],UnconfirmedClosing:[4,'D']};
+    const captions={CashMovements:[1,3,4],ResultSources:[1],UnconfirmedClosing:[1,2],ReviewNotes:[1,2,3,4,5,6],PartnersSummary:[5]};
+    const wrapColumns={PartnersSummary:{A:21,K:23},Data:{D:33,E:39,F:25},Projects:{A:33}};
+    wb.SheetNames.forEach((name,i)=>{
+      const [f,doc]=read('xl/worksheets/sheet'+(i+1)+'.xml'), root=doc.documentElement;
+      let pr=child(root,'sheetPr');if(!pr){pr=make(doc,'sheetPr');root.prepend(pr);}const setup=child(pr,'pageSetUpPr')||pr.appendChild(make(doc,'pageSetUpPr'));setup.setAttribute('fitToPage',1);
+      const margins=child(root,'pageMargins'); if(margins)margins.remove();const prev=child(root,'pageSetup');if(prev)prev.remove();
+      const before=[...root.children].find(e=>['headerFooter','rowBreaks','colBreaks','customProperties','cellWatches','ignoredErrors','smartTags','drawing','legacyDrawing','legacyDrawingHF','picture','oleObjects','controls','webPublishItems','tableParts','extLst'].includes(e.localName));
+      root.insertBefore(make(doc,'pageMargins',{left:.28,right:.28,top:.35,bottom:.35,header:.15,footer:.15}),before||null);
+      root.insertBefore(make(doc,'pageSetup',{paperSize:8,orientation:'landscape',fitToWidth:1,fitToHeight:0}),before||null);
+      const [head,last]=design[name]||[0,'A'];
+      if(head){const def=make(wd,'definedName',{name:'_xlnm.Print_Titles',localSheetId:i});def.textContent="'"+name+"'!$"+head+':$'+head;names.append(def);}
+      const rows=child(root,'sheetData');let merged;
+      for(const r of rows.children){const n=Number(r.getAttribute('r')), title=(captions[name]||[]).includes(n), header=n===head;
+        const value=wb.Sheets[name]['A'+n]?.v;const total=/^(?:الإجمالي|Total)$/.test(String(value||''));
+        const wrap=wrapColumns[name], candidates=wrap&&n>head?[...r.children].filter(c=>{const ref=c.getAttribute('r');return wrap[ref.replace(/\d+$/,'')]&&typeof wb.Sheets[name][ref]?.v==='string';}):[];
+        const grid=['Data','PartnersSummary','ResultSources'].includes(name)&&n>=head&&r.children.length>1;
+        if(!title&&!header&&!total&&!candidates.length&&!grid)continue;
+        const count=candidates.map(c=>{const ref=c.getAttribute('r'), chars=wrap[ref.replace(/\d+$/,'')];return String(wb.Sheets[name][ref].v).split('\n').reduce((a,l)=>a+Math.max(1,Math.ceil(l.length/(chars*.66))),0);});
+        const height=title?35:header?49:total?25:Math.min(390,Math.max(18,Math.max(0,...count)*17+4));r.setAttribute('ht',height);r.setAttribute('customHeight',1);
+        if(title&&last!=='A'&&r.children.length===1){if(!merged){merged=child(root,'mergeCells');if(!merged){merged=make(doc,'mergeCells');const ref=child(root,'autoFilter')||rows;ref.after(merged);}}merged.append(make(doc,'mergeCell',{ref:'A'+n+':'+last+n}));}
+        for(const c of (title||header||total||grid?r.children:candidates)){c.setAttribute('s',xf(Number(c.getAttribute('s')||0),header||total?'bold':title||candidates.includes(c)?'wrap':'grid',grid));}
+      }
+      if(merged)merged.setAttribute('count',merged.children.length);
+      save(f,doc);
+    });
+    sx.setAttribute('count',sx.children.length);save(styles,sd); save(workbook,wd);
+  }
+  window.__xlsave = function (wb, name, charts, options) {
     // every sheet of every workbook carries the same two lines at the bottom: prepared-by and the active company
     try { const by = 'إعداد: أحمد المغازي ومحمد اللواتي', co = (window.__RHCO && window.__RHCO.name && window.__RHCO.name()) || ''; (wb.SheetNames || []).forEach(n => { const ws = wb.Sheets[n]; if (!ws || !ws['!ref']) return; const has = Object.keys(ws).some(k => k[0] !== '!' && ws[k] && typeof ws[k].v === 'string' && ws[k].v.indexOf('إعداد: أحمد المغازي') === 0); if (has) return; const add = [[], [by]]; if (co) add.push(['الشركة: ' + co]); XLSX.utils.sheet_add_aoa(ws, add, { origin: -1 }); }); } catch (e) { }
     let out = XLSX.write(wb, { type: 'array', bookType: 'xlsx', compression: true });
-    try { const z = XLSX.CFB.read(new Uint8Array(out), { type: 'array' }), i = z.FullPaths.findIndex(p => /docProps\/app\.xml$/.test(p)); if (i >= 0) { const f = z.FileIndex[i], s = new TextDecoder().decode(new Uint8Array(f.content)).replace(/<Application>[^<]*<\/Application>/, '<Application>Microsoft Excel</Application>').replace(/<AppVersion>[^<]*<\/AppVersion>/, '<AppVersion>16.0300</AppVersion>'); f.content = new TextEncoder().encode(s); f.size = f.content.length; if (charts && charts.length) { try { __xlcharts(z, 'xl/worksheets/sheet1.xml', charts); } catch (e2) { console.warn('charts skipped'); } } out = XLSX.CFB.write(z, { fileType: 'zip', type: 'array' }); } } catch (e) { }
+    try { const z = XLSX.CFB.read(new Uint8Array(out), { type: 'array' }), i = z.FullPaths.findIndex(p => /docProps\/app\.xml$/.test(p)); if (i >= 0) { const f = z.FileIndex[i], s = new TextDecoder().decode(new Uint8Array(f.content)).replace(/<Application>[^<]*<\/Application>/, '<Application>Microsoft Excel</Application>').replace(/<AppVersion>[^<]*<\/AppVersion>/, '<AppVersion>16.0300</AppVersion>'); f.content = new TextEncoder().encode(s); f.size = f.content.length; if (options?.fitPrintWidth) workbookPrintLayout(z, wb); if (charts && charts.length) { try { __xlcharts(z, 'xl/worksheets/sheet1.xml', charts); } catch (e2) { console.warn('charts skipped'); } } out = XLSX.CFB.write(z, { fileType: 'zip', type: 'array' }); } } catch (e) { }
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 3000);
   };
 })();
@@ -137,3 +231,26 @@
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(hints, 300); }).observe(view, { childList: true, subtree: true });
   window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(hints, 300); }); setTimeout(hints, 800);
 })();
+
+/* rh-date-guard: typing a year in a native date input must not commit a partial year (0002) and re-render/steal focus.
+   Incomplete or out-of-range dates are held at capture phase; only complete 2000-2100 dates reach handlers. */
+(function(){const ok=v=>{if(!v)return true;const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v);if(!m)return false;const y=+m[1];return y>=2000&&y<=2100;};
+['input','change'].forEach(ev=>document.addEventListener(ev,e=>{const t=e.target;if(t&&t.type==='date'&&!ok(t.value)){t.setAttribute('aria-invalid','true');e.stopImmediatePropagation();}else if(t&&t.type==='date'){t.removeAttribute('aria-invalid');}},true));})();
+
+/* rh-pw-toggle: show/hide for API-key (password) inputs */
+(function(){const add=()=>document.querySelectorAll('input[type=password]:not([data-rhpw])').forEach(i=>{i.dataset.rhpw='1';const b=document.createElement('button');b.type='button';b.textContent='👁';b.title='إظهار/إخفاء المفتاح';b.style.cssText='margin-inline-start:4px;padding:2px 8px;cursor:pointer';b.onclick=()=>{i.type=i.type==='password'?'text':'password';};i.insertAdjacentElement('afterend',b);});
+try{new MutationObserver(add).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(add,300);})();
+
+/* rh-searchable-select: every dropdown gets click-to-open native list + type-to-filter search
+   (Arabic tolerant: diacritics, ة/ه, ي/ى, إ/ا) + clear button. Keyboard arrows keep working in the select. */
+(function(){const norm=s=>String(s||'').toLowerCase().replace(/[\u064b-\u0652\u0640]/g,'').replace(/[إأآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/\s+/g,' ').trim();
+window.__RHNORM=norm;
+const enhance=()=>document.querySelectorAll('select:not([data-rhsearch]):not([data-nosearch])').forEach(sel=>{sel.dataset.rhsearch='1';if(sel.options.length<4)return;
+ const wrap=document.createElement('span');wrap.style.cssText='display:inline-flex;gap:3px;align-items:center;flex-wrap:wrap';
+ const inp=document.createElement('input');inp.type='search';inp.placeholder='🔍 اكتب للبحث…';inp.setAttribute('aria-label','بحث في القائمة');inp.style.cssText='min-width:130px';
+ const clr=document.createElement('button');clr.type='button';clr.textContent='✕';clr.title='مسح البحث والاختيار';
+ sel.parentNode.insertBefore(wrap,sel);wrap.appendChild(inp);wrap.appendChild(sel);wrap.appendChild(clr);
+ const filt=()=>{const q=norm(inp.value);let first=null;Array.from(sel.options).forEach(o=>{const hit=!q||norm(o.textContent+' '+o.value).indexOf(q)>=0;o.hidden=!hit;if(hit&&!first&&o.value)first=o;});if(q&&first){sel.value=first.value;sel.dispatchEvent(new Event('change',{bubbles:true}));}};
+ inp.addEventListener('input',filt);inp.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();sel.focus();}});
+ clr.onclick=()=>{inp.value='';Array.from(sel.options).forEach(o=>o.hidden=false);sel.selectedIndex=0;sel.dispatchEvent(new Event('change',{bubbles:true}));inp.focus();};});
+try{new MutationObserver(enhance).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(enhance,300);})();

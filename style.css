@@ -94,3 +94,56 @@ body.menu-open #ai-keybar{padding-inline-start:266px!important}@media(max-width:
 #printroot img{max-width:100%}
 @media print{#printroot td:nth-child(n),#printroot th:nth-child(n){min-width:0}}
 #printroot div{overflow:visible!important}
+
+@media print {
+}
+
+@media(max-width:700px){
+  main { overflow-x:clip; }
+  #rh-report-nav { flex-wrap:nowrap !important; overflow-x:auto; align-items:center; scrollbar-width:thin; }
+  #rh-report-nav button { flex:0 0 auto; white-space:nowrap; min-height:36px; }
+}
+
+#rh-table-print{display:none}
+@media print{
+  @page rhSingleTable {size:A4 landscape;margin:12mm;}
+  body.rh-print-single-table{background:#fff!important}
+  body.rh-print-single-table > :not(#rh-table-print){display:none!important}
+  body.rh-print-single-table::after{display:none!important;content:none!important}
+  body.rh-print-single-table > #rh-table-print{display:block!important;page:rhSingleTable;background:white;color:black;font:10pt Tahoma,Arial,sans-serif}
+  #rh-table-print table{width:100%;table-layout:fixed;border-collapse:collapse}
+  #rh-table-print th,#rh-table-print td{font-size:9pt;text-align:start;white-space:pre-wrap;overflow-wrap:anywhere;max-width:none;padding:5px;border:1px solid #8a95a4;vertical-align:top}
+  #rh-table-print th{background:#e8edf4;print-color-adjust:exact}
+  #rh-table-print thead{display:table-header-group}
+  #rh-table-print tr{break-inside:avoid}
+  #rh-table-print h1{font-size:16pt;margin:0 0 6pt}
+}
+
+/* Readability in Comprehensive Report review */
+.rh-review-kpi{flex:1;min-width:145px;background:#fff;color:#182842;border:1px solid #d5ddea;border-inline-start:4px solid var(--rh-kpi-accent,#14285a);border-radius:9px;padding:10px 12px;overflow-wrap:anywhere}
+.rh-review-kpi>div{font-size:.85rem;color:#334561}.rh-review-kpi>strong{display:block;font-size:1.25rem;margin-top:4px}
+.rh-review-banner,.rh-review-note{background:#f4f7fb;color:#182842;border:1px solid #d5ddea;border-inline-start:4px solid #466791;border-radius:6px;padding:8px 10px;line-height:1.6;margin:8px 0;font-size:.9rem}
+.rh-review-banner strong{font-size:1rem}.rh-expense-break{border-block-start:2px solid #14285a;margin-block-start:20px;padding-block-start:12px}
+
+.rh-project-table{overflow:auto;margin-block:8px 14px}.rh-project-table table{min-width:480px}.rh-project-table td{overflow-wrap:anywhere}.rh-project-appendix{margin-block:16px;padding-block-start:10px;border-block-start:1px solid #8190a8}.rh-project-appendix h4{color:#14285a;margin-block:0 5px}.rh-project-evidence td:nth-child(3){width:45%}
+#rh-full-review-print{display:none}
+@media print{
+ @page rhFullReview{size:A4;margin:13mm 12mm 15mm;@bottom-center{content:counter(page) " / " counter(pages);font:9pt sans-serif;color:#334561;direction:ltr}}
+ body.rh-print-full-review > :not(#rh-full-review-print){display:none!important}
+ body.rh-print-full-review::after{display:none!important;content:none!important}
+ body.rh-print-full-review > #rh-full-review-print{display:block!important;page:rhFullReview;background:#fff;color:#182842;font:10pt Tahoma,Arial,sans-serif}
+ #rh-full-review-print table{width:100%;max-width:100%;min-width:0;table-layout:fixed;border-collapse:collapse}
+ #rh-full-review-print td,#rh-full-review-print th{font-size:9pt;line-height:1.35;white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+ #rh-full-review-print thead{display:table-header-group}#rh-full-review-print tr{break-inside:avoid}
+ #rh-full-review-print h1,#rh-full-review-print h2,#rh-full-review-print h3,#rh-full-review-print h4{break-after:avoid}
+ #rh-full-review-print section,#rh-full-review-print div{break-inside:auto!important;overflow:visible!important}
+ #rh-full-review-print [data-project-appendix],#rh-full-review-print .rh-print-new-page{break-before:page}
+ #rh-full-review-print .rh-print-expense-row{break-inside:avoid!important;cursor:default!important}
+ #rh-full-review-print .rh-expense-break{border:0;padding:0;margin:0}
+ #rh-full-review-print .rh-print-index{display:block!important;position:static!important;inset:auto!important;width:auto!important;height:auto!important;max-height:none!important;max-width:none!important;background:#f4f7fb!important;color:#182842!important;padding:8pt 12pt;box-shadow:none!important;break-inside:avoid;margin:8pt 0}
+ #rh-full-review-print .rh-print-index ol{margin:0;padding-inline-start:20pt;columns:2}
+ #rh-full-review-print details>summary{font-weight:700;margin-block:8pt}
+ #rh-full-review-print td,#rh-full-review-print th{border-inline-start:1px solid #d8e0ec}
+ #rh-full-review-print .rh-print-index a{color:#14285a;text-decoration:none}
+ #rh-full-review-print .rh-review-kpi{min-width:110px;padding:6pt}
+}

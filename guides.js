@@ -23,7 +23,7 @@
   const block = t => '<pre style="direction:ltr;text-align:left;background:#0f1b3d;color:#e8ecf7;padding:10px;border-radius:8px;overflow:auto;font-size:12px">' + esc(t) + '</pre>';
   function view() {
     const e = en() ? 1 : 0; const items = P.concat([{ id: 'pbi', n: 'Power BI' }]);
-    let h = '<div class="card"><h3>' + (e ? 'Connection guides and programs' : 'دليل الربط والبرامج') + '</h3><div class="hint">' + esc(CORS[e]) + '</div><div class="sub2">' + items.map(p => '<button data-g="' + p.id + '" class="' + (ST.sel === p.id ? 'on' : '') + '">' + esc(p.n) + '</button>').join('') + '</div></div>';
+    let h = '<div class="card"><h3>' + (e ? 'Connection guides and programs' : 'دليل الربط والبرامج') + '</h3><div class="hint">' + (e ? 'Journal file columns: date, entry no., account code, account, debit, credit, cost center. The code may also be at the start of the account name (e.g. 1101 Bank).' : 'أعمدة ملف القيود المعتمدة: التاريخ، رقم القيد، كود الحساب، الحساب، مدين، دائن، مركز التكلفة. الكود ممكن يكون في أول اسم الحساب (مثل: 1101 البنك).') + '</div><div class="hint">' + esc(CORS[e]) + '</div><div class="sub2">' + items.map(p => '<button data-g="' + p.id + '" class="' + (ST.sel === p.id ? 'on' : '') + '">' + esc(p.n) + '</button>').join('') + '</div></div>';
     if (ST.sel === 'pbi') {
       h += '<div class="card"><h3>Power BI: ' + (e ? 'step by step' : 'خطوة بخطوة') + '</h3><div class="hint">' + (e ? 'General knowledge, verify before relying' : 'من معرفة عامة، تحقق قبل الاعتماد') + '</div>' + PBI[e ? 'en' : 'ar'].map(s => '<div class="qs"><span>' + esc(s) + '</span></div>').join('') + block(PBI.dax) + '</div>';
       return h;

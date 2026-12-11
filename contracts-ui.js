@@ -7,6 +7,13 @@
   let C = { vat: 15, items: [], basis: 'contract', year: '' };
   try { const j = JSON.parse(localStorage.getItem(KEY) || 'null'); if (j && Array.isArray(j.items)) C = Object.assign(C, j); } catch (e) { }
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(C)); } catch (e) { } };
+  // manual client <-> cost center <-> contract mapping (local only), used when Daftra sales lack cc/contract link
+  const LKEY = 'rh_linkmap_v1'; let LM = [];
+  try { const j = JSON.parse(localStorage.getItem(LKEY) || '[]'); if (Array.isArray(j)) LM = j; } catch (e) { }
+  const saveLM = () => { try { localStorage.setItem(LKEY, JSON.stringify(LM)); } catch (e) { } };
+  const normA = s => String(s || '').toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
+  const clientMatch = (m, acct, code) => { const a = normA(acct), mc = normA(m.client); return mc && (a.indexOf(mc) >= 0 || mc.indexOf(a) >= 0 || (code && mc.indexOf(String(code)) === 0)); };
+  const ccForEntry = entryLines => { const m = LM.find(m => m.cc && entryLines.some(l => clientMatch(m, l.acct, l.code))); return m ? m.cc : ''; };
   const exVat = c => c.mode === 'inc' ? R2(c.value / (1 + C.vat / 100)) : R2(c.value);
   const incVat = c => c.mode === 'inc' ? R2(c.value) : R2(c.value * (1 + C.vat / 100));
   const num = v => { const t = String(v == null ? '' : v).replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[,\s\u066c]/g, '').replace(/\u066b/g, '.'); return t === '' ? NaN : +t; };
@@ -24,10 +31,17 @@
   }
   function yearOf(d) { return String(d || '').slice(0, 4); }
   function actualFor(c, X) {
-    const cu = c.customer && X.custs[c.customer] ? X.custs[c.customer] : null, cc = c.cc && X.ccs[c.cc] ? X.ccs[c.cc] : null;
-    const invoiced = cu ? cu.rev : (cc ? cc.rev : 0), invInc = cu ? cu.dr : null, paid = cu ? cu.cr : null;
-    const cost = cc ? cc.cost : 0, rev = cc ? cc.rev : (cu ? cu.rev : 0);
-    return { invoiced: R2(invoiced), invInc: invInc === null ? null : R2(invInc), paid: paid === null ? null : R2(paid), cost: R2(cost), rev: R2(rev) };
+    const map = LM.find(m => (c.cc && m.cc === c.cc) || (c.customer && normA(m.client) && normA(c.customer).indexOf(normA(m.client)) >= 0) || (c.project && m.contract === c.project));
+    const ccName = c.cc || (map && map.cc) || '', client = c.customer || (map && map.client) || '';
+    const cu = client && X.custs[client] ? X.custs[client] : Object.values(X.custs).find(r => client && normA(r.key).indexOf(normA(client)) >= 0) || null;
+    const cc = ccName && X.ccs[ccName] ? X.ccs[ccName] : null;
+    // revenue: lines on the linked cost center + revenue lines with no cc in entries touching the linked client (sales invoice client-only)
+    let rev = 0; const byEk = {}; X.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEk[k] = byEk[k] || []).push(l); });
+    X.L.forEach(l => { if (!/^4/.test(l.code)) return; const ccs = X.ccOf(l);
+      if (ccName && ccs.indexOf(ccName) >= 0) rev += l.cr - l.dr;
+      else if (!ccs.length && client) { const k = l.ek || (l.date + '|' + l.no); if ((byEk[k] || []).some(q => clientMatch({ client }, q.acct, q.code))) rev += l.cr - l.dr; } });
+    const invoiced = cu ? cu.rev : rev, invInc = cu ? cu.dr : null, paid = cu ? cu.cr : null;
+    return { invoiced: R2(invoiced), invInc: invInc === null ? null : R2(invInc), paid: paid === null ? null : R2(paid), cost: R2(cc ? cc.cost : 0), rev: R2(rev), ccName, client, mapped: !!map };
   }
   const noData = () => '<div class="card"><h3>لا توجد بيانات بعد</h3><div class="hint">ارفع ملف قيود اليومية (أو اسحبه من Daftra) ثم عُد إلى هنا. الأرقام الفعلية تؤخذ من قيود اليومية: الإيراد والتكلفة حسب مركز التكلفة، والفوترة والمدفوعات حسب حساب العميل.</div></div>';
 
@@ -42,6 +56,11 @@
     h += '<div class="card"><h4>إضافة عقد</h4><div class="row"><label>اسم المشروع<input type="text" id="ct-proj" style="min-width:200px"></label><label>العميل' + (X ? sel('ct-cust', custOpts, '') : '<input type="text" id="ct-cust">') + '</label><label>مركز التكلفة' + (X ? sel('ct-cc', ccOpts, '') : '<input type="text" id="ct-cc">') + '</label></div>' +
       '<div class="row"><label>قيمة العقد<input type="text" inputmode="decimal" id="ct-val" style="width:150px"></label><label>القيمة<select id="ct-mode"><option value="ex">بدون ضريبة</option><option value="inc">شاملة الضريبة</option></select></label><label>بداية<input type="date" id="ct-from"></label><label>نهاية<input type="date" id="ct-to"></label></div>' +
       '<div class="row"><label>الشروط الأساسية (دفعات، ضمان، غرامات...)<input type="text" id="ct-terms" style="min-width:320px"></label><button class="b g" id="ct-add">➕ حفظ العقد</button></div></div>';
+    if (X) { const linkedCc = new Set(C.items.map(c => c.cc).concat(LM.map(m => m.cc))), unlinked = Object.keys(X.ccs).filter(k => !linkedCc.has(k));
+      const sug = suggestLinks(X);
+      h += '<div class="card"><h4>ربط العقود بمراكز التكلفة والعملاء</h4><div class="hint">الربط اليدوي من صفحة «الإعدادات والمفاتيح» (قسم ربط العميل ومركز التكلفة والعقد) ويُستخدم هنا حتى لو فاتورة المبيعات في دفترة بدون مركز تكلفة. مراكز تكلفة غير مربوطة بأي عقد: <b>' + unlinked.length + '</b>' + (unlinked.length ? ' (' + unlinked.slice(0, 8).map(esc).join('، ') + ')' : '') + '.</div>' +
+      (sug.length ? '<div class="hint">اقتراحات ربط (تشابه أسماء، لا تُطبق إلا بتأكيدك):</div>' + sug.map((g, i) => '<div style="margin:4px 0">' + esc(g.client) + ' ↔ ' + esc(g.cc) + ' <button class="b g" data-sug="' + i + '">تأكيد الربط</button></div>').join('') : '') + '</div>';
+      window.__SUG = sug; }
     if (!C.items.length) return h + '<div class="card"><div class="hint">لا توجد عقود محفوظة بعد. تُحفظ في متصفحك فقط ولا تُرفع لأي خادم.</div></div>';
     const rows = C.items.map((c, i) => { const a = X ? actualFor(c, X) : { invoiced: 0, cost: 0, rev: 0, paid: null, invInc: null }; const ex = exVat(c); const pl = R2(a.rev - a.cost); return [i + 1, c.project, c.customer || '', c.cc || '', ex, incVat(c), a.invoiced, ex ? R2(a.invoiced / ex * 100) : '', a.cost, pl, R2(ex - a.cost), c.from || '', c.to || '', c.terms || '']; });
     const tot = k => R2(rows.reduce((t, r) => t + (+r[k] || 0), 0));
@@ -60,6 +79,7 @@
       const cu = g('ct-cust').value, cc = g('ct-cc').value; if (!cu && !cc) return H().toast('اختر العميل أو مركز التكلفة');
       C.items.push({ project: p, customer: cu, cc, value: v, mode: g('ct-mode').value, from: g('ct-from').value, to: g('ct-to').value, terms: g('ct-terms').value.trim() }); save(); window.__render();
     };
+    document.querySelectorAll('[data-sug]').forEach(b => b.onclick = () => { const g = (window.__SUG || [])[+b.dataset.sug]; if (g) { LM.push(g); saveLM(); H().toast('تم حفظ الربط'); window.__render(); } });
     document.querySelectorAll('[data-ct-del]').forEach(b => b.onclick = () => { if (confirm('حذف هذا العقد؟')) { C.items.splice(+b.dataset.ctDel, 1); save(); window.__render(); } });
     document.querySelectorAll('[data-ct-open]').forEach(b => b.onclick = () => { const c = C.items[+b.dataset.ctOpen], S = window.__STMTST; if (S) { S.kind = 'cust'; S.sel = c.customer || ''; } window.__H.S.tab = 'pinc'; window.__render(); window.scrollTo(0, 0); });
   }
@@ -94,5 +114,9 @@
   E.tabs.push(['pinct', '⭐ العقود']); E.views.pinct = viewContracts; E.binds.pinct = bindContracts;
   E.tabs.push(['pindb', '⭐ لوحة التحكم (Dashboard)']); E.views.pindb = viewDash; E.binds.pindb = bindDash;
   if (false) { const i = E.menu.findIndex(m => m[0] === 'pincc'); E.menu.splice(i < 0 ? 1 : i + 1, 0, ['pinct', '⭐ العقود', '⭐ Contracts'], ['pindb', '⭐ لوحة التحكم', '⭐ Dashboard']); }
-  window.__CONTRACTS = { get: () => C, exVat, incVat };
+  function suggestLinks(X) { const out = [], toks = s => normA(s).split(' ').filter(t => t.length >= 4 && !/شركه|مؤسسه|مركز|تكلفه|مشروع|عقد/.test(t));
+    Object.keys(X.custs).forEach(cu => { const ct = toks(cu); Object.keys(X.ccs).forEach(cc => { if (LM.some(m => m.cc === cc)) return; const hit = toks(cc).some(t => ct.indexOf(t) >= 0); if (hit) out.push({ client: cu, cc, contract: '' }); }); });
+    return out.slice(0, 10); }
+  window.__LINKMAP = { list: () => LM.slice(), add: m => { LM.push(m); saveLM(); }, del: i => { LM.splice(i, 1); saveLM(); }, ccForEntry, normA };
+  window.__CONTRACTS = { get: () => C, exVat, incVat, data, actualFor, suggestLinks, lists: () => { const X = data(); return X ? { clients: Object.keys(X.custs).sort(), ccs: Object.keys(X.ccs).sort(), contracts: C.items.map(c => c.project) } : { clients: [], ccs: [], contracts: C.items.map(c => c.project) }; } };
 })();

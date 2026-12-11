@@ -5,7 +5,17 @@
   const R2 = x => Math.round(x * 100) / 100;
   const ST = { kind: 'cust', from: '', to: '', pc: '1204', ps: '2211', sel: '' }; window.__STMTST = ST;
   const num = x => parseFloat(String(x).replace(/,/g, '')) || 0;
-  const dt = x => { if (typeof x === 'number' || /^\d{5}(\.\d+)?$/.test(String(x))) return new Date(Math.round((+x - 25569) * 86400000)).toISOString().slice(0, 10); const s = String(x || '').trim(); const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : s.slice(0, 10); };
+  const dt = x => {
+    const s = String(x ?? '').trim().replace(/[٠-٩۰-۹]/g, d=>String(d.charCodeAt(0)-(d<='٩'?0x660:0x6f0)));
+    if (typeof x === 'number' || /^\d{5}(\.\d+)?$/.test(s)) {
+      const serial=Number(s); if (!Number.isFinite(serial) || serial<61 || serial>=2958466) return '';
+      return new Date((Math.floor(serial)-25569)*86400000).toISOString().slice(0,10);
+    }
+    const eu=s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+    if (eu) return eu[3]+'-'+eu[2].padStart(2,'0')+'-'+eu[1].padStart(2,'0');
+    const iso=s.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/);
+    return iso ? iso[1] : '';
+  };
   // ---- classify from the chart of accounts hierarchy (parent / sub-account), not from fixed code guesses
   function coaInfo() {
     const d = (H().S.ds || []).find(x => x.headers.includes('كود الحساب') && x.headers.includes('اسم الحساب') && !x.headers.includes('مدين') && !x.headers.includes('دائن') && x.rows.length > 3); if (!d) return null;
@@ -17,23 +27,69 @@
     return { acc, parents, cust: pick(/^(ال)?عملاء$/, /عملاء|مدينون|ذمم\s*مدين|receivable|customer/i, '1'), sup: pick(/^(ال)?موردون$/, /موردون|دائنون|ذمم\s*دائن|payable|supplier/i, '2') };
   }
   function ensurePrefix() { const c = coaInfo(); ST.coa = c; if (c) { if (!ST.pcSet && c.cust) ST.pc = c.cust; if (!ST.psSet && c.sup) ST.ps = c.sup; } }
-  function jds() { const ds0 = H().S.ds || []; if (window.__DFSRC) { const A = ds0.find(d => d.name === 'daftra-api-journals'); if (A) return A; return null; } return ds0.find(d => ['التاريخ', 'كود الحساب', 'مدين', 'دائن'].every(h => d.headers.includes(h)) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد'))); }
+  const journalFile = d => ['التاريخ','كود الحساب','مدين','دائن'].every(h=>d.headers.includes(h)) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد'));
+  const reportSources = () => { const ds=H().S.ds || []; return window.__DFSRC ? ds.filter(d=>d.name==='daftra-api-journals') : ds.filter(journalFile); };
+  const realDate = s => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const d=new Date(s+'T00:00:00Z'); return !isNaN(d.getTime()) && d.toISOString().slice(0,10)===s; };
+  function jds() { const ds0 = H().S.ds || []; if (window.__DFSRC) { const A = ds0.find(d => d.name === 'daftra-api-journals'); if (A) return A; return null; } return ds0.find(d => ['التاريخ', 'مدين', 'دائن'].every(h => d.headers.includes(h)) && (d.headers.includes('كود الحساب') || d.headers.includes('الحساب')) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد') || d.headers.includes('مركز التكلفة'))); }
   const ARD = x => String(x == null ? '' : x).replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632)).replace(/[\u06F0-\u06F9]/g, c => String(c.charCodeAt(0) - 1776)).replace(/\u066B/g, '.').replace(/[\u066C\u060C]/g, ',');
   // amount -> integer halalas, once at import (100, "100", 99.99999999 all give 10000)
   const cents = x => { if (typeof x === 'number') return isFinite(x) ? Math.round(x * 100 + (x < 0 ? -1e-7 : 1e-7)) : 0; let t = ARD(x).trim(), neg = /^\(.*\)$/.test(t) || /-\s*$/.test(t); t = t.replace(/[^0-9.\-]/g, ''); const v = parseFloat(t); return isFinite(v) ? Math.round((neg && v > 0 ? -v : v) * 100 + (v < 0 ? -1e-7 : 1e-7)) : 0; };
-  const META = { blankNo: 0, badDates: 0, noCur: false, n: 0 };
+  const validReportAmount = x => {
+    if (typeof x === 'number') return Number.isFinite(x) && x >= 0 && Number.isSafeInteger(Math.round(x * 100));
+    const t=ARD(x).trim(); if (!t) return true;
+    return /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(t) && Number.isSafeInteger(Math.round(Number(t.replace(/,/g,''))*100));
+  };
+  const J_COMPANY=['معرف الشركة','Company ID','company_id'], J_ACCOUNT=['معرف الحساب','Account ID','account_id','journal_account_id'], J_CODE=['كود الحساب','Account Code','account_code'], J_VERIFIED=['تصنيف الحساب المعتمد','Verified Account Classification','verified_account_classification'];
+  const col=(d,a)=>a.map(k=>d.headers.indexOf(k)).find(i=>i>=0) ?? -1;
+  const field=(r,i)=>i<0?'':String(r[i] ?? '').trim();
+  function reportChart(ds, source) {
+    const files=ds.filter(x=>x!==source && !journalFile(x) && col(x,J_VERIFIED)>=0);
+    if (!files.length) return null;
+    if (files.length!==1) return {bad:true};
+    const f=files[0], indexes=[J_COMPANY,J_ACCOUNT,J_CODE,J_VERIFIED].map(a=>col(f,a));
+    if(indexes.some(i=>i<0) || !f.rows.length) return {bad:true};
+    const byId=new Map(), byCode=new Set(), companies=new Set();
+    for(const row of f.rows){
+      const [company,id,code,verified]=indexes.map(i=>field(row,i)); if(!company||!id||!code||!verified)return {bad:true};
+      companies.add(company); if(byId.has(id)||byCode.has(code))return {bad:true};
+      byId.set(id,{company,code,verified}); byCode.add(code);
+    }
+    return companies.size===1 ? {byId} : {bad:true};
+  }
+  const META = { blankNo: 0, badDates: 0, badAmounts: 0, subcent: 0, noCur: false, n: 0 };
   function lines() {
+    META.badDates=0; META.badAmounts=0; META.subcent=0; META.noCur=true; META.chartIssue=false;
     const d = jds(); if (!d) return null; const hx = n => d.headers.indexOf(n), hf = a => { for (let i = 0; i < a.length; i++) { const j = hx(a[i]); if (j >= 0) return j; } return -1; };
     const iAt = hf(['المرفقات', 'عدد المرفقات', 'مرفقات', 'مرفق', 'Attachments', 'attachments', 'Attachment', 'Files', 'files']), attN = v => { const t = String(v == null ? '' : v).trim(); if (!t) return 0; if (/^(0|لا|لا يوجد|no|none|false|-)$/i.test(t)) return 0; const n = parseFloat(t.replace(/,/g, '')); return isFinite(n) ? n : 1; };
-    const iId = hf(['معرف القيد', 'معرّف القيد', 'الرقم التسلسلي', 'journal_id', 'id', 'ID']), iTy = hf(['نوع القيد', 'نوع المصدر', 'المصدر', 'النوع']), iBr = hf(['الفرع', 'branch']);
-    META.noCur = hx('العملة') < 0 && hx('Currency') < 0; META.blankNo = 0; META.badDates = 0;
+    const iId = hf(['معرف القيد', 'معرّف القيد', 'الرقم التسلسلي', 'journal_id', 'id', 'ID']), iTy = hf(['نوع القيد', 'نوع المصدر', 'المصدر', 'النوع']), iBr = hf(['الفرع', 'branch']), iCo = hf(['معرف الشركة', 'كود الشركة', 'الشركة', 'اسم الشركة', 'company_id', 'Company ID', 'Company', 'Company Name', 'company']);
+    const iClass=hf(['تصنيف الحساب المعتمد','Verified Account Classification','verified_account_classification']);
+    const iClaimedClass=hf(['تصنيف الحساب','Account Classification','account_classification','Account Type','account_type']);
+    const iCur=hf(['العملة المحلية','عملة الشركة','local_currency_code','base_currency','العملة','عملة القيد','Currency','currency_code']); META.noCur = iCur < 0; META.blankNo = 0; META.badDates = 0;
+    const chart=reportChart(H().S.ds || [],d), jCoId=col(d,J_COMPANY), jAccount=col(d,J_ACCOUNT), jCode=col(d,J_CODE);
+    if(chart && (chart.bad||jCoId<0||jAccount<0||jCode<0)) META.chartIssue=true;
     const out = d.rows.map((r, i) => {
       const date = dt(r[hx('التاريخ')]); const no = hx('رقم القيد') >= 0 ? String(r[hx('رقم القيد')] == null ? '' : r[hx('رقم القيد')]).trim() : '';
-      let drc = cents(r[hx('مدين')]), crc = cents(r[hx('دائن')]); if (drc > 0 && crc > 0) { const nt = drc - crc; drc = Math.max(nt, 0); crc = Math.max(-nt, 0); } // a line with both sides is netted once, here
+      const vd=r[hx('مدين')], vc=r[hx('دائن')];
+      const sourceDebit = cents(vd), sourceCredit = cents(vc);
+      if(!validReportAmount(vd) || !validReportAmount(vc) || (sourceDebit>0 && sourceCredit>0)) META.badAmounts++;
+      else if ((sourceDebit===0 && Number(ARD(vd).trim().replace(/,/g,''))>0) || (sourceCredit===0 && Number(ARD(vc).trim().replace(/,/g,''))>0)) META.subcent++;
+      let drc = sourceDebit, crc = sourceCredit; if (drc > 0 && crc > 0) { const nt = drc - crc; drc = Math.max(nt, 0); crc = Math.max(-nt, 0); } // a line with both sides is netted once, here
       const ek = iId >= 0 && String(r[iId] || '').trim() ? 'id|' + String(r[iId]).trim() : no ? [iTy >= 0 ? String(r[iTy] || '').trim() : '', iBr >= 0 ? String(r[iBr] || '').trim() : '', String(date).slice(0, 4), no].join('|') : '';
-      return { id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), es: hx('بيان القيد') >= 0 ? String(r[hx('بيان القيد')] || '').trim() : '', code: String(r[hx('كود الحساب')] || '').trim(), acct: hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '').trim() : '', drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
-    }).filter(l => { if (!l.date) return false; if (!/^\d{4}-\d{2}-\d{2}$/.test(l.date)) { META.badDates++; return false; } return true; });
-    out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; return out;
+      // Report-only journal identity, preserving the established bookkeeping keys elsewhere.
+      const meta = j => j < 0 ? '' : String(r[j] ?? '').trim();
+      const reportId = meta(iId) || (d.name === 'daftra-api-journals' && /^\d+$/.test(meta(hx('رقم المصدر'))) ? meta(hx('رقم المصدر')) : '');
+      const reportKey = reportId || no ? JSON.stringify([d.name || d.file || '', meta(iCo), meta(iBr), date, meta(iTy), reportId ? 'id' : 'no', reportId || no]) : '';
+      let verified=meta(iClass);
+      if(chart && (sourceDebit||sourceCredit)) {
+        const mapped=chart.byId?.get(meta(jAccount));
+        if(!mapped || mapped.company!==meta(jCoId) || mapped.code!==meta(jCode)) META.chartIssue=true;
+        else if(verified && verified.toLowerCase()!==mapped.verified.toLowerCase()) META.chartIssue=true;
+        else verified=mapped.verified;
+      }
+      let _code = hx('كود الحساب') >= 0 ? String(r[hx('كود الحساب')] || '').trim() : '', _acct = hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '').trim() : ''; if (!_code && _acct) { const _m = ARD(_acct).match(/^\s*([1-9]\d{2,})\s*[-–—:]?\s+(.+)$/); if (_m) { _code = _m[1]; _acct = _m[2].trim() || _acct; } }
+      return { reportCashClass:verified, reportClaimedClass:meta(iClaimedClass), reportCurrency:meta(iCur).toUpperCase(), sourceDebit, sourceCredit, reportKey, reportId, reportCompany: meta(iCo), reportBranch: meta(iBr), reportType: meta(iTy), id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), es: hx('بيان القيد') >= 0 ? String(r[hx('بيان القيد')] || '').trim() : '', code: _code, acct: _acct, drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
+    }).filter(l => { if (!realDate(l.date)) { META.badDates++; return false; } return true; });
+    out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; META.unclassified = out.filter(l => !/^[1-6]/.test(l.code || '')).length; return out;
   }
   const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
   // FIFO ageing of open items: open side = debits for customers, credits for suppliers
@@ -117,7 +173,7 @@
     if ($('jx')) $('jx').onclick = exportX;
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__STMTMETA = META; window.__JSTCOA = () => { ensurePrefix(); return ST.coa ? { cust: ST.coa.cust, sup: ST.coa.sup, acc: ST.coa.acc, parents: ST.coa.parents } : null; }; window.__STMT = { lines, build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
+  EXT.tabs.push(['jst', 'كشوف العملاء والموردين والمدمج']); EXT.views.jst = view; EXT.binds.jst = bind; window.__JST = { build, ageing }; window.__STMTMETA = META; window.__JSTCOA = () => { ensurePrefix(); return ST.coa ? { cust: ST.coa.cust, sup: ST.coa.sup, acc: ST.coa.acc, parents: ST.coa.parents } : null; }; window.__STMT = { lines, reportSourceCount:()=>reportSources().length, build: k => { ensurePrefix(); const p = ST.kind; ST.kind = k; try { return build(); } finally { ST.kind = p; } } };
   // ---- Daftra trial balance (pulled) vs balances computed from the journal lines
   const TC = { to: '', all: false };
   function tbcView() {

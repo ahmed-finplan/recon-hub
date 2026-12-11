@@ -2,19 +2,29 @@
 (function () {
   'use strict';
   const E = window.EXT, H = () => window.__H, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a, esc = s => H().esc(s), fmt = n => H().fmt(n);
+  const ACCOUNT_CREATION_ENABLED = false;
+  const JOURNAL_WRITES_ENABLED = false; // Read-only review build; do not enable before approving currency mapping and pilot safety.
+  const ident = v => /^[1-9][0-9]*$/.test(String(v));
   const r2 = v => Math.round(v * 100) / 100;
   const D = { sub: '', key: '', ssub: '', skey: '', src: null, ai: false, aiMsg: '', sug: {}, cats: [], accts: [], read: false, msg: '', busy: false, cre: {}, log: [], pick: {}, done: {}, incAuto: false, skipList: [], readPK: '', testPK: '' };
+  let pilot = null, arm = null;
+  const configStamp = P => JSON.stringify([window.__MIG?.tgt,window.__MIG?.from,window.__MIG?.to,P?.B?.accts?.map(a=>[a.code,a.sel]),queue(P).map(x=>x.id)]);
   window.__DFT = { list: [] };
   try { localStorage.removeItem('rh_dfp_done'); } catch (e) { }
   const nsub = s => String(s || '').replace(/^https?:\/\//, '').split('.')[0].toLowerCase().replace(/[^a-z0-9-]/g, '');
   const PK = () => ((D.ssub && D.skey) ? nsub(D.ssub) : 'files:' + ((window.__H.S.ds || []).map(d => d.name).join(',') || 'none')) + '>' + nsub(D.sub);
   const loadDone = () => { try { return JSON.parse(localStorage.getItem('rh_dfp2:' + PK()) || '{}'); } catch (e) { return {}; } };
   const saveDone = () => { try { localStorage.setItem('rh_dfp2:' + PK(), JSON.stringify(D.done)); } catch (e) { } };
+  const holdKey = () => 'rh_dfp_review:' + PK();
+  const pendingKey = () => 'rh_dfp_pending:' + PK();
+  const onHold = () => { try { return !!D.holds?.[PK()] || !!localStorage.getItem(holdKey()) || !!localStorage.getItem(pendingKey()); } catch (_) { return true; } };
+  const setHold = () => { (D.holds ||= Object.create(null))[PK()] = true; try { localStorage.setItem(holdKey(), '1'); } catch (_) {} };
   const box = (b, c) => '<div style="margin:8px 0;padding:9px 12px;border-radius:8px;line-height:1.9;font-size:13px;background:' + c + '">' + b + '</div>';
-  const baseOf = sub => 'https://' + String(sub).replace(/^https?:\/\//, '').split('.')[0].replace(/[^a-z0-9-]/gi, '') + '.daftara.com/api2';
+  const baseOf = sub => 'https://' + nsub(sub) + '.daftara.com/api2';
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   async function api(method, path, body, co) {
     // reads retry; WRITES NEVER retry blindly: a lost answer is reported as ambiguous (amb) and the caller must reconcile against the target
+    if (method !== 'GET' && !((JOURNAL_WRITES_ENABLED && method==='POST' && path==='/journals.json') || (ACCOUNT_CREATION_ENABLED && method==='POST' && path==='/journal_accounts.json'))) throw Error('Daftra writes are disabled in this build');
     co = co || { sub: D.sub, key: D.key }; const h = { apikey: co.key, Accept: 'application/json' }; if (body) h['Content-Type'] = 'application/json'; const isW = method !== 'GET';
     for (let i = 0; i < (isW ? 1 : 4); i++) {
       let r; const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 60000);
@@ -28,7 +38,20 @@
     }
     return { st: 0, js: {}, amb: isW };
   }
-  async function readAll(path, co, prog) { const out = []; let pg = 1; for (;;) { const x = await api('GET', path + (path.indexOf('?') < 0 ? '?' : '&') + 'limit=100&page=' + pg, null, co); if (x.st !== 200) return { err: x.st + ' ' + JSON.stringify(x.js).slice(0, 160) }; (x.js.data || []).forEach(i => out.push(i)); const pc = (x.js.pagination && x.js.pagination.page_count) || 1; if (prog) prog(pg, pc); if (pg >= pc) break; pg++; await sleep(300); } return { out }; }
+  async function readAll(path,co,prog,strict=false) {
+    const out=[]; let pages=null,total=null;
+    for(let pg=1;pg<=5000;pg++) {
+      const x=await api('GET',path+(path.includes('?')?'&':'?')+'limit=100&page='+pg,null,co);
+      if(x.st!==200||!Array.isArray(x.js?.data))return {err:'List read failed (HTTP '+x.st+')'};
+      const meta=x.js.pagination, pc=Number(meta?.page_count ?? (strict?NaN:1)), ct=Number(meta?.total_results ?? NaN);
+      if(!Number.isInteger(pc)||pc<0||pc>5000||(strict&&(!Number.isInteger(ct)||ct<0||Number(meta.page)!==pg))||(pages!==null&&pc!==pages)||(strict&&total!==null&&ct!==total))return {err:'Unable to verify complete list pagination'};
+      pages=pc;total=Number.isInteger(ct)?ct:null;out.push(...x.js.data);
+      if(prog)prog(pg,pc);
+      if(pg>=pc)return total!==null&&out.length!==total?{err:'List size changed while reading'}:{out};
+      await sleep(300);
+    }
+    return {err:'List exceeds safe pagination limit'};
+  }
   async function readChart() {
     D.busy = true; D.msg = T('بقرأ الشجرة (قراءة فقط)...', 'Reading...'); rr();
     const c = await readAll('/journal_cats.json'); if (c.err) { D.busy = false; D.msg = T('فشلت قراءة المجلدات: ' + c.err + ' (401/403 = المفتاح غلط أو من غير صلاحية Manage Journal Accounts)', 'Failed: ' + c.err); rr(); return false; }
@@ -39,17 +62,17 @@
     D.busy = false; D.msg = T('اتقرأت الشجرة: ' + D.cats.length + ' مجلد و' + D.accts.length + ' حساب.', 'Read ' + D.cats.length + ' categories, ' + D.accts.length + ' accounts.'); rr(); return true;
   }
 
-  const SRCH = ['التاريخ', 'رقم القيد', 'بيان القيد', 'معرف الحساب', 'الحساب', 'كود الحساب', 'مدين', 'دائن', 'بيان السطر', 'مركز التكلفة', 'نسبة مركز التكلفة', 'نوع المصدر', 'رقم المصدر'];
+  const SRCH = ['التاريخ', 'رقم القيد', 'بيان القيد', 'معرف الحساب', 'الحساب', 'كود الحساب', 'مدين', 'دائن', 'بيان السطر', 'مركز التكلفة', 'نسبة مركز التكلفة', 'نوع المصدر', 'رقم المصدر', 'العملة المحلية'];
   async function readSource() {
     const co = { sub: D.ssub, key: D.skey }; D.msg = T('بقرأ حسابات الشركة القديمة...', 'Reading source...'); rr();
-    const a = await readAll('/journal_accounts.json', co); if (a.err) return T('الشركة القديمة: فشلت قراءة الحسابات (' + a.err + ')', 'Source accounts failed');
+    const a = await readAll('/journal_accounts.json', co, null, true); if (a.err) return T('الشركة القديمة: فشلت قراءة الحسابات (' + a.err + ')', 'Source accounts failed');
     const am = {}; a.out.map(i => i.JournalAccount || i).forEach(x => { am[x.id] = { code: String(x.code), name: x.name }; });
-    const j = await readAll('/journals.json?sort=date&direction=asc', co, (p, c) => { D.msg = T('بقرأ قيود الشركة القديمة... صفحة ' + p + ' من ' + c, 'Reading journals'); rr(); }); if (j.err) return T('الشركة القديمة: فشلت قراءة القيود (' + j.err + ')', 'Source journals failed');
-    window.__DFSRC = false; D.skipList = []; const rows = [], seen = {}; let nd = 0, nj = 0, na = 0, nbad = 0;
+    const j = await readAll('/journals.json?sort=date&direction=asc', co, (p, c) => { D.msg = T('بقرأ قيود الشركة القديمة... صفحة ' + p + ' من ' + c, 'Reading journals'); rr(); }, true); if (j.err) return T('الشركة القديمة: فشلت قراءة القيود (' + j.err + ')', 'Source journals failed');
+    window.__DFSRC = false; D.sourceListIncomplete=false; D.skipList = []; const rows = [], seen = {}; let nd = 0, nj = 0, na = 0, nbad = 0;
     j.out.map(i => i.Journal || i).forEach(x => {
-      if (+x.draft === 1) { nd++; D.skipList.push([x.number || x.id, String(x.date).slice(0, 10), x.description || '', 'مسودة في الشركة القديمة']); return; } if (+x.is_automatic === 1 && !D.incAuto) { na++; D.skipList.push([x.number || x.id, String(x.date).slice(0, 10), x.description || '', 'قيد تلقائي من فاتورة أو دفعة']); return; } const lines = x.JournalTransaction || []; if (!lines.length) return;
+      if (+x.draft === 1) { nd++; D.skipList.push([x.number || x.id, String(x.date).slice(0, 10), x.description || '', 'مسودة في الشركة القديمة']); return; } if (+x.is_automatic === 1 && !D.incAuto) { na++; D.skipList.push([x.number || x.id, String(x.date).slice(0, 10), x.description || '', 'قيد تلقائي من فاتورة أو دفعة']); return; } const lines = x.JournalTransaction || []; if (!ident(x.id) || !lines.length) { D.sourceListIncomplete=true; return; }
       let no = String(x.number || x.id); if (seen[no]) no = no + '-' + x.id; seen[no] = 1; nj++;
-      lines.forEach(l => { const ac = am[l.journal_account_id]; if (!ac) { nbad++; return; } rows.push([String(x.date).slice(0, 10), no, x.description || '', String(l.journal_account_id), ac.name, ac.code, String(+l.debit || 0), String(+l.credit || 0), l.description || '', '', '', '', String(x.id)]); });
+      lines.forEach(l => { const ac = am[l.journal_account_id]; if (!ac) { nbad++; D.sourceListIncomplete=true; return; } rows.push([String(x.date).slice(0, 10), no, x.description || '', String(l.journal_account_id), ac.name, ac.code, String(+l.debit || 0), String(+l.credit || 0), l.description || '', '', '', '', String(x.id), String(x.local_currency_code || '')]); });
     });
     const S = window.__H.S; S.ds = (S.ds || []).filter(d => d.name !== 'daftra-api-journals'); S.ds.push({ name: 'daftra-api-journals', headers: SRCH, rows });
     D.src = { acc: Object.keys(am).length, nj, nd, na, nbad, lines: rows.length }; window.__DFSRC = true; return '';
@@ -113,7 +136,7 @@
   const guard = () => { if (sameCo()) { D.msg = SAMEMSG(); rr(); return false; } if (!srcOnlyApi()) { D.msg = T('وقفت: القيود اللي في الطابور مش كلها من الشركة القديمة المقروءة بالمفتاح. مفيش كتابة. دوس «ابدأ» تاني.', 'Stopped: queue is not purely the API-read source.'); rr(); return false; } if (!D.tst) { D.msg = T('الرفع المباشر في مرحلة التجربة: علّم على «الشركة الجديدة دي شركة تجريبية» الأول.', 'Tick: test company only.'); rr(); return false; } if (!D.read || D.readPK !== PK()) { D.msg = T('بيانات الشركتين اتغيرت من آخر قراءة. دوس «ابدأ» تاني قبل أي كتابة.', 'Press Start again.'); rr(); return false; } return true; };
   const reread = async () => { const ok = await readChart(); D.busy = true; return ok; };
   async function createAll(B) {
-    if (!guard()) return; D.busy = true; D.rlLeft = 3; if (!await reread()) { D.busy = false; return; }
+    if (!ACCOUNT_CREATION_ENABLED || !guard()) return; D.busy = true; D.rlLeft = 3; if (!await reread()) { D.busy = false; return; }
     const pl = createPlan(B).filter(x => x.cat); let ok = 0, bad = 0, stop = false;
     for (const x of pl) {
       if (stop) break; if (D.cre[x.src]) continue; D.msg = T('بنشئ ' + x.code + ' ' + x.name + '...', 'Creating...'); rr();
@@ -142,95 +165,280 @@
     D.busy = false; D.msg = T('الإنشاء خلص: نجح ' + ok + '، فشل ' + bad + (stop ? ' (وقفت بدري لسبب مكتوب في السجل)' : '') + '. بعيد قراءة الشجرة للتأكد...', 'Done'); rr();
     await readChart(); Object.keys(D.cre).forEach(k => { window.__MIG.ov[k] = D.cre[k].code; }); D.msg += ' ' + T('اتطبّق الربط على الحسابات الجديدة.', ''); rr();
   }
-  function entries(P) {
-    const idOf = {}; D.accts.forEach(a => { idOf[a.code] = a.id; });
-    return P.ready.map(x => { const j = x.p.journal_entry; const ls = j.debit_amounts.map(l => ({ c: l.account_id, d: l.amount, k: 0, ds: l.comment })).concat(j.credit_amounts.map(l => ({ c: l.account_id, d: 0, k: l.amount, ds: l.comment })));
-      const miss = ls.filter(l => !idOf[String(l.c)]).map(l => l.c);
-      return { ek: x.ek, no: x.no, date: j.date, desc: j.description, fk: fkey(j.date, j.description, ls.map(l => ({ a: idOf[String(l.c)], d: l.d, k: l.k }))), wk: wkey(j.date, j.description, ls.reduce((t, l) => t + l.d, 0)), td: ls.reduce((t, l) => t + l.d, 0), lines: ls, miss, body: { Journal: { date: j.date, description: j.description, draft: 1 }, JournalTransaction: ls.map(l => ({ journal_account_id: idOf[String(l.c)], currency_debit: l.d, currency_credit: l.k, description: l.ds || '' })) } }; });
+  function queue(P) {
+    if (!P?.B?.L || typeof P.B.inP !== 'function' || !srcOnlyApi() || !D.ssub || !D.skey) return [];
+    const groups = new Map();
+    for (const l of P.B.L) {
+      if (!P.B.inP(l.date) || !String(l.id).startsWith('daftra-api-journals#') || !ident(l.src)) continue;
+      if (!groups.has(String(l.src))) groups.set(String(l.src), { ek: 'daftra:' + l.src, id: String(l.src), no: String(l.no), date: l.date, description: ('قيد ' + l.no + (l.es ? ' - ' + l.es : '')).slice(0,250), codeSet: new Set() });
+      groups.get(String(l.src)).codeSet.add(String(l.code));
+    }
+    return [...groups.values()];
   }
-  async function targetIndex() {
-    const t = await readAll('/journals.json?sort=date&direction=asc', { sub: D.sub, key: D.key }); if (t.err) return { err: t.err };
-    const ix = {}, wk = {}, byId = {}; let nolines = 0;
-    t.out.forEach(i => { const x = i.Journal || i; const tl = x.JournalTransaction || i.JournalTransaction || [];
-      const ls = tl.map(l => ({ a: l.journal_account_id, d: +l.currency_debit || +l.debit || 0, k: +l.currency_credit || +l.credit || 0 }));
-      const td = ls.length ? ls.reduce((a, l) => a + l.d, 0) : (+x.total_debit || 0); const w = wkey(x.date, x.description, td); wk[w] = (wk[w] || 0) + 1;
-      if (!ls.length) { nolines++; byId[x.id] = { td, fk: '' }; return; }
-      const f = fkey(x.date, x.description, ls); (ix[f] = ix[f] || []).push(x.id); byId[x.id] = { td, fk: f }; });
-    return { ix, wk, byId, nolines };
+  function inspect(x, alternate) {
+    const ls = Array.isArray(x.JournalTransaction) ? x.JournalTransaction : Array.isArray(alternate) ? alternate : null;
+    const lines = ls && ls.map(l => ({ journal_account_id: l.journal_account_id, debit: l.debit, credit: l.credit, currency_debit: l.currency_debit, currency_credit: l.currency_credit, description: l.description, tax_id: l.tax_id, cost_center_id: l.cost_center_id, cost_center_ids: l.cost_center_ids, cost_centers: l.cost_centers }));
+    const num = v => v !== null && v !== '' && (typeof v === 'number' || typeof v === 'string') && Number.isFinite(Number(v));
+    const sum = field => lines && lines.every(l => num(l[field])) ? r2(lines.reduce((n, l) => n + Number(l[field]), 0)) : null;
+    return { id: x.id, number: x.number, date: x.date, description: x.description, draft: x.draft, created: x.created, currency_code: x.currency_code, local_currency_code: x.local_currency_code, currency_rate: x.currency_rate, total_debit: x.total_debit, total_credit: x.total_credit, lineCount: lines ? lines.length : null, lineTotals: { debit: sum('debit'), credit: sum('credit'), currency_debit: sum('currency_debit'), currency_credit: sum('currency_credit') }, lines };
+  }
+  async function single(id, co) {
+    if (!ident(id)) return { error: 'Numeric Daftra ID required' };
+    const r = await api('GET', '/journals/' + id + '.json', null, co);
+    const data = r.js && r.js.data, x = data && data.Journal;
+    if (r.st !== 200 || !x || String(x.id) !== String(id)) return { error: 'Unverified journal detail (HTTP ' + r.st + ')' };
+    return inspect(x, data.JournalTransaction);
+  }
+  async function findByNumber(no, co) {
+    const hits = await readAll('/journals.json?number=' + encodeURIComponent(no), co);
+    if (hits.err) return { error: 'Journal number search failed' };
+    const exact = hits.out.map(row => row.Journal || row).filter(x => String(x.number).trim() === no && ident(x.id));
+    return exact.length === 1 ? single(exact[0].id, co) : { error: 'Expected one exact journal number; found ' + exact.length };
+  }
+  const findSource = no => findByNumber(no, { sub: D.ssub, key: D.skey });
+  const day = s => String(s || '').slice(0, 10);
+  const hkey = (date, desc) => JSON.stringify([day(date), nrm(desc)]);
+  const sameHeader = (a,b) => day(a.date)===day(b.date) && nrm(a.description)===nrm(b.description);
+  const possibleDuplicate = (a,b) => day(a.date)===day(b.date) && nrm(a.description).replace(/^(?:Entry|قيد)\s+/i,'')===nrm(b.description).replace(/^(?:Entry|قيد)\s+/i,'');
+  const fmtLines = (lines, d, c) => lines.map(l => JSON.stringify([String(l.journal_account_id), Number(l[d]), Number(l[c]), nrm(l.description)])).sort().join('\n');
+  const mapError = (ar, en) => { throw Error(T(ar, en)); };
+  const active = a => [false,0,'0'].includes(a.disabled) && (a.is_hidden == null || [false,0,'0'].includes(a.is_hidden));
+  const indexOn = (xs, key) => { const m = new Map(); for (const x of xs) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
+  async function mappingContext(P) {
+    const read = async (path, co, kind) => { const a = await readAll(path, co, null, true); if (a.err) mapError('قراءة الدليل مش مكتملة.', 'Chart read unavailable or incomplete.'); return a.out.map(x => x[kind] || x); };
+    const old = { sub: D.ssub, key: D.skey }, dest = { sub: D.sub, key: D.key };
+    const source = await read('/journal_accounts.json', old, 'JournalAccount');
+    const target = await read('/journal_accounts.json', dest, 'JournalAccount');
+    const folders = await read('/journal_cats.json', dest, 'JournalCat');
+    const site = await api('GET', '/site_info.json', null, dest);
+    if (site.st !== 200 || !site.js?.data?.Site?.currency_code) mapError('ما قدرناش نتأكد من العملة الأساسية للشركة الجديدة.', 'Target base currency could not be verified.');
+    if(window.__MIG?.tgt!==-3) mapError('اختار دليل دفترة الجديد قبل المراجعة.', 'The selected mapping does not use the destination Daftra chart.');
+    const picks = P?.B?.accts || [];
+    const sig = JSON.stringify([PK(), site.js.data.Site.currency_code, source.map(a=>[a.id,a.code,a.name,a.type]).sort(), target.map(a=>[a.id,a.code,a.name,a.type,a.disabled,a.is_hidden,a.journal_cat_id]).sort(), folders.map(a=>[a.id,a.code,a.name,a.journal_cat_id]).sort(), picks.map(a=>[a.code,a.sel]).sort()]);
+    return { source, sourceIds:indexOn(source,a=>String(a.id)), sourceCodes:indexOn(source,a=>String(a.code)), targetCodes:indexOn(target,a=>String(a.code)), targetIds:indexOn(target,a=>String(a.id)), targetNames:indexOn(target,a=>nrm(a.name).toLowerCase()), folders:indexOn(folders,a=>String(a.code)), picks:indexOn(picks,a=>String(a.code)), reverse:indexOn(picks.filter(a=>!['NEW','SKIP'].includes(a.sel)),a=>String(a.sel)), base:site.js.data.Site.currency_code, sig, old, dest };
+  }
+  function prepare(source, item, cx) {
+    if (!item || !source || source.error || (item.id && String(source.id) !== item.id) || ![0,'0'].includes(source.draft)) mapError('القيد الأصلي مش متحقق أو لسه مسودة.', 'Source journal is missing, unverified or still a draft.');
+    if (!source.lines?.length) mapError('دفترة ما رجّعتش أسطر القيد الأصلي.', 'Source lines were not returned.');
+    if (!item.codeSet?.size) mapError('مفيش أكواد مصدر مؤكدة للقيد.', 'No verified source account codes for this journal.');
+    const map = new Map(), pairs = [], occupied = new Map();
+    for (const l of source.lines) {
+      if (['tax_id','cost_center_id','cost_center_ids','cost_centers'].some(k => { const v=l[k]; return Array.isArray(v) ? v.length>0 : v != null && ![false,0,'0',''].includes(v); })) mapError('القيد فيه ضريبة أو مركز تكلفة محتاج ربط منفصل.', 'Tax or cost center needs a separate accounting mapping.');
+      const sid = String(l.journal_account_id); if (map.has(sid)) continue;
+      const srcs = cx.sourceIds.get(sid) || [], x = srcs[0], code = String(x?.code ?? '');
+      const bad = (ar,en) => mapError((code ? 'حساب '+code+': ' : '')+ar,(code ? 'Account '+code+': ' : '')+en);
+      if (srcs.length !== 1 || !code || cx.sourceCodes.get(code)?.length !== 1) bad('معرّف أو كود المصدر ناقص أو مكرر.', 'Missing or duplicate source account ID/code.');
+      if (!item.codeSet.has(code)) bad('ظهر حساب جديد في تفاصيل القيد بعد قراءة القائمة. اقرا المصدر تاني.', 'Detailed source account is not in the scanned journal; refresh the source.');
+      const route = cx.picks.get(code) || [];
+      if (cx.folders.has(code) && (!route.length || !route[0].sel || route[0].sel==='NEW')) bad('نفس الكود موجود كمجلد في الهدف، مش حساب ترحيل.', 'The same code is a destination folder, not a posting account.');
+      if (route.length !== 1 || !route[0].sel || ['NEW','SKIP'].includes(route[0].sel)) bad('مفيش ربط واحد مؤكد في الدليل الجديد.', 'No unique mapped destination.');
+      const tcode = String(route[0].sel), targets = cx.targetCodes.get(tcode) || [], y=targets[0];
+      if (cx.folders.has(tcode)) bad('الكود المختار مجلد أو متعارض مع مجلد، مش حساب ترحيل مؤكد.', 'Selected code is a folder or conflicts with a folder.');
+      if (targets.length !== 1 || cx.targetIds.get(String(y?.id))?.length !== 1 || !ident(y?.id)) bad('حساب الهدف ناقص أو الكود/المعرّف مكرر.', 'Missing or duplicate destination account code/ID.');
+      if (!active(y)) bad('حساب الهدف مقفول أو حالته مش مؤكدة.', 'Destination account is disabled, hidden or its status is unknown.');
+      if (!['0','1'].includes(String(x.type)) || String(x.type) !== String(y.type)) bad('طبيعة مدين/دائن مختلفة أو مش مؤكدة.', 'Debit/credit nature differs or is unverified.');
+      const nm = nrm(x.name).toLowerCase(), sameName = cx.targetNames.get(nm) || [], sameCode = cx.targetCodes.get(code) || [];
+      if (!nm || sameName.length !== 1 || sameName[0] !== y || (sameCode.length && (sameCode.length !== 1 || sameCode[0] !== y))) bad('الاسم والكود بيدلوا على حسابات مختلفة، أو الاسم مكرر/مش مطابق. راجع الربط.', 'Code/name disagree, or exact name is missing/ambiguous. Review mapping.');
+      if ((cx.reverse.get(tcode) || []).length !== 1 || (occupied.has(String(y.id)) && occupied.get(String(y.id)) !== sid)) bad('أكتر من حساب مصدر مربوط بنفس حساب الهدف.', 'Several source accounts select the same destination.');
+      occupied.set(String(y.id),sid); map.set(sid,y.id); pairs.push({sourceCode:code,targetCode:tcode,targetId:y.id});
+    }
+    if (new Set(pairs.map(x=>x.sourceCode)).size!==item.codeSet.size) mapError('قائمة حسابات القيد اتغيرت بعد القراءة.', 'Source journal account set changed since it was read.');
+    try { return { ...window.DaftraCurrencyPreview.make({source,targetBase:cx.base,date:item.date,description:item.description,mapping:map}), pairs }; }
+    catch(e) {
+      const msg = e.message;
+      if (/rate|currenc/i.test(msg)) mapError('عملة القيد أو العملة الأساسية أو سعر الصرف مش متحقق. ما اتعملش أي تحويل.', msg);
+      if (/amount|balance|totals|debit|credit|line/i.test(msg)) mapError('أسطر القيد أو مبالغ المدين والدائن ناقصة، مش متوازنة أو مش مطابقة للأصل.', msg);
+      mapError('تعذر تجهيز القيد من الأصل. مفيش إرسال.', msg);
+    }
+  }
+  async function lookupPreview(item, cx) {
+    const source = await single(item.id,cx.old);
+    return prepare(source,item,cx);
+  }
+  async function inspectPilot(no, id, P) {
+    const usable = queue(P).filter(x => x.no === no);
+    const item = usable.length === 1 ? usable[0] : null;
+    const source = item ? await single(item.id,{sub:D.ssub,key:D.skey}) : await findSource(no);
+    const target = id ? (ident(id) ? await single(id) : await findByNumber(id,{sub:D.sub,key:D.key})) : null;
+    let currencyCorrected;
+    try {
+      if(!item) mapError('رقم القيد مش موجود مرة واحدة في الفترة المختارة.', 'Source number is not unique inside the current filter.');
+      currencyCorrected=prepare(source,item,await mappingContext(P));
+    } catch(e) { currencyCorrected={blocked:e.message}; }
+    return {source,target,currencyCorrected};
+  }
+  async function compareCharts() {
+    const get = async co => {
+      const cats = await readAll('/journal_cats.json', co);
+      const accts = await readAll('/journal_accounts.json', co);
+      if (cats.err || accts.err) throw new Error('Could not verify both account and category lists');
+      return { cats: cats.out.map(x => x.JournalCat || x), accts: accts.out.map(x => x.JournalAccount || x) };
+    };
+    const a = await get({ sub: D.ssub, key: D.skey }), b = await get({ sub: D.sub, key: D.key });
+    const key = x => nrm(x).toLowerCase();
+    const pathOf = (cats, start) => {
+      const path = [], seen = new Set(); let id = String(start);
+      while (ident(id) && !seen.has(id)) {
+        seen.add(id); const ms = cats.filter(c => String(c.id) === id);
+        if (ms.length !== 1 || !ms[0].name || !ms[0].code) return null;
+        path.unshift({ code: String(ms[0].code), name: ms[0].name, type: ms[0].type }); id = String(ms[0].journal_cat_id);
+      }
+      return id === '-1' ? path : null;
+    };
+    const compare = (from, to, other, allSource, tree, isCat) => {
+      const counts = { matched: 0, missing: 0, ambiguous: 0, review: 0 }, rows = [], used = new Set();
+      for (const x of from) {
+        const code = String(x.code), explicit = !isCat && window.__MIG?.ov?.[code];
+        const byCode = to.filter(y => String(y.code) === String(explicit || code));
+        const byName = to.filter(y => key(y.name) === key(x.name));
+        const matches = explicit ? byCode : [...new Set([...byCode, ...byName])];
+        const kindConflict = other.filter(y => String(y.code) === String(explicit || code));
+        const sourcePath = pathOf(a.cats, x.journal_cat_id);
+        const base = { code, name: x.name, sourceType: x.type, sourcePath, approvedMapping: explicit || undefined };
+        const add = (k, extra) => { counts[k]++; if (k !== 'matched' || ['510', '2214', '2215', '4204'].includes(code)) rows.push({ status: k, ...base, ...extra }); };
+        if (!ident(x.id) || !x.name || !x.code || allSource.filter(y => String(y.code) === code).length !== 1 || matches.length > 1 || (matches.length === 1 && from.filter(y => String(y.code) === code || key(y.name) === key(x.name)).length > 1 && !explicit && byCode.length !== 1)) { add('ambiguous', { candidates: matches.map(y => [y.code, y.name]) }); continue; }
+        if (kindConflict.length) { add('review', { reason: 'Account/category difference: verify intended ledger vs folder classification; no automatic change.', otherKind: kindConflict.map(y => [y.code, y.name]), candidates: matches.map(y => [y.code, y.name]) }); continue; }
+        if (!matches.length) { add('missing', { reason: 'No match under the current mapping, code or exact name.' }); continue; }
+        const y = matches[0]; const peers = from.filter(z => { const zc = String(z.code), override = !isCat && window.__MIG?.ov?.[zc]; return String(y.code) === String(override || zc) || (!override && key(y.name) === key(z.name)); });
+        if (peers.length > 1) { add('ambiguous', { reason: 'Multiple source rows may share one target row', targetCode: y.code, sourceCodes: peers.map(z => z.code) }); continue; }
+        used.add(String(y.id)); const targetPath = pathOf(tree, y.journal_cat_id), reasons = [];
+        if (!['0', '1'].includes(String(x.type)) || String(x.type) !== String(y.type)) reasons.push('Type differs or is unavailable');
+        if (!sourcePath || !targetPath || JSON.stringify(sourcePath.map(z => [z.code, key(z.name), String(z.type)])) !== JSON.stringify(targetPath.map(z => [z.code, key(z.name), String(z.type)]))) reasons.push('Ancestry differs or is unresolved; review accounting intent');
+        if (key(x.name) !== key(y.name) || (!explicit && code !== String(y.code))) reasons.push('Name or code differs');
+        add(reasons.length ? 'review' : 'matched', { targetCode: y.code, targetName: y.name, targetType: y.type, targetPath, reasons });
+      }
+      const collidingTargets = new Map();
+      for (const x of from) {
+        const code = String(x.code), explicit = !isCat && window.__MIG?.ov?.[code];
+        const hits = to.filter(y => String(y.code) === String(explicit || code) || (!explicit && key(y.name) === key(x.name)));
+        if (hits.length !== 1) continue;
+        const id = String(hits[0].id); if (!collidingTargets.has(id)) collidingTargets.set(id, []); collidingTargets.get(id).push(code);
+      }
+      const manyToOne = [...collidingTargets].filter(([, codes]) => codes.length > 1).map(([id, sourceCodes]) => ({ targetCode: to.find(y => String(y.id) === id).code, sourceCodes }));
+      return { sourceCount: from.length, targetCount: to.length, counts, issuesAndSpotChecks: rows, manyToOne, targetNotConfirmedMapped: to.filter(y => !used.has(String(y.id))).map(y => ({ code: y.code, name: y.name })) };
+    };
+    const all = a.cats.concat(a.accts);
+    return { note: 'Read-only browser comparison. Type 0 = credit; 1 = debit. Matching alone does not establish correct accounting. Folder-vs-ledger or path differences call for review, not automatic changes.', accounts: compare(a.accts, b.accts, b.cats, all, b.cats, false), categories: compare(a.cats, b.cats, b.accts, all, b.cats, true) };
+  }
+  function savedMatches(x,id,v) {
+    if (!x || x.error || String(x.id)!==String(id) || ![1,'1'].includes(x.draft) || !sameHeader(x,v.body.Journal) || !Array.isArray(x.lines) || x.lines.length!==v.expected.lineCount) return false;
+    const w = v.expected;
+    const num = n=> n!==null && n!==undefined && n!=='' && /^\d+(?:\.\d+)?$/.test(String(n));
+    if (x.currency_code!==w.journalCurrency || x.local_currency_code!==w.baseCurrency || !num(x.currency_rate) || Number(x.currency_rate)!==w.rate) return false;
+    if (!num(x.total_debit) || !num(x.total_credit) || Number(x.total_debit)!==w.baseDebit || Number(x.total_credit)!==w.baseCredit) return false;
+    for(const l of x.lines) if (!ident(l.journal_account_id)|| !['debit','credit','currency_debit','currency_credit'].every(k=>num(l[k]))) return false;
+    if (fmtLines(x.lines,'currency_debit','currency_credit')!==fmtLines(v.body.JournalTransaction,'currency_debit','currency_credit')) return false;
+    const lk=(lines,cols)=>lines.map(l=>JSON.stringify([String(l.journal_account_id),...cols.map(k=>Number(l[k])),nrm(l.description)])).sort().join('\n');
+    return lk(x.lines,['currency_debit','currency_credit','debit','credit'])===lk(v.baseLines,['currency_debit','currency_credit','debit','credit']);
   }
   const LG = (e, st, id, n) => D.log.push([T('قيد (مسودة)', 'journal (draft)'), e.no, st, id || '', n || '']);
-  // returns 'ok' | 'fail' | 'stop'
-  async function pushOne(e, known) {
-    const body = e.body; let r = await api('POST', '/journals.json', body);
-    if (r.st >= 200 && r.st < 300 && r.js && r.js.id) { D.done[e.ek] = { no: e.no, id: r.js.id }; saveDone(); known[e.fk] = (known[e.fk] || []).concat([r.js.id]); LG(e, 'تم', r.js.id); return 'ok'; }
-    if (!r.amb) { LG(e, 'فشل', '', r.st + ' ' + JSON.stringify(r.js).slice(0, 200)); return 'fail'; }
-    const ti = await targetIndex(); if (ti.err) { LG(e, 'فشل', '', T('الرد ضاع وما قدرتش أراجع الشركة الجديدة، وقفت. راجع يدويًا قبل أي إعادة', 'lost answer; cannot verify')); return 'stop'; }
-    if (ti.nolines) { LG(e, 'فشل', '', T('الرد ضاع، ودفترة مش راجعة تفاصيل أسطر القيود فمش قادر أتأكد بدقة. وقفت، راجع يدويًا', 'lost answer; target does not return lines, cannot verify')); return 'stop'; }
-    const kn = known[e.fk] || [], nw = (ti.ix[e.fk] || []).filter(id => kn.indexOf(id) < 0);
-    if (nw.length === 1) { D.done[e.ek] = { no: e.no, id: nw[0], reconciled: 1 }; saveDone(); known[e.fk] = kn.concat(nw); LG(e, 'تم', nw[0], T('الرد ضاع لكن القيد اتسجل فعلًا، اتأكدت من الشركة الجديدة (نفس التاريخ والبيان وكل الأسطر)، ما اتكرّرش', 'answer lost; journal verified in target')); return 'ok'; }
-    if (nw.length > 1) { LG(e, 'فشل', '', T('لقيت أكتر من قيد جديد بنفس البيانات، وقفت. راجع يدويًا', 'multiple matches')); return 'stop'; }
-    if (r.rl && D.rlLeft > 0) { D.rlLeft--; LG(e, 'انتظار', '', T('429: انتظار ثم مراجعة قبل إعادة المحاولة', '429 wait')); await sleep(RLW()); const t2 = await targetIndex(); if (t2.err || t2.nolines) { LG(e, 'فشل', '', T('بعد الانتظار ما قدرتش أراجع، وقفت', 'cannot verify')); return 'stop'; }
-      const n2 = (t2.ix[e.fk] || []).filter(id => kn.indexOf(id) < 0); if (n2.length === 1) { D.done[e.ek] = { no: e.no, id: n2[0], reconciled: 1 }; saveDone(); known[e.fk] = kn.concat(n2); LG(e, 'تم', n2[0], T('اتسجل فعلًا، ما اتكرّرش', 'verified')); return 'ok'; } if (n2.length > 1) { LG(e, 'فشل', '', T('أكتر من قيد، وقفت', 'multiple')); return 'stop'; }
-      return await pushOne(e, known); }
-    LG(e, 'فشل', '', T('الرد ضاع والقيد مش موجود في الشركة الجديدة. وقفت ومش هعيد الإرسال لوحدي، قرر إنت', 'lost answer, not found; stopped, no auto-resend')); return 'stop';
+  async function headers(date,co) {
+    const dt=encodeURIComponent(date), r=await readAll('/journals.json?date_from='+dt+'&date_to='+dt,co,null,true);
+    if (r.err) mapError('ما قدرناش نراجع قيود اليوم في الشركة الجديدة. مفيش إرسال.', 'Cannot verify destination journals for the date.');
+    const out=r.out.map(x=>x.Journal||x);
+    if(out.some(x=>!ident(x.id)||!x.date||typeof x.description!=='string')) mapError('بيانات قائمة القيود ناقصة. مفيش إرسال.', 'Target journal list has incomplete identity fields.');
+    return out;
   }
-  async function tieOut(P) {
-    const ti = await targetIndex(); const es = entries(P).filter(e => !e.miss.length);
-    const exp = es.reduce((t, e) => t + e.td, 0), ds = es.filter(e => D.done[e.ek]);
-    if (ti.err) { D.tie = box(T('تعذّرت مراجعة الشركة الجديدة (' + ti.err + ')، راجع يدويًا.', 'Tie-out failed'), '#fee2e2'); return; }
-    let found = 0, sum = 0, bad = [], un = 0; ds.forEach(e => { const b = ti.byId[D.done[e.ek].id]; if (!b) { bad.push(e.no); return; } if (!b.fk) { un++; found++; sum += b.td; return; } if (b.fk !== e.fk) { bad.push(e.no); return; } found++; sum += b.td; });
-    const miss = es.length - ds.length, ok = !bad.length && !miss && !un && Math.abs(sum - exp) < 0.005 && found === es.length;
-    D.tie = box(T('مراجعة التطابق: المفروض ' + es.length + ' قيد بإجمالي مدين ' + r2(exp).toLocaleString('en-US') + '. اتأكد في الشركة الجديدة: ' + found + ' قيد بإجمالي ' + r2(sum).toLocaleString('en-US') + '. لسه ما اترفعش: ' + miss + (bad.length ? '. قيود مش مطابقة أو مش موجودة: ' + bad.join('، ') : '') + (un ? '. ' + un + ' قيد دفترة ما رجعتش أسطره فمش متأكد من تفاصيلهم' : '') + (ok ? '. مطابق ✔' : '. مش مطابق، راجع قبل ما تكمل.'), 'Tie-out'), ok ? '#ecfdf5' : '#fef3c7');
+  // Single journal POST callsite. No caller can supply a prebuilt or legacy body.
+  async function postValidated(item,cx) {
+    const v=await lookupPreview(item,cx);
+    if (v.foreign) mapError('رفع قيد بعملة أجنبية مقفول لحد ما نتأكد إن دفترة بتطبّق السعر اليدوي.', 'Foreign-currency writes are locked until the destination manual FX setting is verified.');
+    const before=await headers(item.date,cx.dest);
+    if (before.some(x=>possibleDuplicate(x,v.body.Journal))) { setHold(); mapError('فيه قيد بنفس التاريخ والبيان. راجعه قبل أي محاولة تانية.', 'Existing journal has the same date and description. No new write.'); }
+    let id='';
+    // Independent arm token is required as well as the disabled-by-default build flag.
+    if (!JOURNAL_WRITES_ENABLED || !D.tst || window.__MIG?.tgt!==-3 || arm !== cx.sig || D.skey!==cx.old.key || D.key!==cx.dest.key || D.readPK !== PK() || sameCo() || onHold()) mapError('الإرسال مقفول.', 'Sending is locked.');
+    const pending = pendingKey();
+    localStorage.setItem(pending, '1'); // Crash/reload must not permit a second attempt.
+    const r=await api('POST','/journals.json',v.body,cx.dest);
+    if (r.st>=200&&r.st<300&&ident(r.js?.id)&&!before.some(x=>String(x.id)===String(r.js.id))) {
+      id=String(r.js.id); const x=await single(id,cx.dest);
+      if(savedMatches(x,id,v)) return {id,verified:true,validation:v,pending};
+    } else {
+      try { const after=await headers(item.date,cx.dest); const hits=after.filter(x=>possibleDuplicate(x,v.body.Journal)&&!before.some(z=>String(z.id)===String(x.id))); if(hits.length===1){id=String(hits[0].id); await single(id,cx.dest);} } catch(_) {}
+    }
+    setHold();
+    return {id,verified:false,st:r.st};
   }
   async function pushN(P, n) {
-    if (!guard()) return; D.busy = true; D.rlLeft = 3; D.tie = ''; D.msg = T('بقرا القيود الموجودة في الشركة الجديدة قبل الرفع (علشان ما يتكررش قيد)...', 'Reading target journals...'); rr();
-    const ti = await targetIndex(); if (ti.err) { D.busy = false; D.msg = T('ما قدرتش أقرا قيود الشركة الجديدة (' + ti.err + '). مفيش رفع.', 'Cannot read target journals; nothing pushed.'); rr(); return; }
-    const known = {}; Object.keys(ti.ix).forEach(k => { known[k] = ti.ix[k].slice(); }); const avail = {}; Object.keys(ti.ix).forEach(k => { avail[k] = ti.ix[k].slice(); });
-    let es = entries(P).filter(e => !D.done[e.ek] && !e.miss.length), skip = 0, rev = 0, near = 0;
-    es = es.filter(e => {
-      const m = avail[e.fk];
-      if (m && m.length) { const id = m.shift(); D.done[e.ek] = { no: e.no, id, existing: 1 }; LG(e, 'تم', id, T('موجود أصلًا في الشركة الجديدة (نفس التاريخ والبيان وكل الأسطر بالحسابات والمبالغ)، اتخطى', 'already in target, skipped')); skip++; return false; }
-      if (ti.nolines && ti.wk[e.wk]) { LG(e, 'مراجعة', '', T('فيه قيد بنفس التاريخ والبيان والإجمالي في الشركة الجديدة ودفترة مش راجعة أسطره، مش هتخطاه ولا هرفعه. راجعه إنت', 'needs review')); rev++; return false; }
-      if (ti.wk[e.wk]) { near++; LG(e, 'ملاحظة', '', T('فيه قيد بنفس التاريخ والبيان والإجمالي لكن بأسطر تانية، فاتعامل كقيد مختلف واترفع. راجع', 'same key, different lines: treated as distinct')); }
-      return true; }); saveDone();
-    const todo = n ? es.slice(0, n) : es; let ok = 0, bad = 0;
-    for (const e of todo) { D.msg = T('بنرفع قيد ' + e.no + ' (' + (ok + bad + 1) + ' من ' + todo.length + ')', 'Pushing'); rr(); const r = await pushOne(e, known); if (r === 'ok') ok++; else { bad++; if (r === 'stop' || n === 1 || bad >= 5) break; } await sleep(600); }
-    if (n === 1 && ok === 1) D.testPK = PK(); await tieOut(P); D.busy = false;
-    D.msg = T('خلص: نجح ' + ok + '، فشل ' + bad + (skip ? '، متخطى لأنه موجود أصلًا: ' + skip : '') + (rev ? '، محتاج مراجعتك: ' + rev : '') + (near ? '، شبيه بقيد موجود لكن أسطره مختلفة: ' + near : '') + '. كلهم مسودات، راجعهم في دفترة قبل الإصدار.', 'Done'); rr();
+    if (D.busy || !JOURNAL_WRITES_ENABLED || !guard() || onHold()) return;
+    const previous=pilot; pilot=null; D.testPK=''; arm=null;
+    if (!n && (!previous || previous.pk!==PK() || previous.skey!==D.skey || previous.key!==D.key)) { D.msg=T('لازم قيد تجريبي متحقق في نفس الجلسة.', 'A verified pilot in this session is required.'); rr();return; }
+    D.busy=true; D.msg=T('بنراجع الربط وأسطر القيد الأصلي...', 'Checking accounts and original journal lines...'); rr();
+    let emitting=false;
+    try {
+      if(D.sourceListIncomplete) mapError('قراءة قائمة المصدر كانت ناقصة. مفيش رفع.', 'Source list contained incomplete journals or unknown accounts. No upload.');
+      const cx=await mappingContext(P), items=queue(P);
+      if(!n && (cx.sig!==previous.sig || previous.queue!==JSON.stringify(items.map(x=>x.id)) || !savedMatches(await single(previous.id,cx.dest),previous.id,previous.validation))) mapError('الدليل أو الربط أو الفترة اتغيرت. لازم مراجعة جديدة.', 'Chart, mapping or date selection changed; verification is no longer valid.');
+      const todo=items.filter(x=>!D.done[x.ek]);
+      if(!todo.length) mapError('مفيش قيود جديدة جاهزة للمراجعة.', 'No new journals to validate.');
+      const batch=n?todo.slice(0,1):todo;
+      for (const e of batch) { const v=await lookupPreview(e,cx); if(v.foreign) mapError('رفع قيد بعملة أجنبية موقوف.', 'Foreign-currency writes are locked pending target FX verification.'); }
+      arm=cx.sig;
+      for (const e of batch) {
+        emitting=true;
+        const state=await postValidated(e,cx);
+        if(!state.verified) { LG(e,'مراجعة',state.id,T('النتيجة مش مؤكدة، رد دفترة: ', 'Unverified result, Daftra response: ')+state.st+T('. مفيش إعادة إرسال.', '. No retry.')); mapError('وقفت: المسودة مش متحققة. مفيش إعادة ولا رفع باقي القيود.', 'Stopped: saved draft unverified. No retry or further writes.'); }
+        D.done[e.ek]={no:e.no,id:state.id,verified:1};saveDone();localStorage.removeItem(state.pending);LG(e,'تم',state.id,T('تمت مطابقة الأسطر والمبالغ والعملات بالقراءة من دفترة.', 'Saved draft readback matched lines, amounts and currencies.'));
+        if(n===1) { D.testPK=PK(); pilot={stamp:configStamp(P),pk:PK(),id:state.id,validation:state.validation,skey:cx.old.key,key:cx.dest.key,sig:cx.sig,queue:JSON.stringify(items.map(x=>x.id))}; }
+      }
+      D.msg=T('اتأكدت من المسودة بالقراءة من دفترة.', 'Draft verified by reading it back from Daftra.');
+    } catch(e) { if(emitting) setHold(); D.msg=e.message; }
+    finally { arm=null;D.busy=false;rr(); }
   }
   const rr = () => { if (window.__render) window.__render(); };
   const csvq = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
   function dl(name, text, mime) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: mime })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
   function view() {
     let h = '<div class="card"><h3>' + T('نقل مباشر من شركة دفترة لشركة دفترة', 'Direct Daftra to Daftra transfer') + '</h3>';
-    h += box('<b>' + T('بسيط: ', 'Simple: ') + '</b>' + T('اكتب اسم الشركة القديمة ومفتاحها، واسم الشركة الجديدة ومفتاحها، وبعدين دوس «ابدأ». الأداة بتقرا الشركتين لوحدها (من غير ملفات)، وتقترحلك الربط، وانت بتراجع وتوافق، وبعدها بتنقل القيود كمسودات.', 'Enter both companies and press Start.'), '#eff6ff');
+    if (JOURNAL_WRITES_ENABLED) h += box('<b>' + T('بسيط: ', 'Simple: ') + '</b>' + T('اكتب اسم الشركة القديمة ومفتاحها، واسم الشركة الجديدة ومفتاحها، وبعدين دوس «ابدأ». الأداة بتقرا الشركتين لوحدها (من غير ملفات)، وتقترحلك الربط، وانت بتراجع وتوافق، وبعدها بتنقل القيود كمسودات.', 'Enter both companies and press Start.'), '#eff6ff');
     h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px">' +
       '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px"><b>' + T('١. الشركة القديمة (اللي هنقل منها)', '1. Old company') + '</b><label style="display:block">' + T('اسم الشركة (قبل .daftara.com)', 'Subdomain') + '<input id="df-ssub" dir="ltr" value="' + esc(D.ssub) + '" style="width:100%"></label><label style="display:block">' + T('مفتاح API', 'API key') + '<input id="df-skey" type="password" autocomplete="off" dir="ltr" value="' + esc(D.skey) + '" style="width:100%"></label></div>' +
       '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px"><b>' + T('٢. الشركة الجديدة (اللي هننقل ليها)', '2. New company') + '</b><label style="display:block">' + T('اسم الشركة (قبل .daftara.com)', 'Subdomain') + '<input id="df-sub" dir="ltr" value="' + esc(D.sub) + '" style="width:100%"></label><label style="display:block">' + T('مفتاح API', 'API key') + '<input id="df-key" type="password" autocomplete="off" dir="ltr" value="' + esc(D.key) + '" style="width:100%"></label></div></div>';
-    h += '<div style="font-size:12px;color:#92400e;margin:6px 0">' + T('مفتاح الشركة الجديدة لازم يكون بصلاحية <b>Manage Journal Accounts</b> (علشان تتنشأ الحسابات الناقصة). المفاتيح بتفضل في الصفحة بس وبتضيع لما تقفلها. مفيش حاجة بتتكتب في الشركة القديمة أبدًا (قراءة فقط).', 'New key needs Manage Journal Accounts.') + '</div>';
-    h += box(T('⚠ مرحلة التجربة: الرفع المباشر اتجرّب على بيئة تجريبية (mock) بس، ولسه ما اتجرّبش على دفترة حقيقية. جرّب على شركة تجريبية الأول، وما تشغّلوش على شركة حقيقية لحد ما نقولك.', 'Test phase: use a test company only.'), '#fef3c7') + '<label style="display:block;margin:6px 0;font-size:13px"><input type="checkbox" id="df-tst"' + (D.tst ? ' checked' : '') + '> ' + T('الشركة الجديدة دي شركة تجريبية', 'The new company is a TEST company') + '</label>';
+    if (JOURNAL_WRITES_ENABLED) h += '<div style="font-size:12px;color:#92400e;margin:6px 0">' + T('مفتاح الشركة الجديدة لازم يكون بصلاحية <b>Manage Journal Accounts</b> (علشان تتنشأ الحسابات الناقصة). المفاتيح بتفضل في الصفحة بس وبتضيع لما تقفلها. مفيش حاجة بتتكتب في الشركة القديمة أبدًا (قراءة فقط).', 'New key needs Manage Journal Accounts.') + '</div>';
+    if (JOURNAL_WRITES_ENABLED) h += box(T('⚠ مرحلة التجربة: الرفع المباشر اتجرّب على بيئة تجريبية (mock) بس، ولسه ما اتجرّبش على دفترة حقيقية. جرّب على شركة تجريبية الأول، وما تشغّلوش على شركة حقيقية لحد ما نقولك.', 'Test phase: use a test company only.'), '#fef3c7') + '<label style="display:block;margin:6px 0;font-size:13px"><input type="checkbox" id="df-tst"' + (D.tst ? ' checked' : '') + '> ' + T('الشركة الجديدة دي شركة تجريبية', 'The new company is a TEST company') + '</label>';
+    if (!JOURNAL_WRITES_ENABLED) h += box(T('نسخة فحص فقط. مفيش إرسال أو تعديل على دفترة.', 'Read-only review build. Nothing will be sent or changed in Daftra.'), '#eff6ff');
     h += '<button class="btn" id="df-read" style="background:#0b6e4f;color:#fff;font-size:15px"' + (D.busy ? ' disabled' : '') + '>' + T('▶ ابدأ (قراءة الشركتين فقط، مفيش كتابة)', 'Start (read only)') + '</button>';
+    h += '<p><button class="btn" id="df-compare-chart"' + (D.busy ? ' disabled' : '') + '>' + T('قارن الدليلين (قراءة فقط)', 'Compare charts (read only)') + '</button></p>';
+    if (D.chartDiag) {
+      if (D.chartDiag.error) h += box(esc(D.chartDiag.error), '#fee2e2');
+      else {
+        const c = D.chartDiag.accounts.counts;
+        h += box(T('الحسابات: ' + c.matched + ' مطابق، ' + c.missing + ' من غير مقابل، ' + c.ambiguous + ' ربط ملتبس، ' + c.review + ' محتاجة مراجعة.', 'Accounts: ' + c.matched + ' matched, ' + c.missing + ' missing, ' + c.ambiguous + ' ambiguous, ' + c.review + ' for review.'), '#eff6ff');
+        h += '<details><summary>' + T('تفاصيل الحسابات والمجلدات', 'Account and folder details') + '</summary><pre dir="ltr" style="max-height:350px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">' + esc(JSON.stringify(D.chartDiag, null, 2)) + '</pre></details>';
+      }
+    }
     if (D.msg) h += box(esc(D.msg), '#f1f5f9');
     if (D.src) h += box(T('الشركة القديمة: ' + D.src.acc + ' حساب، و' + D.src.nj + ' قيد (' + D.src.lines + ' سطر)' + (D.src.nd ? '، وقيود مسودة اتخطت: ' + D.src.nd : '') + (D.src.na ? '، منها قيود تلقائية من الفواتير والمدفوعات: ' + D.src.na : '') + (D.src.nbad ? '، سطور بحساب مجهول اتخطت: ' + D.src.nbad : '') + '.', 'Source read.'), '#ecfdf5');
     const B = window.__MIGB && window.__MIGB(), P = window.__QPLAN && window.__QPLAN();
+    if (pilot && (pilot.stamp!==configStamp(P) || pilot.pk!==PK() || pilot.key!==D.key || pilot.skey!==D.skey)) { pilot=null;D.testPK=''; }
     if (!B) return h + box(T('دوس «ابدأ». (لو عندك ملفات دفتر يومية محمّلة قبل كده، تقدر تسيب خانات الشركة القديمة فاضية.)', 'Press Start.'), '#f1f5f9') + '</div>';
     if (!D.read) return h + box(T('اكتب بيانات الشركة الجديدة ودوس «ابدأ» علشان تظهر المراجعة.', 'Enter the new company.'), '#f1f5f9') + '</div>';
     const link = B.accts.filter(a => a.sel !== 'NEW' && a.sel !== 'SKIP'), nw = B.accts.filter(a => a.sel === 'NEW');
-    h += '<div style="font-size:13px;line-height:1.9">' + T('حسابات المصدر: ', 'Source accounts: ') + '<b>' + B.accts.length + '</b> | ' + T('اتربطت بحساب موجود: ', 'mapped: ') + '<b style="color:#15803d">' + link.length + '</b> | ' + T('محتاجة إنشاء: ', 'to create: ') + '<b style="color:#b45309">' + nw.length + '</b> | ' + T('اتنشأت: ', 'created: ') + '<b>' + Object.keys(D.cre).length + '</b></div>';
-    h += '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px;margin:8px 0;font-size:13px"><b>' + T('اقتراح الذكاء الاصطناعي (اختياري)', 'AI suggestions (optional)') + '</b><div style="color:#92400e;font-size:12px">' + T('مقفول افتراضيًا. بيبعت لـ Google Gemini (المجاني) أسماء الحسابات وتصنيفها بس، من غير أي أرقام أو مبالغ، والنسخة المجانية ممكن Google تستخدم اللي بيتبعت فيها. الربط بالقواعد (نفس الاسم أو متشابه) شغال في كل الأحوال، والذكاء بيقترح بس للحسابات اللي القواعد ما لقيتلهاش مقابل، وانت اللي بتقبل.', 'Names only.') + '</div><label><input type="checkbox" id="df-ai"' + (D.ai ? ' checked' : '') + '> ' + T('شغّل الذكاء الاصطناعي', 'Enable AI') + '</label> ' + (D.ai ? '<button class="btn" id="df-airun"' + (D.busy ? ' disabled' : '') + '>' + T('اقترح للحسابات الناقصة (' + nw.length + ')', 'Suggest') + '</button>' : '') + (D.aiMsg ? '<div>' + esc(D.aiMsg) + '</div>' : '') + (Object.keys(D.sug).length ? '<div style="max-height:220px;overflow:auto"><table style="width:100%;font-size:12px;border-collapse:collapse">' + B.accts.filter(x => D.sug[x.code]).map(x => { const o = D.sug[x.code]; return '<tr><td>' + esc(x.code + ' ' + x.name) + '</td><td>' + (o.to ? T('= حساب موجود ', '= existing ') + esc(o.to + ' ' + o.name) : T('ينشأ تحت ', 'create under ') + esc(o.pname)) + '</td><td><button class="btn" data-dfa="' + esc(x.code) + '">' + T('اقبل', 'Accept') + '</button></td></tr>'; }).join('') + '</table><button class="btn" id="df-aiall" style="margin-top:4px">' + T('اقبل كل الاقتراحات', 'Accept all') + '</button></div>' : '') + '</div>';
+    h += '<div style="font-size:13px;line-height:1.9">' + T('حسابات المصدر: ', 'Source accounts: ') + '<b>' + B.accts.length + '</b> | ' + T('اقتراحات ربط مش متحققة: ', 'Unverified mapping suggestions: ') + '<b style="color:#15803d">' + link.length + '</b> | ' + T('محتاجة إنشاء: ', 'to create: ') + '<b style="color:#b45309">' + nw.length + '</b> | ' + T('اتنشأت: ', 'created: ') + '<b>' + Object.keys(D.cre).length + '</b></div>';
+    // AI suggestions are not available in the mapping review.
+    if (false) h += '<div style="border:1px solid #cbd5e1;border-radius:8px;padding:8px;margin:8px 0;font-size:13px"><b>' + T('اقتراح الذكاء الاصطناعي (اختياري)', 'AI suggestions (optional)') + '</b><div style="color:#92400e;font-size:12px">' + T('مقفول افتراضيًا. بيبعت لـ Google Gemini (المجاني) أسماء الحسابات وتصنيفها بس، من غير أي أرقام أو مبالغ، والنسخة المجانية ممكن Google تستخدم اللي بيتبعت فيها. الربط بالقواعد (نفس الاسم أو متشابه) شغال في كل الأحوال، والذكاء بيقترح بس للحسابات اللي القواعد ما لقيتلهاش مقابل، وانت اللي بتقبل.', 'Names only.') + '</div><label><input type="checkbox" id="df-ai"' + (D.ai ? ' checked' : '') + '> ' + T('شغّل الذكاء الاصطناعي', 'Enable AI') + '</label> ' + (D.ai ? '<button class="btn" id="df-airun"' + (!JOURNAL_WRITES_ENABLED || D.busy ? ' disabled' : '') + '>' + T('اقترح للحسابات الناقصة (' + nw.length + ')', 'Suggest') + '</button>' : '') + (D.aiMsg ? '<div>' + esc(D.aiMsg) + '</div>' : '') + (Object.keys(D.sug).length ? '<div style="max-height:220px;overflow:auto"><table style="width:100%;font-size:12px;border-collapse:collapse">' + B.accts.filter(x => D.sug[x.code]).map(x => { const o = D.sug[x.code]; return '<tr><td>' + esc(x.code + ' ' + x.name) + '</td><td>' + (o.to ? T('= حساب موجود ', '= existing ') + esc(o.to + ' ' + o.name) : T('ينشأ تحت ', 'create under ') + esc(o.pname)) + '</td><td><button class="btn" data-dfa="' + esc(x.code) + '">' + T('اقبل', 'Accept') + '</button></td></tr>'; }).join('') + '</table><button class="btn" id="df-aiall" style="margin-top:4px">' + T('اقبل كل الاقتراحات', 'Accept all') + '</button></div>' : '') + '</div>';
     if (link.some(a => a.conf === 'mid')) h += '<details><summary style="cursor:pointer">' + T('ربط بتشابه فقط، راجعه (' + link.filter(a => a.conf === 'mid').length + ')', 'Similar-name matches') + '</summary><div style="max-height:220px;overflow:auto;font-size:12px">' + link.filter(a => a.conf === 'mid').map(a => esc(a.code + ' ' + a.name) + ' ← ' + esc(a.sel) + ' (' + esc(a.why) + ')').join('<br>') + '</div></details>';
     const pl = createPlan(B);
-    if (pl.length) {
+    if (ACCOUNT_CREATION_ENABLED && pl.length) {
       h += '<h4>' + T('٢. حسابات هتتنشأ في الشركة الجديدة (' + pl.length + ')', '2. Accounts to create') + '</h4><div style="max-height:300px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th>' + T('حساب المصدر', 'Source') + '</th><th>' + T('الكود الجديد', 'New code') + '</th><th>' + T('المجلد الأب', 'Parent folder') + '</th><th>' + T('النوع', 'Type') + '</th></tr>' + pl.map(x => '<tr><td>' + esc(x.src + ' ' + x.name) + '</td><td dir="ltr">' + esc(x.code) + (x.shifted ? ' <small>(الكود الأصلي مستخدم)</small>' : '') + '</td><td><select data-dfp="' + esc(x.src) + '"><option value="">' + T('— اختار —', '— pick —') + '</option>' + D.cats.map(c => '<option value="' + c.id + '"' + (+x.cat === +c.id ? ' selected' : '') + '>' + esc(c.code + ' ' + c.name) + '</option>').join('') + '</select></td><td>' + (x.type ? T('مدين', 'Debit') : T('دائن', 'Credit')) + '</td></tr>').join('') + '</table></div>';
       const np = pl.filter(x => !x.cat).length; if (np) h += box(T(np + ' حساب من غير مجلد أب: اختار مجلد ليهم، وإلا مش هيتنشئوا.', 'Pick a parent'), '#fee2e2');
-      h += '<div class="row" style="gap:8px;margin-top:6px"><input id="df-yes" placeholder="' + T('اكتب: نعم', 'type: yes') + '" style="width:110px"><button class="btn" id="df-create" style="background:#b45309;color:#fff"' + (D.busy ? ' disabled' : '') + '>' + T('٣. إنشاء الحسابات الناقصة في دفترة', '3. Create accounts') + '</button></div>';
-    } else h += box(T('مفيش حسابات ناقصة.', 'Nothing to create.'), '#ecfdf5');
-    if (P) {
-      const blk = { unm: 0, unb: 0, oth: 0 }; P.blocked.forEach(b => { const w = b.why.join(' '); if (/NEW|مقابل|مستبعد|مش موجود/.test(w)) blk.unm++; else if (/مش متوازن/.test(w)) blk.unb++; else blk.oth++; });
-      const es = entries(P), left = es.filter(e => !D.done[e.ek]), miss = es.filter(e => e.miss.length);
-      h += '<h4>' + T('٤. رفع القيود كمسودات', '4. Push journals as drafts') + '</h4><div style="font-size:13px;line-height:1.9">' + T('قيود جاهزة: ', 'ready: ') + '<b>' + es.length + '</b> | ' + T('اترفعت: ', 'pushed: ') + '<b style="color:#15803d">' + (es.length - left.length) + '</b> | ' + T('متبقي: ', 'left: ') + '<b>' + left.length + '</b> | ' + T('ناقصها حساب في دفترة: ', 'missing account: ') + '<b style="color:#be123c">' + miss.length + '</b> | ' + T('قيود مش جاهزة: ', 'not ready: ') + '<b>' + P.blocked.length + '</b> (' + T('منها ناقصها حساب لسه هيتنشأ أو مش مربوط: ', 'unmapped: ') + blk.unm + T('، غير متوازنة فعلًا: ', ', unbalanced: ') + blk.unb + T('، أسباب تانية: ', ', other: ') + blk.oth + ')</div>';
-      h += '<div class="row" style="gap:8px;margin-top:6px"><button class="btn" id="df-one"' + (D.busy || !left.length ? ' disabled' : '') + '>' + T('قيد تجريبي واحد (مسودة)', 'Push ONE test draft') + '</button><input id="df-yes2" placeholder="' + T('اكتب: نعم', 'type: yes') + '" style="width:110px"><button class="btn" id="df-all" style="background:#0b6e4f;color:#fff"' + (D.busy || D.testPK !== PK() ? ' disabled' : '') + '>' + T('رفع كل المتبقي (' + left.length + ')', 'Push all remaining') + '</button></div>';
-      if (D.testPK !== PK()) h += '<div style="font-size:12px;color:#92400e">' + T('زر «رفع الكل» مقفول لحد ما قيد تجريبي ينجح في الجلسة دي للشركتين دول، وتراجعه في دفترة.', 'Locked until the test entry succeeds.') + '</div>';
+      h += '<div class="row" style="gap:8px;margin-top:6px"><input id="df-yes" placeholder="' + T('اكتب: نعم', 'type: yes') + '" style="width:110px"><button class="btn" id="df-create" style="background:#b45309;color:#fff"' + (!JOURNAL_WRITES_ENABLED || D.busy ? ' disabled' : '') + '>' + T('٣. إنشاء الحسابات الناقصة في دفترة', '3. Create accounts') + '</button></div>';
+    } else if (ACCOUNT_CREATION_ENABLED) h += box(T('مفيش حسابات ناقصة.', 'Nothing to create.'), '#ecfdf5');
+    if (P && JOURNAL_WRITES_ENABLED) {
+      const es = queue(P), left = es.filter(e => !D.done[e.ek]);
+      h += box(T('مرشحين للفحص حسب الفترة: ' + left.length + ' (مش معناه إنهم جاهزين للرفع).', 'Candidates in date selection: ' + left.length + ' (not yet validated).'), '#eff6ff');
+      h += '<div' + (!JOURNAL_WRITES_ENABLED ? ' hidden' : '') + ' class="row" style="gap:8px;margin-top:6px;' + (!JOURNAL_WRITES_ENABLED ? 'display:none' : '') + '"><button class="btn" id="df-one"' + (!JOURNAL_WRITES_ENABLED || D.busy || onHold() || !left.length ? ' disabled' : '') + '>' + T('قيد تجريبي واحد (مسودة)', 'Push ONE test draft') + '</button><input id="df-yes2" placeholder="' + T('اكتب: نعم', 'type: yes') + '" style="width:110px"><button class="btn" id="df-all" style="background:#0b6e4f;color:#fff"' + (!JOURNAL_WRITES_ENABLED || D.busy || onHold() || !pilot || D.testPK !== PK() ? ' disabled' : '') + '>' + T('رفع كل المتبقي (' + left.length + ')', 'Push all remaining') + '</button></div>';
+      if (!pilot || D.testPK !== PK()) h += '<div style="font-size:12px;color:#92400e">' + T('زر «رفع الكل» مقفول لحد ما قيد تجريبي ينجح في الجلسة دي للشركتين دول، وتراجعه في دفترة.', 'Locked until the test entry succeeds.') + '</div>';
+    }
+    if (D.ssub && D.skey && D.read && D.readPK === PK()) {
+      h += '<h4>' + T('فحص القيد (قراءة فقط)', 'Inspect a journal (read only)') + '</h4><div class="row" style="gap:8px"><label>' + T('رقم القيد الأصلي', 'Source journal number') + ' <input id="df-inspect-no" dir="ltr" value="' + esc(D.inspectNo || '') + '"></label><label>' + T('رقم المسودة أو المعرّف الرقمي (اختياري)', 'Target draft number or numeric ID (optional)') + ' <input id="df-inspect-id" dir="ltr" value="' + esc(D.inspectId || '') + '"></label><button class="btn" id="df-inspect"' + (D.busy ? ' disabled' : '') + '>' + T('اقرأ واعرض الطلب من غير إرسال', 'Read and preview without sending') + '</button></div>';
+      if (D.diag?.currencyCorrected) {
+        const cc = D.diag.currencyCorrected, x = cc.expected;
+        if (cc.blocked) h += box(T('القيد موقوف: ', 'Journal blocked: ') + esc(cc.blocked), '#fee2e2');
+        else if (x) h += box(T('معاينة مصححة (من غير إرسال): ', 'Corrected preview (not sent): ') + '<bdi>' + esc(x.journalDebit + ' / ' + x.journalCredit + ' ' + x.journalCurrency + ' | ' + x.baseDebit + ' / ' + x.baseCredit + ' ' + x.baseCurrency + ' | ' + x.rate) + '</bdi>' + (cc.foreign ? '<br>' + T('لازم نتأكد إن الشركة الجديدة بتطبّق سعر الصرف اليدوي قبل أي تجربة.', 'Verify that the target applies the manual exchange rate before any live test.') : ''), '#eff6ff');
+      }
+      if (D.diag) h += '<details><summary>' + T('تفاصيل القيد والمعاينة', 'Journal and preview details') + '</summary><pre dir="ltr style="max-height:350px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">' + esc(JSON.stringify(D.diag, null, 2)) + '</pre></details>';
     }
     if (D.tie) h += D.tie;
     if (D.log.length) { h += '<h4>' + T('سجل العمليات', 'Log') + '</h4><div style="max-height:220px;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">' + D.log.slice(-60).map(r => '<tr><td>' + esc(r[0]) + '</td><td>' + esc(r[1]) + '</td><td style="color:' + (r[2] === 'تم' ? '#15803d' : '#be123c') + '">' + esc(r[2]) + '</td><td>' + esc(r[3]) + '</td><td>' + esc(r[4]) + '</td></tr>').join('') + '</table></div>'; }
@@ -241,16 +449,33 @@
     const $ = id => document.getElementById(id);
     [['df-sub', 'sub'], ['df-key', 'key'], ['df-ssub', 'ssub'], ['df-skey', 'skey']].forEach(x => { if ($(x[0])) $(x[0]).onchange = e => { D[x[1]] = e.target.value.trim(); }; });
     if ($('df-tst')) $('df-tst').onchange = () => { D.tst = $('df-tst').checked; };
-    if ($('df-read')) $('df-read').onclick = async () => { ['sub', 'key', 'ssub', 'skey'].forEach(k => { const el = $('df-' + k); if (el) D[k] = el.value.trim(); }); if (!D.sub || !D.key) { D.msg = T('اكتب اسم الشركة الجديدة ومفتاحها.', 'Enter the new company.'); rr(); return; } if (sameCo()) { D.read = false; D.src = null; window.__DFSRC = false; D.msg = SAMEMSG(); rr(); return; } D.busy = true; D.src = null; window.__DFSRC = false; D.testPK = ''; D.cre = {}; D.read = false; D.log = []; if (D.ssub && D.skey) { const e = await readSource(); if (e) { D.busy = false; D.msg = e; rr(); return; } } else if (D.ssub || D.skey) { D.busy = false; D.msg = T('اكتب اسم الشركة القديمة ومفتاحها مع بعض، أو سيبهم فاضيين لو هتستخدم ملفات.', 'Both or none.'); rr(); return; } rr(); await sleep(400); if (await readChart()) { D.done = loadDone(); rr(); } };
+    if ($('df-read')) $('df-read').onclick = async () => { ['sub', 'key', 'ssub', 'skey'].forEach(k => { const el = $('df-' + k); if (el) D[k] = el.value.trim(); }); if (!D.sub || !D.key) { D.msg = T('اكتب اسم الشركة الجديدة ومفتاحها.', 'Enter the new company.'); rr(); return; } if (sameCo()) { D.read = false; D.src = null; window.__DFSRC = false; D.msg = SAMEMSG(); rr(); return; } D.busy = true; D.src = null; window.__DFSRC = false; D.testPK = ''; pilot=null; D.diag = null; D.chartDiag = null; D.inspectNo = ''; D.inspectId = ''; D.cre = {}; D.read = false; D.log = []; if (D.ssub && D.skey) { const e = await readSource(); if (e) { D.busy = false; D.msg = e; rr(); return; } } else if (D.ssub || D.skey) { D.busy = false; D.msg = T('اكتب اسم الشركة القديمة ومفتاحها مع بعض، أو سيبهم فاضيين لو هتستخدم ملفات.', 'Both or none.'); rr(); return; } rr(); await sleep(400); if (await readChart()) { D.done = loadDone(); rr(); } };
     if ($('df-ai')) $('df-ai').onchange = e => { D.ai = e.target.checked; rr(); };
-    if ($('df-airun')) $('df-airun').onclick = () => { const B = window.__MIGB(); if (B) runAI(B); };
-    const acc1 = c => { const o = D.sug[c]; if (!o) return; if (o.to) { window.__MIG.ov[c] = o.to; } else if (o.parent) { D.pick[c] = String(o.parent); } delete D.sug[c]; };
+        const acc1 = c => { const o = D.sug[c]; if (!o) return; if (o.to) { window.__MIG.ov[c] = o.to; } else if (o.parent) { D.pick[c] = String(o.parent); } delete D.sug[c]; };
     document.querySelectorAll('[data-dfa]').forEach(b => b.onclick = () => { acc1(b.dataset.dfa); rr(); });
     if ($('df-aiall')) $('df-aiall').onclick = () => { Object.keys(D.sug).forEach(acc1); rr(); };
     document.querySelectorAll('[data-dfp]').forEach(s => s.onchange = () => { D.pick[s.dataset.dfp] = s.value; rr(); });
     if ($('df-create')) $('df-create').onclick = () => { const B = window.__MIGB(); if (!$('df-yes') || $('df-yes').value.trim() !== 'نعم') { D.msg = T('اكتب كلمة «نعم» الأول عشان توافق على إنشاء الحسابات.', 'Type yes.'); rr(); return; } createAll(B); };
-    if ($('df-one')) $('df-one').onclick = () => { const P = window.__QPLAN(); if (P) pushN(P, 1); };
-    if ($('df-all')) $('df-all').onclick = () => { if (!$('df-yes2') || $('df-yes2').value.trim() !== 'نعم') { D.msg = T('اكتب «نعم» للموافقة على رفع الباقي كمسودات.', 'Type yes.'); rr(); return; } const P = window.__QPLAN(); if (P) pushN(P, 0); };
+    if ($('df-one')) $('df-one').onclick = async () => { if ($('df-yes2')?.value.trim() !== 'نعم') { D.msg=T('اكتب «نعم» قبل إرسال القيد التجريبي فقط.', 'Type yes before sending the single test draft.'); rr(); return; } const P = window.__QPLAN(); if (P) return await pushN(P, 1); };
+    if ($('df-all')) $('df-all').onclick = async () => { if (!$('df-yes2') || $('df-yes2').value.trim() !== 'نعم') { D.msg = T('اكتب «نعم» للموافقة على رفع الباقي كمسودات.', 'Type yes.'); rr(); return; } const P = window.__QPLAN(); if (P) return await pushN(P, 0); };
+    if ($('df-compare-chart')) $('df-compare-chart').onclick = async () => {
+      if (D.busy) return;
+      ['sub', 'key', 'ssub', 'skey'].forEach(k => { const el = $('df-' + k); if (el) D[k] = el.value.trim(); });
+      if (!D.ssub || !D.skey || !D.sub || !D.key || sameCo()) { D.chartDiag = { error: sameCo() ? SAMEMSG() : T('اكتب اسم كل شركة ومفتاحها.', 'Enter both companies and their keys.') }; rr(); return; }
+      D.busy = true; D.chartDiag = null; rr();
+      try { D.chartDiag = await compareCharts(); }
+      catch (_) { D.chartDiag = { error: T('ما قدرتش أقرأ الدليلين بالكامل. مفيش نتيجة مؤكدة.', 'Both complete charts could not be read. No verified comparison.') }; }
+      finally { D.busy = false; rr(); }
+    };
+    if ($('df-inspect')) $('df-inspect').onclick = async () => {
+      if (D.busy || D.readPK !== PK() || sameCo()) return;
+      D.inspectNo = $('df-inspect-no').value.trim(); D.inspectId = $('df-inspect-id').value.trim();
+      if (!D.inspectNo || (D.inspectId.length > 64)) { D.diag = { error: T('اكتب رقم القيد الأصلي ورقم المسودة لو موجود.', 'Enter the source journal number and, if available, the target draft number.') }; rr(); return; }
+      D.busy = true; D.diag = null; rr();
+      try { D.diag = await inspectPilot(D.inspectNo, D.inspectId, window.__QPLAN()); }
+      catch (_) { D.diag = { error: T('القراءة غير مؤكدة.', 'Readback could not be verified.') }; }
+      finally { D.busy = false; rr(); }
+    };
     if ($('df-log')) $('df-log').onclick = () => dl('transfer-results.csv', [['العملية', 'البند', 'الحالة', 'رقم في دفترة', 'ملاحظة']].concat(D.log).map(r => r.map(csvq).join(',')).join('\r\n'), 'text/csv');
     if ($('df-state')) $('df-state').onclick = () => dl('transfer-state.json', JSON.stringify({ pair: PK(), done: D.done, created: D.cre }, null, 1), 'application/json');
   }

@@ -42,9 +42,9 @@
     if (f === '3') return 'fin_e';
     return 'pl';
   }
-  function build() {
+  function build(period = ST) {
     const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { return null; } if (!L || !L.length) return null;
-    PARS = null; const from = ST.from, to = ST.to, inP = d => (!from || d >= from) && (!to || d <= to);
+    PARS = null; const from = period.from, to = period.to, inP = d => (!from || d >= from) && (!to || d <= to);
     const R = { from, to, ni: 0, rev: 0, exp: 0, accdep: 0, depExp: 0, wc: {}, inv: {}, fin: {}, cashO: 0, cashC: 0, cashMv: 0, cashAcc: {}, maybe: {}, auto: {}, other: 0, n: 0, noCash: false };
     const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
     L.forEach(l => {

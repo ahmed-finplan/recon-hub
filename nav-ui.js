@@ -27,7 +27,7 @@
     ['acct', '📒', 'كل تقارير المحاسبة', 'All accounting reports']];
   const SET = [
     ['conn', '☁', 'الربط مع دفترة وسحب البيانات', 'Daftra connection & data pull'],
-    ['ai', '🤖', 'المساعد الذكي ومفاتيحه (Gemini / Groq ...)', 'AI assistant & its keys (Gemini / Groq ...)'],
+    ['settings', '🔑', 'كل الإعدادات والمفاتيح (صفحة واحدة)', 'All settings & keys (one page)'],
     ['pbi3', '🔌', 'Power BI', 'Power BI'],
     ['guides', '📘', 'دليل الربط والبرامج', 'Linking & software guide']];
   const grid = (L) => '<div class="homegrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px">' + L.map(x => '<button class="btn" data-go="' + x[0] + '" style="text-align:start;padding:14px;font-size:15px">' + x[1] + ' ' + T(x[2], x[3]) + '</button>').join('') + '</div>';
@@ -84,5 +84,6 @@
     ['dep', '📉 جدول الإهلاك (إيضاح)', '📉 Depreciation schedule'],
     ['act', '🧊 ميزانية مصغرة لنشاط', '🧊 Activity mini balance sheet'],
     ['guide', '📖 دليل المستخدم', '📖 User guide'],
+    ['guide2', '📚 دليل التحليل المالي وشرح الأدوات', '📚 Financial analysis & tool guide'],
     ['settings', '⚙ الإعدادات والربط', '⚙ Settings & connections']];
 })();
