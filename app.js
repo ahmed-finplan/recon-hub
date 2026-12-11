@@ -535,10 +535,10 @@
   // ------------------------------------------------------------ router
   function render() {
     const MENU = window.EXT && EXT.menu; const VIS = MENU ? MENU.map(m => [m[0], I18N.en() ? m[2] : m[1]]) : TABS;
-    const cur = S.tab === 'acct' && window.__ACCT ? 'acct:' + window.__ACCT.sub : S.tab;
+    const cur = S.tab === 'full' && window.__FULLV ? 'full:' + window.__FULLV.v : S.tab === 'acct' && window.__ACCT ? 'acct:' + window.__ACCT.sub : S.tab;
     const hasSub = VIS.some(t => t[0] === cur);
     $('tabs').innerHTML = VIS.map(t => t[0] === '#' ? '<span class="mgrp">' + t[1] + '</span>' : '<button data-t="' + t[0] + '" class="' + ((hasSub ? cur : S.tab) === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('');
-    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; render(); });
+    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; render(); window.scrollTo(0,0); });
     const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab] || (window.EXT && EXT.views[S.tab]);
     document.body.classList.remove('rh-report-print-hold');
     $('view').innerHTML = v();

@@ -2,8 +2,12 @@
 (function () {
   'use strict';
   const E = window.EXT, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
-  const go = d => { const S = window.__S; if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; window.__render(); window.scrollTo(0, 0); };
+  const go = d => { const S = window.__S; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; window.__render(); window.scrollTo(0, 0); }; window.__RHGO = go;
   const REP = [
+    ['guide2', '📊', 'التحليل المالي', 'Financial analysis'],
+    ['notes', '🔎', 'تقارير Audit — مراجعة القيود والملاحظات', 'Audit reports — entry review & notes'],
+    ['full:owner', '👑', 'تقرير صاحب رأس المال', 'Owner report'],
+    ['full:acct', '🧮', 'التقرير الشامل للمحاسب', 'Accountant comprehensive report'],
     ['full', '📘', 'التقرير الشامل (قوائم + مشاريع + مصروفات + عهد + شركاء)', 'Comprehensive report (statements + projects + expenses + custodies + partners)'],
     ['expr', '🧾', 'تقرير المصروفات (ملوّن + لوحة)', 'Expenses report (colored + dashboard)'],
     ['notes', '🔎', 'تقرير الملاحظات (تكرارات مشتبه بها)', 'Review report (suspected repeats)'],
@@ -47,6 +51,10 @@
   E.views.settings = () => '<div class="card"><h3>' + T('⚙ الإعدادات والربط', '⚙ Settings & connections') + '</h3><p class="muted">' + T('الربط مع دفترة، مفاتيح المساعد الذكي، Power BI وباقي الأدوات.', 'Daftra connection, AI assistant keys, Power BI and other tools.') + '</p>' + grid(SET) + '</div>' + (sv ? sv() : '');
   E.binds.settings = () => { bindGo(); if (sb) sb(); };
   E.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
+    ['guide2', '📊 التحليل المالي', '📊 Financial analysis'],
+    ['notes', '🔎 تقارير Audit — مراجعة القيود والملاحظات', '🔎 Audit reports — entry review & notes'],
+    ['full:owner', '👑 تقرير صاحب رأس المال', '👑 Owner report'],
+    ['full:acct', '🧮 التقرير الشامل للمحاسب', '🧮 Accountant comprehensive report'],
     ['ai', '🤖 المساعد الذكي', '🤖 AI assistant'],
     ['#', 'المالية', 'Financial'],
     ['pindb', '📊 لوحة التحكم', '📊 Dashboard'],

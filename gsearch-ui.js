@@ -17,6 +17,7 @@
     Object.keys(en2).forEach(k => { const d = en2[k][0]; items.push({ type: 'entry', key: k, label: k + ' · ' + d.date + ' · ' + d.ds, lines: en2[k], n: norm(k + ' ' + d.ds + ' ' + d.date) }); });
     return IDX = items;
   }
+  const TOOLS = [['guide2','📊 التحليل المالي','Financial analysis التحليل المالي'],['notes','🔎 تقارير Audit — مراجعة القيود والملاحظات','Audit reports مراجعة القيود audit'],['full:owner','👑 تقرير صاحب رأس المال','Owner report صاحب رأس المال'],['full:acct','🧮 التقرير الشامل للمحاسب','Accountant comprehensive report المحاسب']];
   const G = [['cust', 'العملاء', 'Customers'], ['sup', 'الموردون', 'Suppliers'], ['acct', 'الحسابات', 'Accounts'], ['proj', 'المشاريع / مراكز التكلفة', 'Projects / cost centers'], ['entry', 'القيود', 'Entries']];
   function mount() {
     if (document.getElementById('gsbar') || !document.getElementById('view')) return;
@@ -27,12 +28,12 @@
     const ph = () => { inp.placeholder = '🔍 ' + T('بحث في كل شيء: عميل، مورد، حساب، مشروع، قيد...', 'Search everything: customer, supplier, account, project, entry...'); }; ph(); window.__gsph = ph;
     const show = html => { box.innerHTML = html; box.style.display = html ? 'block' : 'none'; };
     function results() {
-      const q = norm(inp.value); SEL = null; if (q.length < 2) return show('');
-      const I = index(); if (!I) return show('<div>' + T('ارفع ملف قيود اليومية أولًا (أو اسحبه من دفترة) ثم ابحث.', 'Upload the journal entries file first (or pull it from Daftra), then search.') + '</div>');
+      const q = norm(inp.value); SEL = null; if (q.length < 2) return show(''); const toolHits = TOOLS.filter(t => q.split(' ').every(x => norm(t[1] + ' ' + t[2]).includes(x))); const toolHtml = toolHits.length ? '<div style="margin:6px 0"><b>' + T('أدوات وتقارير', 'Tools & reports') + '</b>' + toolHits.map(t => '<div><button data-tool="' + t[0] + '" style="width:100%;text-align:start;margin:2px 0;font-weight:700">' + esc(t[1]) + '</button></div>').join('') + '</div>' : '';
+      const I = index(); if (!I) return show(toolHtml + '<div>' + T('ارفع ملف قيود اليومية أولًا (أو اسحبه من دفترة) ثم ابحث.', 'Upload the journal entries file first (or pull it from Daftra), then search.') + '</div>');
       const toks = q.split(' '); const hits = I.filter(x => toks.every(t => x.n.includes(t)));
-      if (!hits.length) return show('<div>' + T('لا توجد نتائج لـ "' + esc(inp.value) + '". جرّب جزءًا من الاسم أو الكود.', 'No results for "' + esc(inp.value) + '". Try part of the name or the code.') + '</div>');
+      if (!hits.length) return show(toolHtml + '<div>' + T('لا توجد نتائج لـ "' + esc(inp.value) + '". جرّب جزءًا من الاسم أو الكود.', 'No results for "' + esc(inp.value) + '". Try part of the name or the code.') + '</div>');
       window.__gsHits = hits;
-      show(G.map(g => { const hs = hits.map((h, i) => [h, i]).filter(x => x[0].type === g[0]); if (!hs.length) return ''; return '<div style="margin:6px 0"><b>' + T(g[1], g[2]) + ' (' + hs.length + ')</b>' + hs.slice(0, 8).map(x => '<div><button data-gs="' + x[1] + '" style="width:100%;text-align:start;margin:2px 0">' + esc(x[0].label || x[0].key) + '</button></div>').join('') + (hs.length > 8 ? '<small>' + T('اكتب أكثر لتضييق النتائج', 'Type more to narrow') + '</small>' : '') + '</div>'; }).join(''));
+      show(toolHtml + G.map(g => { const hs = hits.map((h, i) => [h, i]).filter(x => x[0].type === g[0]); if (!hs.length) return ''; return '<div style="margin:6px 0"><b>' + T(g[1], g[2]) + ' (' + hs.length + ')</b>' + hs.slice(0, 8).map(x => '<div><button data-gs="' + x[1] + '" style="width:100%;text-align:start;margin:2px 0">' + esc(x[0].label || x[0].key) + '</button></div>').join('') + (hs.length > 8 ? '<small>' + T('اكتب أكثر لتضييق النتائج', 'Type more to narrow') + '</small>' : '') + '</div>'; }).join(''));
     }
     function detail(h) {
       const L = h.lines, dr = L.reduce((t, l) => t + l.dr, 0), cr = L.reduce((t, l) => t + l.cr, 0);
@@ -43,6 +44,7 @@
     }
     inp.oninput = results; inp.onkeydown = e => { if (e.key === 'Escape') { inp.value = ''; show(''); inp.blur(); } }; document.addEventListener('keydown', e => { if (e.key === 'Escape' && box.style.display !== 'none') { show(''); } }); inp.onfocus = () => { if (inp.value.length >= 2 && !SEL) results(); };
     box.onclick = e => { const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.tool) { show(''); if (window.__RHGO) window.__RHGO(b.dataset.tool); return; }
       if (b.dataset.gs) return detail(window.__gsHits[+b.dataset.gs]);
       if (b.dataset.back) return results();
       if (b.dataset.go && SEL) { const S = window.__STMTST, hh = SEL; S.kind = hh.type === 'sup' ? 'sup' : 'cust'; S.sel = hh.key; H().S.tab = hh.type === 'sup' ? 'pins' : 'pinc'; show(''); window.__render(); window.scrollTo(0, 0); } };
