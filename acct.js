@@ -533,19 +533,27 @@
       let code = ard(l.code || '').trim(), acct = String(l.acct || '').trim();
       const cm = code.match(/^([1-6]\d*)/); code = cm ? cm[1] : '';
       if (!code && acct) { const m = ard(acct).match(/^\s*([1-6]\d{0,9})\s*[-–—:]?\s+(.+)$/); if (m) { code = m[1]; acct = m[2].trim() || acct; } }
-      return Object.assign({}, l, { code, acct, src: String(l.src || l.source || ''), ds: String(l.ds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
+      // Dates may arrive as DD/MM/YYYY or MM/DD/YYYY: a part > 12 must be the
+      // day. The old parse produced impossible dates (2026-25-03) that string
+      // comparison silently dropped from every quarter, understating input VAT
+      // and inflating the quarter's net (Ahmed: Q1/Q2 net is 4-5k, not ~51k).
+      let date = ard(l.date || '').trim().slice(0, 10);
+      const dm = date.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+      if (dm) { let d = +dm[1], m = +dm[2]; if (m > 12 && d <= 12) { const t = d; d = m; m = t; } date = (m >= 1 && m <= 12 && d >= 1 && d <= 31) ? dm[3] + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') : ''; }
+      else if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = '';
+      return Object.assign({}, l, { date, code, acct, src: String(l.src || l.source || ''), ds: String(l.ds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
     };
     const isRev = l => /^4/.test(l.code);
     // VAT accounts: Daftra 215001 output / 215002 input, generic 215/2150, 2212, or a VAT-named
     // balance-sheet account (code 1/2 or no code). A 5xxx "VAT expense" is not a VAT account.
-    const isVatName = l => /ضريب[ةه]\s*(ال)?قيمة|ضريبة القيمة المضافة|value added|\bvat\b/i.test(String(l.acct || ''));
+    const isVatName = l => /ضريب[ةه].{0,25}(قيمة|مدخلات|مخرجات|مدفوعة|محصلة|مستحقة|مشتريات|مبيعات)|value added|\bvat\b/i.test(String(l.acct || ''));
     const isVat = l => /^215/.test(l.code) || ((/^2212/.test(l.code) || /^[12]/.test(l.code) || !l.code) && isVatName(l));
-    const isIn = l => isVat(l) && (/^215002/.test(l.code) || /مدخلات|مشتريات|قابلة للخصم|مستردة|input|recoverable/i.test(String(l.acct || '')));
-    const isOut = l => isVat(l) && !isIn(l) && (/^215001/.test(l.code) || /مخرجات|مبيعات|مستحقة على المبيعات|output/i.test(String(l.acct || '')));
+    const isIn = l => isVat(l) && (/^2150+2/.test(l.code) || /مدخلات|مشتريات|مدفوعة|قابلة للخصم|مستردة|input|recoverable/i.test(String(l.acct || '')));
+    const isOut = l => isVat(l) && !isIn(l) && (/^2150+1/.test(l.code) || /مخرجات|مبيعات|محصلة|مستحقة|output/i.test(String(l.acct || '')));
     const isGenVat = l => isVat(l) && !isOut(l) && !isIn(l);
     // Purchase base lines: expenses/cost (5xxx), fixed assets, inventory, WIP.
     // Receivables, custody and partner current accounts are never a purchase base.
-    const isPurchBase = l => !isVat(l) && (/^5/.test(l.code) || /^11[1-5]/.test(l.code) || /^1203/.test(l.code) || /^1213/.test(l.code) || (/^1/.test(l.code) && /مخزون|بضاعة|أصول ثابتة|مشاريع تحت التنفيذ|inventory|fixed asset/i.test(l.acct || '')));
+    const isPurchBase = l => !isVat(l) && (/^5/.test(l.code) || (/^11/.test(l.code) && !/مجمع|accumulated/i.test(l.acct || '')) || /^1203/.test(l.code) || /^1213/.test(l.code) || (/^1/.test(l.code) && /مخزون|بضاعة|مواد|أصول ثابتة|مشاريع|أعمال تحت التنفيذ|inventory|fixed asset|work in progress/i.test(l.acct || '')));
     const sum = (arr, f) => arr.reduce((a, l) => a + f(l), 0);
     // identical lines (same source, entry no, date, account, amounts) listed twice
     const seen = {}, dupLines = []; let all = [];
@@ -594,10 +602,15 @@
         // no supplier) is a payment with the expense as the fine.
         const genDr = sum(genL, l => l.dr);
         const supplier = L.some(l => /^2211/.test(l.code) || /مورد|supplier|payable/i.test(l.acct || ''));
+        const supplierCr = sum(L.filter(l => (/^2211/.test(l.code) || /مورد|supplier/i.test(l.acct || '')) && !isVat(l)), l => l.cr);
+        const customerDr = sum(L.filter(l => (/^1204/.test(l.code) || /عميل|عملاء|customer|receivable/i.test(l.acct || '')) && !isVat(l)), l => l.dr);
         const finePattern = genDr > 0.005 && e.purchDr > 0.005 && e.revCr < 0.005 && !supplier && Math.abs(genDr - e.purchNet * 0.15) > Math.max(1, Math.abs(e.purchNet) * 0.02) && (genDr > e.purchNet || /غرام|تسوية|سداد|هيئة الزكاة|zatca|fine|settle/i.test(e.desc));
         genL.forEach(l => {
-          if (l.cr > 0.005) { if (e.revCr > 0.005) { e.out += l.cr; e.outLines.push(l); } else if (e.purchCr > 0.005) { e.inn -= l.cr; e.inLines.push(l); } else e.pay -= l.cr; }
-          if (l.dr > 0.005) { if (finePattern) e.pay += l.dr; else if (e.purchDr > 0.005) { e.inn += l.dr; e.inLines.push(l); } else if (e.revDr > 0.005) { e.out -= l.dr; e.outLines.push(l); } else e.pay += l.dr; }
+          // A generic VAT debit against a supplier credit is input VAT even
+          // when the purchase base sits in another entry; counting it as a
+          // settlement understated input VAT and inflated the net due.
+          if (l.cr > 0.005) { if (e.revCr > 0.005 || customerDr > 0.005) { e.out += l.cr; e.outLines.push(l); } else if (e.purchCr > 0.005) { e.inn -= l.cr; e.inLines.push(l); } else e.pay -= l.cr; }
+          if (l.dr > 0.005) { if (finePattern) e.pay += l.dr; else if (e.purchDr > 0.005 || supplierCr > 0.005) { e.inn += l.dr; e.inLines.push(l); } else if (e.revDr > 0.005) { e.out -= l.dr; e.outLines.push(l); } else e.pay += l.dr; }
         });
         if (finePattern) e.fine = e.purchNet;
         else if (e.pay > 0.005 && /غرام|fine/i.test(e.desc)) e.fine = sum(L.filter(l => /^5/.test(l.code)), l => l.dr - l.cr);
@@ -626,8 +639,9 @@
     const prior = []; const pays = entries.filter(e => !e.excluded && Math.abs(e.pay) > 0.005).sort((x, y) => x.date < y.date ? -1 : 1);
     pays.forEach(e => { let amt = e.pay; const cand = qsAll.filter(Q => Q.a <= e.date); if (amt > 0) { for (const Q of cand) { if (amt < 0.005) break; if (Q.rem > 0.005) { const t = Math.min(Q.rem, amt); Q.rem -= t; Q.paid += t; Q.pays.push({ date: e.date, no: e.no, amount: t }); amt -= t; } } if (amt > 0.005) { const last = cand[cand.length - 1]; if (last && last.due > 0.5) { last.paid += amt; last.over = (last.over || 0) + amt; last.pays.push({ date: e.date, no: e.no, amount: amt }); } else prior.push({ date: e.date, no: e.no, amount: amt }); } } else { const last = cand.find(Q => Q.credit > 0) || null; if (last) { last.paid += amt; last.pays.push({ date: e.date, no: e.no, amount: amt }); } else prior.push({ date: e.date, no: e.no, amount: amt }); } });
     qsAll.forEach(Q => { Q.setl = Q.paid; Q.st = Math.abs(Q.net) < 0.5 && !Q.carryIn ? 'لا ضريبة' : Q.due < -0.5 ? 'رصيد دائن يُرحَّل للربع التالي' : Math.abs(Q.due) < 0.5 ? 'لا ضريبة مستحقة بعد الرصيد المرحّل' : Q.rem < 1 && Q.paid > Q.due + 1 ? 'مدفوع بزيادة' : Q.rem < 1 ? 'تم تسويته' : Q.paid > 0.5 ? 'تسوية جزئية' : 'لم يُسوَّ'; });
-    const y0 = from ? from.slice(0, 4) : to ? to.slice(0, 4) : (dates.length ? dates[dates.length - 1].slice(0, 4) : String(new Date().getFullYear()));
-    const qs = [1, 2, 3, 4].map(q => qsAll.find(Q => String(Q.y) === y0 && Q.q === q) || (() => { const a = y0 + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(+y0, q * 3, 0)).toISOString().slice(0, 10); return { y: +y0, q, a, b, c: calc(a, b), net: 0, paid: 0, pays: [], carryIn: 0, due: 0, rem: 0, setl: 0, st: 'لا ضريبة' }; })());
+    const actDates = entries.filter(e => !e.excluded && (e.hasVat || e.revCr > 0.005 || e.revDr > 0.005)).map(e => e.date).filter(Boolean).sort();
+    const y0 = from ? from.slice(0, 4) : to ? to.slice(0, 4) : (actDates.length ? actDates[actDates.length - 1].slice(0, 4) : dates.length ? dates[dates.length - 1].slice(0, 4) : String(new Date().getFullYear()));
+    const qs = [1, 2, 3, 4].map(q => qsAll.find(Q => String(Q.y) === y0 && Q.q === q) || (() => { const a = y0 + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(+y0, q * 3, 0)).toISOString().slice(0, 10); const c = calc(a, b); return { y: +y0, q, a, b, c, net: c.outVat - c.inVat, paid: 0, pays: [], carryIn: 0, due: c.outVat - c.inVat, rem: Math.max(c.outVat - c.inVat, 0), setl: 0, st: 'لا ضريبة' }; })());
     const qa = from && qsAll.find(Q => Q.a === from); cur.carryIn = qa ? qa.carryIn : 0;
     return { cur, qs, qsAll, year: y0, lines: all.length, dups: dupLines.length, dupEx: dupLines.slice(0, 5).map(l => (l.no || '') + ' ' + l.code + ' ' + (l.dr || l.cr)), dedupe: !!opt.dedupe, settlements: entries.filter(e => e.settle), excluded: entries.filter(e => e.excluded), prior };
   }
