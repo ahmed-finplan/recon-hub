@@ -1,0 +1,194 @@
+/* Recon Hub login gate — username/password created by the owner on first run.
+   Honest scope: this is an access deterrent on a static GitHub Pages site.
+   The site files are public/downloadable; real code secrecy needs private
+   hosting with server-side auth (see PRIVACY-LOCK.md). The password itself
+   is never stored or sent anywhere: only a salted PBKDF2 hash stays in this
+   browser's localStorage, per device. */
+(function () {
+  'use strict';
+  var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
+  var CACHE = '20261211m';
+  var CDN = [
+    ['https://cdn.jsdelivr.net/npm/@e965/xlsx@0.20.3/dist/xlsx.full.min.js', 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT'],
+    ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e'],
+    ['https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js', 'sha384-Cck14aA9cifjYolcnjebXRfWGkz5ltHMBiG4px/j8GS+xQcb7OhNQWZYyWjQ+UwQ']
+  ];
+  var APP = ['i18n.js','core.js','demo.js','acct.js','pq.js','acct-ui.js','merge-ui.js','autolink-ui.js','feas-ui.js','guides.js','connect-ui.js','pbi-ui.js','stmt-ui.js','home-ui.js','contracts-ui.js','settings-ui.js','sales-ui.js','coll-ui.js','exp-ui.js','gsearch-ui.js','ai-ui.js','ir-ui.js','fs-module.js','inventory-ui.js','cashflow-ui.js','migrate-ent.js','migrate-ui.js','daftra-currency.js','dfpush-ui.js','empl-ui.js','import-ui.js','guide-ui.js','nav-ui.js','payroll-ui.js','app.js','menu.js','shared-ui.js'];
+
+  function subtle() { var c = (typeof crypto !== 'undefined') ? crypto : null; return c && c.subtle ? c.subtle : null; }
+  function b64(buf) { var s = '', b = new Uint8Array(buf); for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return (typeof btoa !== 'undefined' ? btoa(s) : Buffer.from(s, 'binary').toString('base64')); }
+  function unb64(s) { var bin = (typeof atob !== 'undefined' ? atob(s) : Buffer.from(s, 'base64').toString('binary')); var b = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); return b; }
+  function randSalt() { var b = new Uint8Array(16); crypto.getRandomValues(b); return b64(b.buffer); }
+  function hashPw(password, saltB64, iter) {
+    var enc = new TextEncoder();
+    return subtle().importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']).then(function (k) {
+      return subtle().deriveBits({ name: 'PBKDF2', salt: unb64(saltB64), iterations: iter || ITER, hash: 'SHA-256' }, k, 256);
+    }).then(b64);
+  }
+  function makeCred(user, password) {
+    var salt = randSalt();
+    return hashPw(password, salt, ITER).then(function (h) {
+      return { v: 1, user: String(user).trim(), salt: salt, hash: h, iter: ITER, algo: 'PBKDF2-SHA256', created: new Date().toISOString() };
+    });
+  }
+  function verifyCred(cred, user, password) {
+    if (!cred || String(user).trim() !== cred.user) return Promise.resolve(false);
+    return hashPw(password, cred.salt, cred.iter).then(function (h) {
+      var a = unb64(h), b = unb64(cred.hash); if (a.length !== b.length) return false;
+      var d = 0; for (var i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0;
+    });
+  }
+  var api = { makeCred: makeCred, verifyCred: verifyCred, hashPw: hashPw, CRED_KEY: CRED_KEY, SESS_KEY: SESS_KEY };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
+  window.RH_AUTH = api;
+
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
+  function ssGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+  function ssSet(k, v) { try { if (v == null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} }
+  function cred() { try { return JSON.parse(lsGet(CRED_KEY) || 'null'); } catch (e) { return null; } }
+  function unlocked() { var c = cred(); return !!(c && ssGet(SESS_KEY) === c.user); }
+
+  var loaded = false;
+  function loadApp() {
+    if (loaded) return; loaded = true;
+    var gate = document.getElementById('rh-auth-gate'); if (gate) gate.remove();
+    document.body.classList.remove('rh-locked');
+    var seq = CDN.map(function (x) { return { src: x[0], integrity: x[1] }; })
+      .concat(APP.map(function (f) { return { src: f + '?v=' + CACHE }; }));
+    (function next(i) {
+      if (i >= seq.length) {
+        /* scripts loaded after unlock missed the real page events; replay them */
+        try { document.dispatchEvent(new Event('DOMContentLoaded')); } catch (e) {}
+        try { window.dispatchEvent(new Event('load')); } catch (e) {}
+        addLockButtons(); watchSettings(); return;
+      }
+      var s = document.createElement('script'); s.src = seq[i].src;
+      if (seq[i].integrity) { s.integrity = seq[i].integrity; s.crossOrigin = 'anonymous'; }
+      s.onload = function () { next(i + 1); };
+      s.onerror = function () { next(i + 1); };
+      document.body.appendChild(s);
+    })(0);
+  }
+  function lock() { ssSet(SESS_KEY, null); location.reload(); }
+  api.lock = lock;
+
+  function addLockButtons() {
+    if (document.getElementById('rh-lock-btn')) return;
+    var h = document.querySelector('header'); if (!h) return;
+    var b = document.createElement('button'); b.id = 'rh-lock-btn'; b.type = 'button';
+    b.textContent = '🔒 قفل / خروج'; b.title = 'قفل الأداة وتسجيل الخروج من هذا المتصفح';
+    b.style.cssText = 'margin:6px;padding:6px 14px;border-radius:8px;border:1px solid #d4a72c;background:#14285a;color:#fff;cursor:pointer;font:inherit';
+    b.onclick = lock; h.appendChild(b);
+    var idle = setTimeout(lock, 30 * 60 * 1000);
+    ['click', 'keydown', 'touchstart'].forEach(function (ev) {
+      document.addEventListener(ev, function () { clearTimeout(idle); idle = setTimeout(lock, 30 * 60 * 1000); }, { passive: true });
+    });
+  }
+
+  var PRIVACY = 'تنبيه صريح: الأداة مستضافة على GitHub Pages، وملفات أي موقع ثابت عامة وقابلة للتنزيل مهما كان القفل. قفل الدخول ده بيمنع فتح الأداة وبيانات هذا المتصفح من غير اسم المستخدم وكلمة السر، لكنه مش إخفاء للكود. إخفاء الكود فعليًا يحتاج استضافة خاصة بتحقق من جهة الخادم (Cloudflare Access أو خادم خاص)، وخطوات النقل موجودة في الإعدادات بعد الدخول.';
+  function gate() {
+    document.body.classList.add('rh-locked');
+    var st = document.createElement('style');
+    st.textContent = 'body.rh-locked header,body.rh-locked main,body.rh-locked #toast{display:none!important}'
+      + '#rh-auth-gate{position:fixed;inset:0;background:#0e1d42;color:#fff;display:flex;align-items:center;justify-content:center;z-index:99999;font-family:inherit;padding:16px;box-sizing:border-box}'
+      + '#rh-auth-gate .card{background:#fff;color:#14285a;border-radius:14px;padding:24px;max-width:430px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.4)}'
+      + '#rh-auth-gate h2{margin:0 0 6px}#rh-auth-gate label{display:block;margin:12px 0 4px;font-weight:600}'
+      + '#rh-auth-gate input{width:100%;padding:10px;border:1px solid #b9c2d6;border-radius:8px;box-sizing:border-box;font:inherit}'
+      + '#rh-auth-gate button.go{width:100%;margin-top:16px;padding:12px;border:0;border-radius:8px;background:#14285a;color:#fff;font:inherit;font-weight:700;cursor:pointer}'
+      + '#rh-auth-gate .err{color:#b00020;min-height:1.4em;margin-top:8px}#rh-auth-gate .note{font-size:.85em;line-height:1.8;color:#445;margin-top:14px}'
+      + '#rh-auth-gate a{color:#14285a}';
+    document.head.appendChild(st);
+    var first = !cred();
+    var d = document.createElement('div'); d.id = 'rh-auth-gate';
+    d.innerHTML = '<div class="card" role="dialog" aria-modal="true" aria-label="تسجيل الدخول">'
+      + '<h2>🔐 النخبة — مطابقة وتحليل</h2>'
+      + '<div>' + (first
+        ? 'أول مرة على هذا المتصفح: أنشئ اسم مستخدم وكلمة سر خاصة بك. هتتخزن بصمة مشفرة منها في هذا المتصفح فقط، ومش هتتبعت لأي مكان. كل جهاز أو متصفح جديد هيطلب إنشاءها من جديد.'
+        : 'سجّل الدخول باسم المستخدم وكلمة السر اللي أنشأتها على هذا المتصفح.') + '</div>'
+      + '<label for="rh-auth-user">اسم المستخدم</label><input id="rh-auth-user" autocomplete="username" dir="auto">'
+      + '<label for="rh-auth-pass">كلمة السر</label><input id="rh-auth-pass" type="password" autocomplete="' + (first ? 'new-password' : 'current-password') + '">'
+      + (first ? '<label for="rh-auth-pass2">تأكيد كلمة السر</label><input id="rh-auth-pass2" type="password" autocomplete="new-password">' : '')
+      + '<button type="button" class="go" id="rh-auth-go">' + (first ? 'إنشاء القفل والدخول' : 'دخول') + '</button>'
+      + '<div class="err" id="rh-auth-err" role="alert"></div>'
+      + (first ? '' : '<div class="note"><a href="#" id="rh-auth-reset">نسيت كلمة السر؟ إعادة تعيين قفل هذا المتصفح</a> (البيانات المحمّلة مش هتتمسح، لكن أي حد معاه الجهاز يقدر يعمل كده، فخلي قفل الجهاز نفسه قوي).</div>')
+      + '<div class="note">' + PRIVACY + '</div></div>';
+    document.body.appendChild(d);
+    var user = d.querySelector('#rh-auth-user'), pass = d.querySelector('#rh-auth-pass'),
+        pass2 = d.querySelector('#rh-auth-pass2'), err = d.querySelector('#rh-auth-err');
+    function submit() {
+      err.textContent = '';
+      if (!subtle()) { err.textContent = 'المتصفح ده مش بيدعم التشفير المطلوب (لازم اتصال HTTPS).'; return; }
+      if (first) {
+        if (!user.value.trim()) { err.textContent = 'اكتب اسم مستخدم.'; return; }
+        if (pass.value.length < 8) { err.textContent = 'كلمة السر لازم تكون 8 حروف أو أكتر.'; return; }
+        if (pass.value !== pass2.value) { err.textContent = 'كلمتا السر مش متطابقتين.'; return; }
+        makeCred(user.value, pass.value).then(function (c) {
+          lsSet(CRED_KEY, JSON.stringify(c)); ssSet(SESS_KEY, c.user); loadApp();
+        });
+      } else {
+        verifyCred(cred(), user.value, pass.value).then(function (ok) {
+          if (ok) { ssSet(SESS_KEY, cred().user); loadApp(); }
+          else { err.textContent = 'اسم المستخدم أو كلمة السر غلط.'; pass.value = ''; pass.focus(); }
+        });
+      }
+    }
+    d.querySelector('#rh-auth-go').onclick = submit;
+    d.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
+    var reset = d.querySelector('#rh-auth-reset');
+    if (reset) reset.onclick = function (e) {
+      e.preventDefault();
+      if (confirm('إعادة تعيين قفل هذا المتصفح؟ هتنشئ اسم مستخدم وكلمة سر جداد. البيانات المحمّلة والإعدادات مش هتتمسح.')) {
+        lsSet(CRED_KEY, null); ssSet(SESS_KEY, null); location.reload();
+      }
+    };
+    user.focus();
+  }
+
+  /* Settings card: change username/password + privacy/migration plan */
+  function settingsCard() {
+    if (document.getElementById('rh-auth-settings')) return;
+    var host = document.querySelector('main'); if (!host || !/الإعدادات|Settings/.test(host.textContent.slice(0, 4000))) return;
+    var c = cred(); if (!c) return;
+    var card = document.createElement('section'); card.id = 'rh-auth-settings';
+    card.style.cssText = 'background:#fff;border:1px solid #d7deee;border-radius:12px;padding:16px;margin:14px 0;line-height:1.9;color:#14285a';
+    card.innerHTML = '<h3 style="margin:0 0 8px">🔐 قفل الدخول والخصوصية</h3>'
+      + '<div>اسم المستخدم الحالي على هذا المتصفح: <b></b>. كلمة السر متخزنة كبصمة مشفرة (PBKDF2) في هذا المتصفح فقط، ومش موجودة في الكود ولا بتتبعت لأي مكان. القفل بيقفل تلقائيًا بعد 30 دقيقة بدون استخدام، وزر «قفل / خروج» فوق.</div>'
+      + '<div style="display:grid;gap:8px;max-width:430px;margin-top:10px">'
+      + '<input id="rh-ch-cur" type="password" placeholder="كلمة السر الحالية" autocomplete="current-password">'
+      + '<input id="rh-ch-user" placeholder="اسم مستخدم جديد (اختياري)" autocomplete="username">'
+      + '<input id="rh-ch-pass" type="password" placeholder="كلمة سر جديدة (8 حروف أو أكتر)" autocomplete="new-password">'
+      + '<button type="button" id="rh-ch-go" style="padding:10px;border:0;border-radius:8px;background:#14285a;color:#fff;font:inherit;font-weight:700;cursor:pointer">تغيير اسم المستخدم / كلمة السر</button>'
+      + '<div id="rh-ch-err" style="color:#b00020"></div></div>'
+      + '<h4>الكود مش مخفي على GitHub Pages — إزاي يبقى خاص فعلًا؟</h4>'
+      + '<div>' + PRIVACY + '</div>'
+      + '<ol style="margin:8px 0;padding-inline-start:22px">'
+      + '<li><b>Cloudflare Access (الأسهل):</b> دومين خاص + Cloudflare Pages/Workers لنفس الملفات + Access policy بإيميلك أو Google، فمحدش يوصل للملفات أصلًا من غير تسجيل دخول عند Cloudflare. الخطة المجانية تكفي عادة.</li>'
+      + '<li><b>مستودع خاص + استضافة بتحقق:</b> نقل الكود لمستودع GitHub خاص ونشره على Cloudflare Pages أو Netlify أو Vercel مع حماية وصول، وإيقاف GitHub Pages العامة.</li>'
+      + '<li><b>خادم خاص (VPS):</b> استضافة الملفات خلف Nginx/Apache باسم مستخدم وكلمة سر من جهة الخادم أو VPN.</li></ol>'
+      + '<div>قبل أي نقل: نسخة احتياطية كاملة، تجربة على رابط خاص، التأكد إن بيانات المتصفح والمفاتيح مش هتتنقل لوحدها (كل نطاق جديد = إعداد من جديد)، وبعدها إيقاف الرابط العام. النقل مش هيتم من غير موافقتك.</div>';
+    card.querySelector('b').textContent = c.user;
+    host.appendChild(card);
+    card.querySelector('#rh-ch-go').onclick = function () {
+      var cur = card.querySelector('#rh-ch-cur').value, nu = card.querySelector('#rh-ch-user').value.trim(),
+          np = card.querySelector('#rh-ch-pass').value, err = card.querySelector('#rh-ch-err');
+      err.textContent = '';
+      verifyCred(cred(), cred().user, cur).then(function (ok) {
+        if (!ok) { err.textContent = 'كلمة السر الحالية غلط.'; return; }
+        if (np && np.length < 8) { err.textContent = 'كلمة السر الجديدة لازم تكون 8 حروف أو أكتر.'; return; }
+        if (!nu && !np) { err.textContent = 'اكتب اسم مستخدم جديد أو كلمة سر جديدة.'; return; }
+        makeCred(nu || cred().user, np || cur).then(function (nc) {
+          lsSet(CRED_KEY, JSON.stringify(nc)); ssSet(SESS_KEY, nc.user);
+          err.style.color = '#0a7a33'; err.textContent = 'تم التغيير على هذا المتصفح ✔';
+          card.querySelector('b').textContent = nc.user;
+        });
+      });
+    };
+  }
+  function watchSettings() {
+    settingsCard();
+    new MutationObserver(function () { settingsCard(); }).observe(document.body, { childList: true, subtree: true });
+  }
+
+  if (unlocked()) loadApp(); else gate();
+})();
