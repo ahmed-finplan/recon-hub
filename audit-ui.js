@@ -65,6 +65,8 @@
     if (/مصروف|مصاريف|تكلفة|إهلاك|رواتب|أجور|expense|cost|depreciation/i.test(n)) return ['5', 'مصروفات', 'عالية'];
     return null;
   }
+  const IMPLICIT_PARENT = [['12041','1204 عملاء'],['12043','1204 عهد ومقدمات'],['1204','1204 عملاء/عهد'],['1201','1201 نقدية وبنوك'],['1202','1202 بنوك'],['1212','1212 جاري شركاء'],['13','13 أصول ثابتة'],['11','11 أصول'],['2211','2211 موردون'],['215','215 ضريبة مستحقة'],['21','21 التزامات متداولة'],['31','31 رأس المال'],['33','33 جاري شركاء'],['34','34 جاري شركاء'],['41','41 إيرادات'],['51','51 تكلفة'],['52','52 مصروفات تشغيل'],['55','55 مصروفات إدارية'],['56','56 مصروفات'],['1','1 أصول'],['2','2 التزامات'],['3','3 حقوق ملكية'],['4','4 إيرادات'],['5','5 مصروفات'],['6','6 مصروفات']];
+  const implicitParent = code => { const hit = IMPLICIT_PARENT.find(p => String(code).startsWith(p[0]) && String(code).length > p[0].length); return hit ? hit[1] : null; };
   function chartNotes(D, push) {
     const { src, list, hasCoa } = chartAccounts(D), codes = {};
     list.forEach(a => { (codes[a.code] = codes[a.code] || []).push(a); });
@@ -75,7 +77,7 @@
     Object.keys(names).filter(n => new Set(names[n].map(a => a.code)).size > 1).forEach(n =>
       push('دليل الحسابات', 'med', T('اسم حساب مكرر بأكواد مختلفة', 'Duplicate account name'), n + ': ' + names[n].map(a => a.code).join('، '), names[n].reduce((t, a) => t + Math.abs(a.bal), 0),
         T('نفس الاسم على أكثر من كود يلخبط التقارير', 'Same name on several codes'), T('ادمج الحسابات أو ميّز الأسماء بوضوح.', 'Merge or rename clearly.')));
-    const codeSet = new Set(list.map(a => a.code));
+    const codeSet = new Set(list.map(a => a.code)), implicit = [], orphans = [];
     list.forEach(a => {
       const exp = expectedGroup(a.name, a.code), first = String(a.code || '')[0];
       const partnerOk = /جاري\s+(الشريك|الشركاء)/.test(a.name) && (/^1212/.test(a.code) || /^[34]/.test(a.code));
@@ -88,13 +90,24 @@
       }
       if (/^2211/.test(a.code) && /عميل|عملاء/.test(a.name)) push('دليل الحسابات', 'high', T('عميل تحت أكواد الموردين', 'Customer under supplier codes'), a.code + ' - ' + a.name, a.bal, T('2211 مجموعة موردين', '2211 is suppliers'), T('انقله لأكواد العملاء 12041 بقيد تصحيح بالرصيد.', 'Move to customer codes.'));
       if (/^12041/.test(a.code) && /مورد/.test(a.name)) push('دليل الحسابات', 'high', T('مورد تحت أكواد العملاء', 'Supplier under customer codes'), a.code + ' - ' + a.name, a.bal, T('12041 مجموعة عملاء', '12041 is customers'), T('انقله لأكواد الموردين 2211 بقيد تصحيح بالرصيد.', 'Move to supplier codes.'));
-      if (hasCoa && a.code.length >= 4 && ![...codeSet].some(c => c !== a.code && a.code.startsWith(c)))
-        push('دليل الحسابات', 'low', T('حساب بدون حساب أب في الدليل', 'Account without parent in chart'), a.code + ' - ' + a.name, a.bal,
-          T('لا يوجد كود أب أقصر منه في ' + src, 'No shorter parent code'), T('أضف الحساب الأب أو صحح الكود عشان التجميع يبقى سليم.', 'Add parent account or fix code.'));
+      if (hasCoa && a.code.length >= 4 && ![...codeSet].some(c => c !== a.code && a.code.startsWith(c))) {
+        const par = implicitParent(a.code);
+        if (par && /^[1-6]\d+$/.test(a.code)) implicit.push({ a, par }); else orphans.push(a);
+      }
       if (hasCoa && a.moves > 0 && list.some(b => b.code !== a.code && b.code.startsWith(a.code)))
         push('دليل الحسابات', 'med', T('ترحيل على حساب أب له حسابات فرعية', 'Posting to parent account with children'), a.code + ' - ' + a.name, a.bal,
           T('عليه ' + a.moves + ' سطر قيد وله حسابات فرعية تحته', 'Has postings and child accounts'), T('رحّل على الحساب الفرعي المناسب بس.', 'Post to child accounts only.'));
     });
+    if (implicit.length) push('دليل الحسابات', 'low', T('حسابات أبها ضمني من الكود — مش غلطة', 'Accounts with implicit parent from code — not an error'),
+      implicit.length + T(' حساب، مثال: ', ' accounts, e.g. ') + implicit.slice(0, 6).map(x => x.a.code + ' - ' + x.a.name + ' ← أبوه ' + x.par).join('، '),
+      implicit.reduce((t, x) => t + Math.abs(x.a.bal), 0),
+      T('ملف الدليل المحمّل مفيهوش سطر للحساب الأب نفسه، بس بادئة الكود بتقول مجموعته: العميل 12041088 مثلًا تحت 1204 عملاء، والمورد تحت 2211، والنقدية تحت 1201. دي مش غلطة في الحساب ولا في رصيده، والتقارير بتجمعه في مجموعته صح.', 'Parent row missing from chart file, but code prefix gives the group; not an error.'),
+      T('مش مطلوب إجراء. لو عايز الدليل يبقى شجرة كاملة في البرنامج، ضيف سطور الآباء (1204، 2211...) في دفترة، وده شكلي بس.', 'No action needed; adding parent rows is cosmetic.'));
+    if (orphans.length) push('دليل الحسابات', 'med', T('أكواد يتيمة فعلًا بدون مجموعة معروفة', 'Truly orphan codes with no known group'),
+      orphans.length + T(' حساب: ', ' accounts: ') + orphans.slice(0, 8).map(a => a.code + ' - ' + a.name).join('، '),
+      orphans.reduce((t, a) => t + Math.abs(a.bal), 0),
+      T('الكود مش بيبدأ بمجموعة معروفة (1 أصول، 2 التزامات، 3 ملكية، 4 إيراد، 5/6 مصروف) أو شكله غير متسق، فالتجميع ممكن يضيعه.', 'Code has no known group prefix.'),
+      T('صحح الكود في الدليل لمجموعته الصحيحة.', 'Fix the code to its correct group.'));
     const inactive = list.filter(a => !a.moves && Math.abs(a.bal) < 0.005);
     if (hasCoa && inactive.length && (D.L || []).length) push('دليل الحسابات', 'low', T('حسابات بلا حركة ورصيدها صفر', 'Inactive zero accounts'),
       inactive.length + T(' حساب: ', ' accounts: ') + inactive.slice(0, 8).map(a => a.code + ' - ' + a.name).join('، '), 0,
