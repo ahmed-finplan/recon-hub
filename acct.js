@@ -918,16 +918,40 @@
   }
   // ---- Zakat / income tax worksheet (summary-level indirect method; draft)
   function zakatWorksheet(fin, i) {
+    i = i || {};
     const equity = fin.tot.equityBook - (fin.dblPL ? fin.eqCurPL : 0), lt = fin.bs.liabLong.total, fixed = fin.bs.assetsFixed.total;
-    const adjProfit = fin.net + (i.addBack || 0); const profitAdd = Math.max(adjProfit, 0);
-    const additions = equity + lt + (i.provisions || 0) + (i.otherAdd || 0) + profitAdd;
+    const bookProfit = fin.net || 0, adjProfit = bookProfit + (i.addBack || 0); const profitAdd = Math.max(adjProfit, 0);
+    // Internal sources: if equity already includes the current-year profit,
+    // adjust equity only by (adjusted - book) profit, never add the whole
+    // adjusted profit again (Ahmed screenshot: equity 14,592,603.84 +
+    // long-term 246,909.58 + adjusted profit 2,452.17 double-counted).
+    // With a duplicate current-year-profit account (dblPL) that account was
+    // removed above, so the adjusted profit is added back once.
+    const includesProfit = i.equityIncludesProfit !== undefined ? !!i.equityIncludesProfit : !!fin.dblPL;
+    const internal = includesProfit ? equity + adjProfit - (fin.dblPL ? 0 : bookProfit) : equity + adjProfit;
     const deductions = fixed + (i.otherDed || 0) + (i.priorLoss || 0);
-    const raw = additions - deductions; const minBase = profitAdd; const base = Math.max(raw, minBase);
+    // External sources (long-term liabilities + other additions) are capped
+    // at the deducted assets they finance; the base itself is capped at
+    // internal sources. Screenshot: external 246,909.58 capped at deducted
+    // property 48,290.23, base capped at equity 14,592,603.84.
+    const externalRaw = lt + (i.otherAdd || 0);
+    const externalCap = Math.max(fixed + (i.otherDed || 0), 0);
+    const external = Math.min(Math.max(externalRaw, 0), externalCap);
+    const additions = internal + external + (i.provisions || 0);
+    const raw = additions - deductions; const minBase = profitAdd;
+    const internalCap = Math.max(internal, 0);
+    const base = Math.min(Math.max(raw, 0), internalCap);
+    const partnersDebit = Math.max(fin.partners || 0, 0);
+    const blocked = partnersDebit > 100000 && partnersDebit > Math.abs(internal) * 0.05;
     const warn = []; if ((i.priorLoss || 0) > 0) warn.push('خسائر سنوات سابقة مخصومة (' + Math.round(i.priorLoss) + '): الخسائر المتراكمة تظهر عادةً سالبة داخل حقوق الملكية فتنخفض بها الوعاء أصلًا، وخصمها مرة ثانية يكرّرها. وقاعدة هيئة الزكاة لخصم الخسائر المرحّلة غير مؤكدة هنا: تحقق من اللائحة أو المحاسب قبل الاعتماد.');
     if (fin.dblPL) warn.push('حُذف حساب أرباح العام من حقوق الملكية في الوعاء لأن الربح يُضاف مرة منفصلة.');
+    if (includesProfit && !fin.dblPL) warn.push('حقوق الملكية معروضة شاملة ربح السنة، فعُدّلت بفرق الربح المعدل عن الدفتري فقط (' + Math.round(adjProfit - bookProfit) + ') ولم يُضف الربح المعدل كاملًا مرة ثانية. لو حقوق الملكية لا تشمل ربح السنة، ألغِ خيار «شاملة ربح السنة».');
+    if (externalRaw > external + 0.005) warn.push('المصادر الخارجية (' + Math.round(externalRaw) + ') تجاوزت الأصول المحسومة (' + Math.round(externalCap) + ') فحُدّت بها: الالتزامات طويلة الأجل تُضاف بقدر ما تموّل أصولًا محسومة فقط.');
+    if (raw > internalCap + 0.005) warn.push('الوعاء قبل السقف (' + Math.round(raw) + ') تجاوز مصادر الأموال الداخلية (' + Math.round(internalCap) + ') فحُدّ بها.');
+    if (partnersDebit > 0.005) warn.push((blocked ? 'مانع اعتماد: ' : 'تنبيه: ') + 'رصيد مدين في جاري الشركاء قدره ' + Math.round(partnersDebit) + '. لو كان رأس مال غير مسدد أو مسحوبات، فحقوق الملكية والوعاء مضخّمة بهذا المبلغ. لا تعتمد الوعاء ولا الزكاة قبل حسم طبيعة هذا الرصيد مع الشركاء والمحاسب.');
     const days = i.days || 354; const rate = 0.025 * days / 354; const saudi = (i.saudiPct === undefined ? 100 : i.saudiPct) / 100;
     const zakat = base * rate * saudi; const cit = Math.max(adjProfit, 0) * 0.20 * (1 - saudi);
-    return { warn, equity, lt, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, days, rate, saudi, zakat, cit, total: zakat + cit };
+    return { warn, equity, equityAdj: internal, internal, internalCap, includesProfit, bookProfit, lt, externalRaw, external, externalCap, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, partnersDebit, blocked, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
   const api = { taxDeclarationCalc, taxDeclarationYearCalc, vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
