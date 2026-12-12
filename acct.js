@@ -541,7 +541,7 @@
       const dm = date.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
       if (dm) { let d = +dm[1], m = +dm[2]; if (m > 12 && d <= 12) { const t = d; d = m; m = t; } date = (m >= 1 && m <= 12 && d >= 1 && d <= 31) ? dm[3] + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') : ''; }
       else if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = '';
-      return Object.assign({}, l, { date, code, acct, src: String(l.src || l.source || ''), ds: String(l.ds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
+      return Object.assign({}, l, { date, code, acct, src: String(l.src || l.source || ''), eid: String(l.eid || l.entity_id || ''), ds: String(l.ds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
     };
     const isRev = l => /^4/.test(l.code);
     // VAT accounts: Daftra 215001 output / 215002 input, generic 215/2150, 2212, or a VAT-named
@@ -568,13 +568,18 @@
     const sum = (arr, f) => arr.reduce((a, l) => a + f(l), 0);
     // identical lines (same source, entry no, date, account, amounts) listed twice
     const seen = {}, dupLines = []; let all = [];
-    lines.map(norm).forEach(l => { const k = [l.src, l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.ds, l.date, l.code, Math.round(l.dr * 100), Math.round(l.cr * 100)].join('|'); if (seen[k]) { dupLines.push(l); if (opt.dedupe !== false) return; } seen[k] = 1; all.push(l); });
-    // Group into entries. Entry numbers repeat across source types and years in
+    lines.map(norm).forEach(l => { const k = [l.src, l.eid ? 'e' + l.eid : l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.ds, l.date, l.code, l.acct, l.ds, Math.round(l.dr * 100), Math.round(l.cr * 100)].join('|'); if (seen[k]) { dupLines.push(l); if (opt.dedupe !== false) return; } seen[k] = 1; all.push(l); });
+    // Group into entries by source entity id when the pull carries it
+    // (رقم المصدر): Daftra journal numbers repeat, and grouping by number+date
+    // merged a return with a same-number sale/settlement, absorbing its VAT
+    // credit/debit into clearing so quarters stayed at Ahmed's red diffs
+    // (-65,901.04 / 28,736.63 / 9,573.95) after every classification fix.
+    // Entry numbers repeat across source types and years in
     // Daftra, so the key is source + date + number, never the number alone:
     // grouping by number alone merges a sale with a later settlement and the
     // settlement debit cancels the period's output VAT (Ahmed's screenshot:
     // sales 1,601,735 with VAT 193.46, input VAT negative).
-    const ent = {}; all.forEach((l, i) => { const k = l.no !== '' && l.no !== null && l.no !== undefined ? [l.src, l.date, 'n' + l.no].join('|') : l.ds ? l.date + '|d' + l.ds : 'x' + i; (ent[k] || (ent[k] = { key: k, lines: [], date: l.date, no: l.no })).lines.push(l); });
+    const ent = {}; all.forEach((l, i) => { const k = l.eid ? [l.src, 'e' + l.eid].join('|') : l.no !== '' && l.no !== null && l.no !== undefined ? [l.src, l.date, 'n' + l.no].join('|') : l.ds ? l.date + '|d' + l.ds : 'x' + i; (ent[k] || (ent[k] = { key: k, lines: [], date: l.date, no: l.no })).lines.push(l); });
     const entries = Object.values(ent);
     entries.forEach(e => {
       const L = e.lines; e.date = L.map(l => l.date).sort()[0];
@@ -625,10 +630,10 @@
       const cashCr0 = sum(L.filter(l => (isCashL(l) || /جاري|شريك|partner/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.cr);
       const cashDr0 = sum(L.filter(l => (isCashL(l) || /جاري|شريك|partner/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.dr);
       const settleShape = outDr > 0.005 && inCr > 0.005;
-      const payShape = descSettle && cashCr0 > 0.005 && !retAnyDesc;
-      const refundShape = descSettle && cashDr0 > 0.005 && !retAnyDesc;
-      e.retSales = !settleShape && !payShape && (retSalesDesc || (e.revDr > 0.005 && vatDrSide > 0.005) || (customerCr > 0.005 && vatDrSide > 0.005 && e.revCr < 0.005 && retAnyDesc) || (outDr > 0.005 && inCr < 0.005 && stCr < 0.005 && genCr0 < 0.005 && !(descSettle && !retAnyDesc)));
-      e.retPurch = !settleShape && !refundShape && (retPurchDesc || (e.purchCr > 0.005 && vatCrSide > 0.005) || (supplierDr > 0.005 && vatCrSide > 0.005 && e.purchDr < 0.005) || (inCr > 0.005 && outDr < 0.005 && stDr < 0.005 && genDr0 < 0.005 && !(descSettle && !retAnyDesc)));
+      const payShape = descSettle && cashCr0 > 0.005 && !retAnyDesc && customerCr < 0.005 && e.revDr < 0.005;
+      const refundShape = descSettle && cashDr0 > 0.005 && !retAnyDesc && supplierDr < 0.005 && e.purchCr < 0.005;
+      e.retSales = !settleShape && !payShape && (retSalesDesc || (e.revDr > 0.005 && vatDrSide > 0.005) || (customerCr > 0.005 && vatDrSide > 0.005 && e.revCr < 0.005 && retAnyDesc) || (outDr > 0.005 && inCr < 0.005 && stCr < 0.005 && genCr0 < 0.005 && !payShape));
+      e.retPurch = !settleShape && !refundShape && (retPurchDesc || (e.purchCr > 0.005 && vatCrSide > 0.005) || (supplierDr > 0.005 && vatCrSide > 0.005 && e.purchDr < 0.005) || (inCr > 0.005 && outDr < 0.005 && stDr < 0.005 && genDr0 < 0.005 && !refundShape));
       // Opening/closing entries are not period sales/purchases/VAT. Classify by
       // substance: opening narration, or a P&L-zeroing entry against equity.
       // A mid-year entry merely NAMED إقفال against inventory stays operating.
@@ -675,6 +680,7 @@
         // In a clearing entry a generic line is the intermediary: never let it
         // cancel the settlement net.
         const genDr = sum(genL, l => l.dr);
+        const otherDr = sum(L.filter(l => !isVat(l) && !isSettleAcct(l)), l => l.dr), otherCr = sum(L.filter(l => !isVat(l) && !isSettleAcct(l)), l => l.cr);
         const supplier = L.some(l => /^2211/.test(l.code) || /مورد|supplier|payable/i.test(l.acct || ''));
         const supplierCr = sum(L.filter(l => (/^2211/.test(l.code) || /مورد|supplier/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.cr);
         const customerDr = sum(L.filter(l => (/^1204/.test(l.code) || /عميل|عملاء|customer|receivable/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.dr);
@@ -685,8 +691,8 @@
           // settlement understated input VAT and inflated the net due.
           // Returns first: generic credit in a purchase return reduces input,
           // generic debit in a sales return reduces output — never payment.
-          if (l.cr > 0.005) { if (e.retPurch || retAnyDesc) { e.inn -= l.cr; e.inLines.push(l); e.retInVat += l.cr; e.retInLines.push(l); if (!e.retPurch) e.retPurch = true; } else if (e.revCr > 0.005 || customerDr > 0.005 || salesDesc) { e.out += l.cr; e.outLines.push(l); } else if (e.purchCr > 0.005 || supplierDr > 0.005) { e.inn -= l.cr; e.inLines.push(l); e.retInVat += l.cr; e.retInLines.push(l); } else if (!blockKind) { e.pay -= l.cr; e.settleNet -= l.cr; if (!e.kind) e.kind = 'payment'; } }
-          if (l.dr > 0.005) { if (e.retSales || retAnyDesc) { e.out -= l.dr; e.outLines.push(l); e.retOutVat += l.dr; e.retOutLines.push(l); if (!e.retSales) e.retSales = true; } else if (finePattern) { if (!blockKind) { e.pay += l.dr; e.settleNet += l.dr; e.kind = 'payment'; } } else if (e.purchDr > 0.005 || supplierCr > 0.005 || purchDesc) { e.inn += l.dr; e.inLines.push(l); } else if (e.revDr > 0.005 || customerCr > 0.005) { e.out -= l.dr; e.outLines.push(l); e.retOutVat += l.dr; e.retOutLines.push(l); } else if (!blockKind) { e.pay += l.dr; e.settleNet += l.dr; e.kind = 'payment'; } }
+          if (l.cr > 0.005) { if (e.retPurch || retAnyDesc) { e.inn -= l.cr; e.inLines.push(l); e.retInVat += l.cr; e.retInLines.push(l); if (!e.retPurch) e.retPurch = true; } else if (e.revCr > 0.005 || customerDr > 0.005 || salesDesc || (otherDr > 0.005 && !descSettle)) { e.out += l.cr; e.outLines.push(l); } else if (e.purchCr > 0.005 || supplierDr > 0.005) { e.inn -= l.cr; e.inLines.push(l); e.retInVat += l.cr; e.retInLines.push(l); } else if (!blockKind) { e.pay -= l.cr; e.settleNet -= l.cr; if (!e.kind) e.kind = 'payment'; } }
+          if (l.dr > 0.005) { if (e.retSales || retAnyDesc) { e.out -= l.dr; e.outLines.push(l); e.retOutVat += l.dr; e.retOutLines.push(l); if (!e.retSales) e.retSales = true; } else if (finePattern) { if (!blockKind) { e.pay += l.dr; e.settleNet += l.dr; e.kind = 'payment'; } } else if (e.purchDr > 0.005 || supplierCr > 0.005 || purchDesc || (otherDr > 0.005 && otherCr > 0.005 && !descSettle)) { e.inn += l.dr; e.inLines.push(l); } else if (e.revDr > 0.005 || customerCr > 0.005) { e.out -= l.dr; e.outLines.push(l); e.retOutVat += l.dr; e.retOutLines.push(l); } else if (!blockKind) { e.pay += l.dr; e.settleNet += l.dr; e.kind = 'payment'; } }
         });
         // Settlement intermediary lines outside a clearing entry: credit beside
         // revenue is really output, debit beside a purchase base is really
@@ -701,8 +707,8 @@
           else if (e.retSales && stDr > 0.005) { e.out -= stDr; e.outLines.push(...stL.filter(l => l.dr > 0.005)); e.retOutVat += stDr; e.retOutLines.push(...stL.filter(l => l.dr > 0.005)); }
           else if (stCr > 0.005 && retAnyDesc) { e.inn -= stCr; e.inLines.push(...stL.filter(l => l.cr > 0.005)); e.retInVat += stCr; e.retInLines.push(...stL.filter(l => l.cr > 0.005)); e.retPurch = true; }
           else if (stDr > 0.005 && retAnyDesc) { e.out -= stDr; e.outLines.push(...stL.filter(l => l.dr > 0.005)); e.retOutVat += stDr; e.retOutLines.push(...stL.filter(l => l.dr > 0.005)); e.retSales = true; }
-          else if (stCr > 0.005 && (e.revCr > 0.005 || salesDesc)) { e.out += stCr; e.outLines.push(...stL.filter(l => l.cr > 0.005)); }
-          else if (stDr > 0.005 && (e.purchDr > 0.005 || purchDesc) && !descSettle) { e.inn += stDr; e.inLines.push(...stL.filter(l => l.dr > 0.005)); }
+          else if (stCr > 0.005 && (e.revCr > 0.005 || salesDesc || (otherDr > 0.005 && !descSettle))) { e.out += stCr; e.outLines.push(...stL.filter(l => l.cr > 0.005)); }
+          else if (stDr > 0.005 && (e.purchDr > 0.005 || purchDesc || (otherDr > 0.005 && otherCr > 0.005)) && !descSettle) { e.inn += stDr; e.inLines.push(...stL.filter(l => l.dr > 0.005)); }
           else if (blockKind) { /* closing/depreciation/fee/income-tax: not VAT evidence */ }
           else if (stDr - stCr > 0.005) { e.pay += stDr - stCr; e.settleNet += stDr - stCr; e.kind = 'payment'; }
           else if (stCr - stDr > 0.005) { e.settleNet += stCr - stDr; e.kind = 'settlement'; }
