@@ -172,7 +172,7 @@
   }
   new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(enhance, 150); }).observe(view, { childList: true, subtree: true });
   setTimeout(enhance, 500);
-  (function () { let t0 = null; window.addEventListener('beforeprint', () => { t0 = document.title; document.title = 'تقرير'; }); window.addEventListener('afterprint', () => { if (t0 !== null) document.title = t0; t0 = null; }); })();
+  (function () { let t0 = null; window.addEventListener('beforeprint', () => { t0 = document.title; const pt=document.getElementById('page-title'); document.title = (pt && pt.textContent.trim()) || 'تقرير'; }); window.addEventListener('afterprint', () => { if (t0 !== null) document.title = t0; t0 = null; }); })();
   // save an xlsx with neutral file properties (the library writes its own name into docProps/app.xml)
   // native Excel charts injected into the saved workbook (free, no extra library): charts read their ranges from the sheet, so they stay linked
   function __xlcharts(z, sheetPath, charts) {
