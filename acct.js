@@ -828,6 +828,10 @@
       mine = rows.filter(r => keep.has(d10(r['من تاريخ']) + '|' + d10(r['إلى تاريخ'])));
     }
     if (!mine.length) return null;
+    return declSum(mine, from, to);
+  }
+  function declSum(mine, from, to, extra) {
+    const d10 = r => String(r || '').slice(0, 10);
     const sum = (sec, k) => mine.filter(r => r['القسم'] === sec).reduce((a, r) => a + (+r[k] || 0), 0);
     const netRows = mine.filter(r => r['القسم'] === 'net');
     const nPeriods = new Set(mine.map(r => d10(r['من تاريخ']) + '|' + d10(r['إلى تاريخ']))).size;
@@ -839,10 +843,30 @@
     let roundingAdj = 0;
     if (netTax !== null) { const diff = Math.round((netTax - (outVat - inVat + otherVat)) * 100) / 100;
       if (diff && Math.abs(diff) <= 0.05) { otherVat = Math.round((otherVat + diff) * 100) / 100; roundingAdj = diff; } }
-    return { rows: mine, salesBase: sum('sales', 'المبلغ'), salesAdj: sum('sales', 'التعديلات'), outVat,
+    return Object.assign({ rows: mine, salesBase: sum('sales', 'المبلغ'), salesAdj: sum('sales', 'التعديلات'), outVat,
       purchBase: sum('purchases', 'المبلغ'), purchAdj: sum('purchases', 'التعديلات'), inVat,
       otherBase: sum('others', 'المبلغ'), otherAdj: sum('others', 'التعديلات'), otherVat, roundingAdj,
-      netTax, from, to };
+      netTax, from, to }, extra || {});
+  }
+  // Year total (Ahmed: كل ربع تمام، الإجمالي بيظهر رقم كبير): sum ONLY the
+  // pulled Daftra quarters of the selected year. No-period / full-year views
+  // must never fall back to all journals of all years. Quarters not pulled
+  // are reported missing, and from/to show the period actually covered.
+  function taxDeclarationYearCalc(rows, year) {
+    const y = String(year || '').slice(0, 4); if (!/^\d{4}$/.test(y) || !rows || !rows.length) return null;
+    const d10 = r => String(r || '').slice(0, 10);
+    const qPeriod = q => [y + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', new Date(Date.UTC(+y, q * 3, 0)).toISOString().slice(0, 10)];
+    const quarters = [], missing = [], seen = {}, mine = [];
+    [1, 2, 3, 4].forEach(q => {
+      const [a, b] = qPeriod(q);
+      const qr = rows.filter(r => d10(r['من تاريخ']) === a && d10(r['إلى تاريخ']) === b);
+      if (!qr.length) { missing.push(q); return; }
+      quarters.push(q);
+      qr.forEach(r => { const k = [a, b, r['القسم'], r['معرف الضريبة'] || '', r['اسم الضريبة'] || '', r['النسبة'] || '', r['المبلغ'], r['التعديلات'], r['الضريبة']].join('|'); if (!seen[k]) { seen[k] = 1; mine.push(r); } });
+    });
+    if (!quarters.length) return null;
+    const from = qPeriod(quarters[0])[0], to = qPeriod(quarters[quarters.length - 1])[1];
+    return declSum(mine, from, to, { year: y, quarters, missing, yearTotal: true, complete: !missing.length });
   }
   // ---- Zakat / income tax worksheet (summary-level indirect method; draft)
   function zakatWorksheet(fin, i) {
@@ -858,6 +882,6 @@
     return { warn, equity, lt, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { taxDeclarationCalc, vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
+  const api = { taxDeclarationCalc, taxDeclarationYearCalc, vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);
