@@ -539,7 +539,14 @@
     const MENU = window.EXT && EXT.menu; const VIS = MENU ? MENU.map(m => [m[0], I18N.en() ? m[2] : m[1]]) : TABS;
     const cur = S.tab === 'full' && window.__FULLV ? 'full:' + window.__FULLV.v : S.tab === 'acct' && window.__ACCT ? 'acct:' + window.__ACCT.sub : S.tab;
     const hasSub = VIS.some(t => t[0] === cur);
-    $('tabs').innerHTML = VIS.map(t => t[0] === '#' ? '<span class="mgrp">' + t[1] + '</span>' : '<button data-t="' + t[0] + '" class="' + ((hasSub ? cur : S.tab) === t[0] ? 'on' : '') + '">' + t[1] + '</button>').join('');
+    $('tabs').innerHTML = VIS.map(t => t[0] === '#' ? '<span class="mgrp">' + t[1] + '</span>' : '<button data-t="' + t[0] + '" class="' + ((hasSub ? cur : S.tab) === t[0] ? 'on' : '') + '"' + ((hasSub ? cur : S.tab) === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>').join('');
+    // Current page name in the header + browser tab (Ahmed: page name never
+    // showed, only the fixed tool name). Acct sub-pages (tax/zakat, balance
+    // sheet...) are not main-menu items, so label them from their sub key.
+    const ACCT_SUB = { overview: 'المحاسبة والتقارير — الرئيسية والملفات', steps: 'خطوات Power Query', tb: 'تحليل ميزان المراجعة', cls: 'الميزانية وقائمة الدخل المصنفة', bs: 'الميزانية', is: 'قائمة الدخل', bva: 'الموازنة مقابل الفعلي', ratios: 'النسب والتحليل', dep: 'الإهلاك', notes: 'الإيضاحات', cust: 'العملاء', sup: 'الموردون', cc: 'تقرير مركز التكلفة', proj: 'ربحية المشاريع', sales: 'المبيعات', pay: 'مدفوعات العملاء والمشاريع', tax: 'الضريبة والزكاة', exp: 'تصدير Excel / PDF' };
+    const pageLbl = (S.tab === 'acct' && window.__ACCT && ACCT_SUB[window.__ACCT.sub]) || (VIS.find(t => t[0] === cur) || VIS.find(t => t[0] === S.tab) || TABS.find(t => t[0] === S.tab) || ['', 'مطابقة وتحليل'])[1];
+    const pt = $('page-title'); if (pt) pt.textContent = pageLbl;
+    document.title = pageLbl + ' - Recon Hub';
     document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; render(); window.scrollTo(0,0); });
     const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab] || (window.EXT && EXT.views[S.tab]);
     document.body.classList.remove('rh-report-print-hold');

@@ -171,3 +171,5 @@ table.audit-tbl th:first-child,table.audit-tbl td:first-child{position:sticky;in
 table.audit-tbl thead th:first-child{background:#14285a;z-index:3}
 @media(max-width:700px){table.audit-tbl{min-width:900px}table.audit-tbl th:last-child,table.audit-tbl td:last-child{min-width:240px}}
 @media print{table.audit-tbl{min-width:0}table.audit-tbl th:first-child,table.audit-tbl td:first-child{position:static;box-shadow:none}}
+
+.page-title{font-size:20px;font-weight:800;color:#fff;margin:4px 0 2px}.page-title:empty{display:none}
