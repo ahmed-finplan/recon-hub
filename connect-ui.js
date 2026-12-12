@@ -112,7 +112,7 @@
       const a = y + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01';
       const b = new Date(Date.UTC(+y, q * 3, 0)).toISOString().slice(0, 10);
       if (a > today) continue;
-      const r = await gf(base + '/reports/tax_declaration?date_from=' + a + '&date_to=' + b + '&currency=-1', hdr);
+      const r = await gf(base + '/reports/tax_declaration?date_from=' + a + '&date_to=' + b + '&invoice_type=accrual&currency=-1', hdr);
       if (!r.ok) { log('Tax declaration ' + y + ' Q' + q + ': HTTP ' + r.status + (r.status === 403 ? T(' (يحتاج صلاحية عرض كل تقارير الضرائب)', ' (needs View all tax reports permission)') : '')); continue; }
       const j = await r.json(), d = j.data || j;
       const push = (sec, rows, baseK, vatK) => (rows || []).forEach(x => out.push({ 'من تاريخ': a, 'إلى تاريخ': b, 'الربع': q, 'القسم': sec, 'معرف الضريبة': x.tax_id, 'اسم الضريبة': x.tax_name || x.label || '', 'النسبة': x.tax_rate, 'المبلغ': +x[baseK] || 0, 'التعديلات': +x.edits || 0, 'الضريبة': +x[vatK] || 0, 'المصدر': 'تقرير الإقرار الضريبي من دفترة /reports/tax_declaration' }));
