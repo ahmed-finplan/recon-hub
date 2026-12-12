@@ -790,6 +790,20 @@
     const due = B[6].vat - B[12].vat; const corr = o.corrections || 0, credit = o.credit || 0;
     return { boxes: B, b13: due, b14: corr, b15: credit, b16: due + corr - credit };
   }
+  // Daftra Tax Declaration report (/reports/tax_declaration): rows pulled per
+  // quarter with Arabic headers. Exact-period match only, so 1/1-31/3 uses
+  // Daftra's own Q1 figures, never a full-year or neighbouring quarter.
+  function taxDeclarationCalc(rows, from, to) {
+    if (!from || !to || !rows || !rows.length) return null;
+    const mine = rows.filter(r => String(r['من تاريخ'] || '').slice(0, 10) === from && String(r['إلى تاريخ'] || '').slice(0, 10) === to);
+    if (!mine.length) return null;
+    const sum = (sec, k) => mine.filter(r => r['القسم'] === sec).reduce((a, r) => a + (+r[k] || 0), 0);
+    const netRow = mine.find(r => r['القسم'] === 'net');
+    return { rows: mine, salesBase: sum('sales', 'المبلغ'), salesAdj: sum('sales', 'التعديلات'), outVat: sum('sales', 'الضريبة'),
+      purchBase: sum('purchases', 'المبلغ'), purchAdj: sum('purchases', 'التعديلات'), inVat: sum('purchases', 'الضريبة'),
+      otherBase: sum('others', 'المبلغ'), otherVat: sum('others', 'الضريبة'),
+      netTax: netRow ? +netRow['الضريبة'] || 0 : null, from, to };
+  }
   // ---- Zakat / income tax worksheet (summary-level indirect method; draft)
   function zakatWorksheet(fin, i) {
     const equity = fin.tot.equityBook - (fin.dblPL ? fin.eqCurPL : 0), lt = fin.bs.liabLong.total, fixed = fin.bs.assetsFixed.total;
@@ -804,6 +818,6 @@
     return { warn, equity, lt, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
+  const api = { taxDeclarationCalc, vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);

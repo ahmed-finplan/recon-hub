@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const H = () => window.__H, esc = s => H().esc(s), en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
-  const ST = { diag: [], maps: { acc: {}, tre: {} }, prog: 'daftra', sub: '', host: 'daftra.com', base: '', user: '', org: '', header: 'Authorization', paths: '', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, jrep: 1, journals: 0, isr: 1, bsr: 1, products: 1, stores: 1, stock: 1, staff: 1, purchase_orders: 1, expenses: 1, incomes: 1, accstmt: 1, clistmt: 1, supstmt: 1, cashflow: 1, costcenters: 1, contracts: 1, employees: 1, payroll: 1, assets: 1, tax: 1 }, log: [], busy: false, cors: false, tbYears: [2024, 2025, new Date().getFullYear()] };
+  const ST = { diag: [], maps: { acc: {}, tre: {} }, prog: 'daftra', sub: '', host: 'daftra.com', base: '', user: '', org: '', header: 'Authorization', paths: '', sel: { tb: 1, coa: 1, clients: 1, suppliers: 1, invoices: 1, payments: 1, treasuries: 1, jrep: 1, journals: 0, isr: 1, bsr: 1, products: 1, stores: 1, stock: 1, staff: 1, purchase_orders: 1, expenses: 1, incomes: 1, accstmt: 1, clistmt: 1, supstmt: 1, cashflow: 1, costcenters: 1, contracts: 1, employees: 1, payroll: 1, assets: 1, tax: 1, taxrep: 1, exprep: 1 }, log: [], busy: false, cors: false, tbYears: [2024, 2025, new Date().getFullYear()] };
   const DAFTRA = [
     { id: 'tb', ar: 'ميزان المراجعة (الأهم)', en: 'Trial balance (most important)', path: '/reports/trial_balance_nets', special: 'tb' },
     { id: 'coa', ar: 'دليل الحسابات', en: 'Chart of accounts', path: '/journal_accounts.json', paged: 'limit' },
@@ -30,7 +30,9 @@
     { id: 'employees', ar: 'الموظفين', en: 'Employees', path: '/staff.json', paged: 'limit' },
     { id: 'payroll', ar: 'الرواتب (غير متاح في API دفترة المعروف)', en: 'Payroll (no known Daftra API)', special: 'unavailable' },
     { id: 'assets', ar: 'الأصول الثابتة (محاولة)', en: 'Fixed assets (attempt)', path: '/fixed_assets.json', paged: 'limit' },
-    { id: 'tax', ar: 'الضرائب / VAT (محاولة + من الفواتير)', en: 'Tax / VAT (attempt + from invoices)', path: '/taxes.json', paged: 'limit' },
+    { id: 'tax', ar: 'قائمة الضرائب المعرفة', en: 'Configured taxes list', path: '/taxes.json', paged: 'limit' },
+    { id: 'taxrep', ar: 'تقرير الإقرار الضريبي من دفترة (مبيعات/مشتريات/أخرى لكل ربع، المصدر الأساسي للضرايب)', en: 'Daftra Tax Declaration report (sales/purchases/others per quarter, primary tax source)', path: '/reports/tax_declaration', special: 'taxrep' },
+    { id: 'exprep', ar: 'تقرير المصروفات التفصيلي من دفترة (لكل سنة)', en: 'Daftra detailed expenses report (per year)', path: '/reports/expenses_details', special: 'exprep' },
     { id: 'staff', ar: 'الموظفين (أسماء وآخر دخول، لتقرير نشاط الموظفين)', en: 'Staff (names and last login, for the activity report)', path: '/staff.json', paged: 'limit' }
   ];
   const ccOf = o => { if (!o || typeof o !== 'object') return ''; for (const k in o) if (/cost_?cent|project|مشروع/i.test(k) && o[k] !== null && o[k] !== '' && typeof o[k] !== 'object') return o[k]; for (const k in o) if (/cost_?cent/i.test(k) && o[k] && typeof o[k] === 'object') return o[k].name || o[k].code || o[k].id || ''; return ''; };
@@ -104,8 +106,37 @@
     return out;
   }
   window.__CONNSET = (sub, host, key, cfg) => { ST.sub = sub || ''; if (host) ST.host = host; ST._key = key || ''; if (cfg) { ST.prog = cfg.prog || 'daftra'; ST.base = cfg.base || ''; ST.user = cfg.user || ''; ST.org = cfg.org || ''; ST.header = cfg.header || 'Authorization'; ST.paths = cfg.paths || ''; } };
+  async function pullTaxRep(base, hdr, gf, years) {
+    const today = new Date().toISOString().slice(0, 10), out = [];
+    for (const y of years) for (let q = 1; q <= 4; q++) {
+      const a = y + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01';
+      const b = new Date(Date.UTC(+y, q * 3, 0)).toISOString().slice(0, 10);
+      if (a > today) continue;
+      const r = await gf(base + '/reports/tax_declaration?date_from=' + a + '&date_to=' + b + '&currency=-1', hdr);
+      if (!r.ok) { log('Tax declaration ' + y + ' Q' + q + ': HTTP ' + r.status + (r.status === 403 ? T(' (يحتاج صلاحية عرض كل تقارير الضرائب)', ' (needs View all tax reports permission)') : '')); continue; }
+      const j = await r.json(), d = j.data || j;
+      const push = (sec, rows, baseK, vatK) => (rows || []).forEach(x => out.push({ 'من تاريخ': a, 'إلى تاريخ': b, 'الربع': q, 'القسم': sec, 'معرف الضريبة': x.tax_id, 'اسم الضريبة': x.tax_name || x.label || '', 'النسبة': x.tax_rate, 'المبلغ': +x[baseK] || 0, 'التعديلات': +x.edits || 0, 'الضريبة': +x[vatK] || 0, 'المصدر': 'تقرير الإقرار الضريبي من دفترة /reports/tax_declaration' }));
+      push('sales', d.sales && d.sales.rows, 'sales', 'tax_due');
+      push('purchases', d.purchases && d.purchases.rows, 'purchases', 'payable_tax');
+      push('others', d.others && d.others.rows, 'taxable_amount', 'tax');
+      if (d.totals && d.totals.net_tax !== undefined) out.push({ 'من تاريخ': a, 'إلى تاريخ': b, 'الربع': q, 'القسم': 'net', 'معرف الضريبة': '', 'اسم الضريبة': 'صافي الضريبة من دفترة', 'النسبة': '', 'المبلغ': 0, 'التعديلات': 0, 'الضريبة': +d.totals.net_tax || 0, 'المصدر': 'تقرير الإقرار الضريبي من دفترة /reports/tax_declaration' });
+    }
+    return out;
+  }
+  async function pullExpRep(base, hdr, gf, years) {
+    const today = new Date().toISOString().slice(0, 10), out = [];
+    for (const y of years) {
+      const a = y + '-01-01', b = String(y) === today.slice(0, 4) ? today : y + '-12-31';
+      if (a > today) continue;
+      const r = await gf(base + '/reports/expenses_details?group_by=Category&from_date=' + a + '&to_date=' + b + '&currency=All', hdr);
+      if (!r.ok) { log('Expenses details ' + y + ': HTTP ' + r.status); continue; }
+      const j = await r.json();
+      items(j).forEach(x => out.push(Object.assign({ 'من تاريخ': a, 'إلى تاريخ': b, 'المصدر': 'تقرير المصروفات التفصيلي من دفترة /reports/expenses_details' }, flat(x))));
+    }
+    return out;
+  }
   async function pullTry(base, hdr, gf, t) { const today = new Date().toISOString().slice(0, 10); const r = await gf(base + t.path + '?date_from=2015-01-01&date_to=' + today, hdr); if (!r.ok) { log(t.en + ': HTTP ' + r.status + T(' (المسار غير متاح لهذا الحساب/المفتاح؛ البديل: قيد الافتتاحي من القيود أو ملف ميزان المراجعة)', ' (path unavailable for this account/key; fallback: opening entries from journal or trial-balance file)')); return null; } const j = await r.json(); const its = items(j); return its.length ? its.map(x => flat(x)) : null; }
-  window.__DAF = { pullJrep: (...a) => pullJrep(...a), pullRep: (...a) => pullRep(...a), pullTB: (...a) => pullTB(...a), pullTry: (...a) => pullTry(...a) };
+  window.__DAF = { pullTaxRep: (...a) => pullTaxRep(...a), pullExpRep: (...a) => pullExpRep(...a), pullJrep: (...a) => pullJrep(...a), pullRep: (...a) => pullRep(...a), pullTB: (...a) => pullTB(...a), pullTry: (...a) => pullTry(...a) };
   const cfgNow = () => ({ prog: ST.prog, base: ST.base, user: ST.user, org: ST.org, header: ST.header, paths: ST.paths, key: (document.getElementById('ckey') || {}).value ? document.getElementById('ckey').value.trim() : '' });
   async function testConn() {
     const cfg = cfgNow();
@@ -141,6 +172,7 @@
         if (t.special === 'unavailable') { log('— ' + t.en + ': غير متاح في API هذا البرنامج، ارفع CSV الرواتب.'); mark('daftra', t.id, 'unavailable', 0, 'لا API رواتب معروف في دفترة'); continue; }
         if (t.id === 'journals' && ST.jrepOk) { log(T('قيود اليومية القديمة تم تخطيها لأن تقرير القيود نجح.', 'Old journals pull skipped because the journal report worked.')); continue; }
         if (t.special === 'jrep') { try { const rows = await pullJrep(base, { headers: { apikey: key, Accept: 'application/json' } }, gfetch, sleep, key); if (rows && rows.length) { okAny = true; ST.jrepOk = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-journals.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + rows.length + ' ' + T('سطر', 'lines')); mark('daftra', 'journals', 'ok', rows.length, t.path); } else { mark('daftra', 'journals', 'fail', 0, 'تقرير القيود فارغ/فشل، جرّب الطريقة القديمة'); log(t.en + ': ' + T('فارغ أو فشل، سأستخدم الطريقة القديمة.', 'empty or failed; using the old route.')); } } catch (e) { log(t.en + ': ' + String(e.message || e).slice(0, 120) + T(' (سأستخدم الطريقة القديمة)', ' (falling back to the old route)')); if (/Failed to fetch|NetworkError|net/i.test(String(e.message))) { ST.cors = true; } } continue; }
+        if (t.special === 'taxrep' || t.special === 'exprep') { try { const rows = t.special === 'taxrep' ? await pullTaxRep(base, { headers: { apikey: key, Accept: 'application/json' } }, gfetch, ST.tbYears) : await pullExpRep(base, { headers: { apikey: key, Accept: 'application/json' } }, gfetch, ST.tbYears); if (rows && rows.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-' + t.id + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + rows.length + ' ' + T('سطر', 'lines')); mark('daftra', t.id, 'ok', rows.length, t.path); } else { mark('daftra', t.id, 'unavailable', 0, t.path + ' فارغ/غير متاح'); log(t.en + ': ' + T('فارغ أو غير متاح لهذا المفتاح؛ تقرير الضرايب سيرجع للقيود.', 'empty or unavailable for this key; tax report falls back to journals.')); } } catch (e) { mark('daftra', t.id, 'fail', 0, t.path + ' فشل الطلب'); log(t.en + ': ' + T('فشل الطلب؛ البديل القيود.', 'request failed; fallback journals.')); } continue; }
         if (t.special === 'try') { try { const rows = await pullTry(base, { headers: { apikey: key, Accept: 'application/json' } }, gfetch, t); if (rows && rows.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-' + t.id + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + ': ' + rows.length + ' ' + T('سطر', 'lines')); mark('daftra', t.id, 'ok', rows.length, t.path); } else { mark('daftra', t.id, 'unavailable', 0, t.path + ' لا بيانات/غير متاح لهذا الحساب'); log(t.en + ': ' + T('لا بيانات؛ البديل قيد الافتتاحي/ملف الميزان.', 'no data; fallback opening entries/trial file.')); } } catch (e) { mark('daftra', t.id, 'unavailable', 0, t.path + ' فشل الطلب'); log(t.en + ': ' + T('فشل الطلب؛ البديل قيد الافتتاحي/ملف الميزان.', 'request failed; fallback opening entries/trial file.')); } continue; }
         if (t.special === 'rep') { for (const yr of [null].concat(ST.tbYears)) { try { const rows = await pullRep(base, { headers: { apikey: key, Accept: 'application/json' } }, gfetch, t, yr); if (rows && rows.length) { okAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], 'daftra-' + t.id + (yr ? '-' + yr : '') + '.csv', { type: 'text/csv' })]); log('✓ ' + t.en + (yr ? ' ' + yr : '') + ': ' + rows.length + ' ' + T('سطر', 'lines')); mark('daftra', t.id, 'ok', rows.length, t.path + (yr ? ' ' + yr : '')); } else mark('daftra', t.id, 'unavailable', 0, t.path + (yr ? ' ' + yr : '') + ' فارغ/غير متاح'); } catch (e) { mark('daftra', t.id, 'fail', 0, t.path + ' فشل الطلب'); log(t.en + (yr ? ' ' + yr : '') + ': ' + T('فشل الطلب', 'request failed')); } } continue; }
         if (t.special === 'tb') { let tbAny = false; for (const yr of ST.tbYears.concat([null])) { try { const rows = await pullTB(base, key, yr); if (rows && rows.length) { okAny = true; tbAny = true; await window.__INTAKE.intake([new File([toCsv(rows)], yr ? 'daftra-trial-balance-' + yr + '.csv' : 'daftra-trial-balance.csv', { type: 'text/csv' })]); log('✓ ' + (yr ? T('ميزان مراجعة ', 'Trial balance ') + yr + ' (' + yr + '-01-01 ← ' + yr + '-12-31): ' : t.en + ': ') + rows.length + ' ' + T('حساب (افتتاحي/حركة/ختامي)', 'accounts (opening/movement/closing)')); } else log(T('ميزان ', 'Trial balance ') + (yr || '') + ': ' + T('فارغ أو فشل؛ الافتتاحي سيؤخذ من قيد الرصيد الافتتاحي في القيود إن وُجد.', 'empty or failed; opening will come from opening entries in the journal if present.')); } catch (e) { ST.cors = true; log(t.en + ': ' + T('المتصفح منع الطلب (CORS أو الشبكة).', 'Blocked by the browser (CORS or network).')); break; } } mark('daftra', 'tb', tbAny ? 'ok' : 'fail', tbAny ? 1 : 0, 'سنين: ' + ST.tbYears.join(', ') + ' + تراكمي'); if (!tbAny) log(T('تنبيه: لم يُسحب أي ميزان؛ ارفع ملف ميزان مراجعة فيه مدين قبل/دائن قبل أو تأكد من قيود الافتتاحي.', 'Warning: no trial balance pulled; upload a trial-balance file with opening debit/credit or check opening entries.')); continue; }
