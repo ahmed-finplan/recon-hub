@@ -541,7 +541,7 @@
       const dm = date.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
       if (dm) { let d = +dm[1], m = +dm[2]; if (m > 12 && d <= 12) { const t = d; d = m; m = t; } date = (m >= 1 && m <= 12 && d >= 1 && d <= 31) ? dm[3] + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') : ''; }
       else if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = '';
-      return Object.assign({}, l, { date, code, acct, src: String(l.src || l.source || ''), eid: String(l.eid || l.entity_id || ''), ds: String(l.ds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
+      return Object.assign({}, l, { date, code, acct, src: String(l.src || l.source || ''), eid: String(l.eid || l.entity_id || ''), ds: String(l.ds || ''), eds: String(l.eds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
     };
     const isRev = l => /^4/.test(l.code);
     // VAT accounts: Daftra 215001 output / 215002 input, generic 215/2150, 2212, or a VAT-named
@@ -579,8 +579,21 @@
     // grouping by number alone merges a sale with a later settlement and the
     // settlement debit cancels the period's output VAT (Ahmed's screenshot:
     // sales 1,601,735 with VAT 193.46, input VAT negative).
-    const ent = {}; all.forEach((l, i) => { const k = l.eid ? [l.src, 'e' + l.eid].join('|') : l.no !== '' && l.no !== null && l.no !== undefined ? [l.src, l.date, 'n' + l.no].join('|') : l.ds ? l.date + '|d' + l.ds : 'x' + i; (ent[k] || (ent[k] = { key: k, lines: [], date: l.date, no: l.no })).lines.push(l); });
-    const entries = Object.values(ent);
+    const ent = {}; all.forEach((l, i) => { const k = l.eid ? [l.src, 'e' + l.eid].join('|') : l.no !== '' && l.no !== null && l.no !== undefined ? [l.src, l.date, 'n' + l.no, l.eds].join('|') : l.ds ? l.date + '|d' + l.ds : 'x' + i; (ent[k] || (ent[k] = { key: k, lines: [], date: l.date, no: l.no })).lines.push(l); });
+    // Stored pulls may carry no entity id at all (Ahmed screenshot after the
+    // eid fix: diffs unchanged -65,901.04 / 28,736.63 / 9,573.95), so two
+    // different entries sharing source+date+number still merge into one
+    // group and a return is absorbed into a sale/settlement. Daftra rows
+    // arrive grouped by journal in order, so a merged group partitions
+    // sequentially into balanced chunks (debit = credit); splitting on
+    // those boundaries recovers the original entries by substance.
+    const entries = [];
+    Object.values(ent).forEach(g => {
+      const L = g.lines, chunks = []; let cur = [], bal = 0;
+      L.forEach(l => { cur.push(l); bal += (+l.dr || 0) - (+l.cr || 0); if (cur.length >= 2 && Math.abs(bal) < 0.005) { chunks.push(cur); cur = []; bal = 0; } });
+      if (!cur.length && chunks.length > 1) chunks.forEach((c, i) => entries.push({ key: g.key + '#' + i, lines: c, date: g.date, no: g.no }));
+      else entries.push(g);
+    });
     entries.forEach(e => {
       const L = e.lines; e.date = L.map(l => l.date).sort()[0];
       e.desc = L.map(l => l.ds).join(' ');
@@ -808,7 +821,15 @@
     const y0 = from ? from.slice(0, 4) : to ? to.slice(0, 4) : (actDates.length ? actDates[actDates.length - 1].slice(0, 4) : dates.length ? dates[dates.length - 1].slice(0, 4) : String(new Date().getFullYear()));
     const qs = [1, 2, 3, 4].map(q => qsAll.find(Q => String(Q.y) === y0 && Q.q === q) || (() => { const a = y0 + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(+y0, q * 3, 0)).toISOString().slice(0, 10); const c = calc(a, b); return { y: +y0, q, a, b, c, net: c.outVat - c.inVat, paid: 0, pays: [], carryIn: 0, due: c.outVat - c.inVat, rem: Math.max(c.outVat - c.inVat, 0), setl: 0, st: 'لا ضريبة', settleNet: 0, settleOut: 0, settleIn: 0, settleEntries: [], payEntries: [], hasSettle: false, diffNet: null, diffOut: null, diffIn: null }; })());
     const qa = from && qsAll.find(Q => Q.a === from); cur.carryIn = qa ? qa.carryIn : 0;
-    return { cur, qs, qsAll, year: y0, lines: all.length, dups: dupLines.length, dupEx: dupLines.slice(0, 5).map(l => (l.no || '') + ' ' + l.code + ' ' + (l.dr || l.cr)), dedupe: opt.dedupe !== false, settlements: entries.filter(e => e.settle), settleEntries: entries.filter(e => !e.excluded && e.kind).sort((x, z) => x.date < z.date ? -1 : 1), excluded: entries.filter(e => e.excluded), prior };
+    // Label every settlement/payment entry by scope and give the evidence
+    // table honest totals: quarterly settlements only (a cumulative entry
+    // contributes its derived quarter, never its raw cumulative components
+    // on top of the earlier quarters — Ahmed screenshot totals 964,901.31 /
+    // 930,319.61 double-counted 0709 over 0209+0279). Payments total apart.
+    entries.forEach(e => { e.scope = e.kind !== 'settlement' ? 'payment' : e.cumulative ? 'cumulative' : 'quarterly'; });
+    qsAll.forEach(Q => { const cum = Q.settleEntries.find(e => e.cumulative); if (cum) { const others = Q.settleEntries.filter(e => e !== cum); cum.derivedOut = Q.settleOut - others.reduce((a, e) => a + e.settleOut, 0); cum.derivedIn = Q.settleIn - others.reduce((a, e) => a + e.settleIn, 0); cum.derivedNet = Q.settleNet - others.reduce((a, e) => a + e.settleNet, 0); } });
+    const settleTotals = { out: qsAll.reduce((a, Q) => a + (Q.settleEntries.length ? Q.settleOut : 0), 0), inn: qsAll.reduce((a, Q) => a + (Q.settleEntries.length ? Q.settleIn : 0), 0), net: qsAll.reduce((a, Q) => a + (Q.settleEntries.length ? Q.settleNet : 0), 0), pay: entries.filter(e => !e.excluded && e.kind === 'payment').reduce((a, e) => a + e.pay, 0), fine: entries.filter(e => !e.excluded && e.kind).reduce((a, e) => a + (e.fine || 0), 0) };
+    return { cur, qs, qsAll, year: y0, lines: all.length, dups: dupLines.length, dupEx: dupLines.slice(0, 5).map(l => (l.no || '') + ' ' + l.code + ' ' + (l.dr || l.cr)), dedupe: opt.dedupe !== false, settlements: entries.filter(e => e.settle), settleEntries: entries.filter(e => !e.excluded && e.kind).sort((x, z) => x.date < z.date ? -1 : 1), settleTotals, excluded: entries.filter(e => e.excluded), prior };
   }
   // ---- VAT (ZATCA return layout: 16 boxes) and tax report
   const r2 = x => Math.round(x * 100) / 100;
