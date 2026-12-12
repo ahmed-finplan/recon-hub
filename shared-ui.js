@@ -57,19 +57,32 @@
   }
   async function intakeNow(files, restoring) {
     const owner = cid(), g = gen, stale = () => g !== gen || owner !== cid();
+    if (stale()) return; // company switched: previous company's files never enter the new one
+    const batch = [], recs = [];
     for (const f of files) {
-      if (stale()) return; // company switched: previous company's files never enter the new one
       if (restoring && loaded.some(x => x.name === f.name)) continue;
       if (!restoring) dropByName(f.name); // a re-loaded or re-pulled file REPLACES the old copy (no stale or double data)
-      const rec = { name: f.name, size: f.size, state: 'ok' }; loaded.push(rec);
-      try {
-        const isPdf = /\.pdf$/i.test(f.name);
-        await H().loadFiles([f]);                      // bank/ledger/compare store
-        if (!isPdf) { await window.__acctAdd([f]); await window.__mergeAdd([f]); } // accounting store, merge store
-      } catch (e) { rec.state = 'err'; if (!stale()) H().toast(f.name + ': ' + e.message); }
-      if (stale()) { dropByName(f.name); return; } // loaded after the switch: remove it again (queue serialises, new company's restore has not run yet)
-      if (rec.state === 'ok' && !restoring) await keep(f, owner);
+      const rec = { name: f.name, size: f.size, state: 'ok' }; loaded.push(rec); batch.push(f); recs.push(rec);
     }
+    if (!batch.length) return;
+    /* One batch through each store: accounting build + render run once for
+       all files instead of once per file (restore of 30 files rebuilt the
+       reports 30 times). Each store already isolates per-file errors. */
+    try { await H().loadFiles(batch); } catch (e) { recs.forEach(r => r.state = 'err'); if (!stale()) H().toast(e.message); }
+    if (stale()) { batch.forEach(f => dropByName(f.name)); return; }
+    const nonPdf = batch.filter(f => !/\.pdf$/i.test(f.name));
+    if (nonPdf.length) {
+      try { await window.__acctAdd(nonPdf); } catch (e) { if (!stale()) H().toast(e.message); }
+      if (stale()) { batch.forEach(f => dropByName(f.name)); return; }
+      const mLen = window.__MERGE ? window.__MERGE.ds.length : 0;
+      try { await window.__mergeAdd(nonPdf); }
+      catch (e) { // merge store has no per-file guard: roll back partial adds, isolate the bad file
+        if (window.__MERGE) window.__MERGE.ds.length = mLen;
+        for (const f of nonPdf) { try { await window.__mergeAdd([f]); } catch (e2) { const r = recs[batch.indexOf(f)]; if (r) r.state = 'err'; if (!stale()) H().toast(f.name + ': ' + e2.message); } }
+      }
+    }
+    if (stale()) { batch.forEach(f => dropByName(f.name)); return; } // loaded after the switch: remove again
+    if (!restoring) for (let i = 0; i < batch.length; i++) if (recs[i].state === 'ok') await keep(batch[i], owner);
     if (!stale()) { paint(); window.__render(); }
   }
   // Serialised: a restore/intake/pull for one company can never interleave
@@ -81,7 +94,7 @@
   document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('.drop,.dz'); if (z && z.id !== 'gdrop' && e.dataTransfer && e.dataTransfer.files.length) route(e, e.dataTransfer.files); }, true);
   document.addEventListener('change', e => { const t = e.target; if (t && t.type === 'file' && t.id !== 'gfi' && t.id !== 'ai-doc' && t.id !== 'ex-ph' && t.id !== 'bva-up' && t.id !== 'att-up' && t.files && t.files.length) { route(e, t.files); t.value = ''; } }, true);
   const orig = window.__render; window.__render = function () { orig(); if (!document.getElementById('gdrop')) paint(); else { const ch = bar.querySelector('.chips'); } };
-  paint(); setTimeout(restore, 400);
+  paint(); setTimeout(restore, 0);
   const lb = document.getElementById('lang'); if (lb) lb.addEventListener('click', () => setTimeout(paint, 0));
 })();
 

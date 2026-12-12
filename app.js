@@ -53,6 +53,7 @@
   }
   function setTable(d, headers, rows) { d.raw = [headers].concat(rows); d.hdr = 0; rebuild(d); }
   async function readPdf(file) {
+    if (window.__RHLIB) await window.__RHLIB('pdf');
     await Core.pdfWorker();
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
     const pages = [];

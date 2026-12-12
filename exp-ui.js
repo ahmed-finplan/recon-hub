@@ -1058,7 +1058,7 @@
   function ppt(D) {
     if (!REPORT_EXPORTS_ENABLED) return;
     if (!D || scopeIssue(D)) return;
-    if (!window.PptxGenJS) { alert(T('مكتبة العرض لم تُحمَّل. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.', 'Presentation library not loaded.')); return; }
+    if (!window.PptxGenJS) { if (window.__RHLIB) { window.__RHLIB('pptx').then(() => ppt(D)).catch(() => alert(T('مكتبة العرض لم تُحمَّل. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.', 'Presentation library not loaded.'))); } else alert(T('مكتبة العرض لم تُحمَّل. تأكد من الاتصال بالإنترنت ثم أعد المحاولة.', 'Presentation library not loaded.')); return; }
     const F2 = fin(D), PR = projects(D), by = 'إعداد: أحمد المغازي ومحمد اللواتي', NAVY = '14285A', ORG = 'FF7F0E', FONT = 'Tahoma';
     const p = new PptxGenJS(); p.layout = 'LAYOUT_WIDE'; p.rtlMode = true; p.author = 'أحمد المغازي ومحمد اللواتي'; p.company = ' '; p.title = 'التقرير المالي'; p.subject = ' ';
     const W = 13.33, num2 = v => (+v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

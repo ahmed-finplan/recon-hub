@@ -7,12 +7,28 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20261212z24';
+  var CACHE = '20261212z25';
+  /* Only XLSX is needed to restore data; pdf/pptx load lazily on first use
+     (or idle preload) instead of blocking every refresh. */
   var CDN = [
-    ['https://cdn.jsdelivr.net/npm/@e965/xlsx@0.20.3/dist/xlsx.full.min.js', 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT'],
-    ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e'],
-    ['https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js', 'sha384-Cck14aA9cifjYolcnjebXRfWGkz5ltHMBiG4px/j8GS+xQcb7OhNQWZYyWjQ+UwQ']
+    ['https://cdn.jsdelivr.net/npm/@e965/xlsx@0.20.3/dist/xlsx.full.min.js', 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT']
   ];
+  var LAZY = {
+    pdf: ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js', 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e', 'pdfjsLib'],
+    pptx: ['https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js', 'sha384-Cck14aA9cifjYolcnjebXRfWGkz5ltHMBiG4px/j8GS+xQcb7OhNQWZYyWjQ+UwQ', 'PptxGenJS']
+  };
+  var lazyP = {};
+  function loadLib(name) {
+    var L = LAZY[name]; if (!L) return Promise.reject(new Error(name));
+    if (window[L[2]]) return Promise.resolve(window[L[2]]);
+    if (!lazyP[name]) lazyP[name] = new Promise(function (ok, no) {
+      var s = document.createElement('script'); s.src = L[0]; s.integrity = L[1]; s.crossOrigin = 'anonymous';
+      s.onload = function () { ok(window[L[2]]); };
+      s.onerror = function () { lazyP[name] = null; no(new Error(name + ' library failed to load')); };
+      document.body.appendChild(s);
+    });
+    return lazyP[name];
+  }
   var APP = ['i18n.js','core.js','demo.js','acct.js','pq.js','acct-ui.js','merge-ui.js','autolink-ui.js','loan-ui.js','feas-ui.js','guides.js','api-providers.js','connect-ui.js','pbi-ui.js','stmt-ui.js','home-ui.js','contracts-ui.js','settings-ui.js','sales-ui.js','coll-ui.js','exp-ui.js','audit-ui.js','gsearch-ui.js','ai-ui.js','ir-ui.js','fs-module.js','inventory-ui.js','cashflow-ui.js','migrate-ent.js','migrate-ui.js','daftra-currency.js','dfpush-ui.js','empl-ui.js','import-ui.js','guide-ui.js','nav-ui.js','payroll-ui.js','app.js','menu.js','shared-ui.js'];
 
   function subtle() { var c = (typeof crypto !== 'undefined') ? crypto : null; return c && c.subtle ? c.subtle : null; }
@@ -40,7 +56,7 @@
   }
   var api = { makeCred: makeCred, verifyCred: verifyCred, hashPw: hashPw, CRED_KEY: CRED_KEY, SESS_KEY: SESS_KEY };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
-  window.RH_AUTH = api;
+  window.RH_AUTH = api; window.__RHLIB = loadLib;
 
   function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { if (v == null) { localStorage.removeItem(k); return true; } localStorage.setItem(k, v); return localStorage.getItem(k) === v; } catch (e) { return false; } }
@@ -63,19 +79,25 @@
     document.body.classList.remove('rh-locked');
     var seq = CDN.map(function (x) { return { src: x[0], integrity: x[1] }; })
       .concat(APP.map(function (f) { return { src: f + '?v=' + CACHE }; }));
-    (function next(i) {
-      if (i >= seq.length) {
-        /* scripts loaded after unlock missed the real page events; replay them */
-        try { document.dispatchEvent(new Event('DOMContentLoaded')); } catch (e) {}
-        try { window.dispatchEvent(new Event('load')); } catch (e) {}
-        addLockButtons(); watchSettings(); return;
-      }
-      var s = document.createElement('script'); s.src = seq[i].src;
-      if (seq[i].integrity) { s.integrity = seq[i].integrity; s.crossOrigin = 'anonymous'; }
-      s.onload = function () { next(i + 1); };
-      s.onerror = function () { next(i + 1); };
+    /* Download all scripts in parallel; async=false preserves the exact
+       execution order, so dependencies still initialise as before. The old
+       one-by-one chain paid a network round-trip per file on every refresh. */
+    var left = seq.length;
+    function done() {
+      if (--left > 0) return;
+      /* scripts loaded after unlock missed the real page events; replay them */
+      try { document.dispatchEvent(new Event('DOMContentLoaded')); } catch (e) {}
+      try { window.dispatchEvent(new Event('load')); } catch (e) {}
+      addLockButtons(); watchSettings();
+      var idle = window.requestIdleCallback || function (f) { setTimeout(f, 3000); };
+      idle(function () { loadLib('pdf').catch(function () {}); loadLib('pptx').catch(function () {}); });
+    }
+    seq.forEach(function (x) {
+      var s = document.createElement('script'); s.src = x.src; s.async = false;
+      if (x.integrity) { s.integrity = x.integrity; s.crossOrigin = 'anonymous'; }
+      s.onload = done; s.onerror = done;
       document.body.appendChild(s);
-    })(0);
+    });
   }
   function lock() { ssSet(SESS_KEY, null); location.reload(); }
   api.lock = lock;
