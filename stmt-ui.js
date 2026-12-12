@@ -204,12 +204,14 @@
 
 
   // ---- project / customer dashboard: contract <-> customer <-> cost centers <-> invoices <-> collections
-  const CK = 'rh_contracts_v1', CS = {}; try { Object.assign(CS, JSON.parse(localStorage.getItem(CK) || '{}')); } catch (e) { }
-  const saveC = () => { try { localStorage.setItem(CK, JSON.stringify(CS)); } catch (e) { } };
+  const CK = 'rh_contracts_v1', CS = {}; const coIdS = () => (window.__RHCO && window.__RHCO.active() && window.__RHCO.active().id) || ''; const coKeyS = b => coIdS() ? b + ':' + coIdS() : b; let csFor = null;
+  function ensureCS() { const id = coIdS(); if (id === csFor) return; csFor = id; Object.keys(CS).forEach(k => delete CS[k]); PD.sel = ''; PD.note = '';
+    try { Object.assign(CS, JSON.parse(localStorage.getItem(coKeyS(CK)) || '{}')); } catch (e) { } }
+  const saveC = () => { ensureCS(); try { localStorage.setItem(coKeyS(CK), JSON.stringify(CS)); } catch (e) { } };
   const PD = { sel: '', note: '' };
   const sm = (a, f) => R2(a.reduce((t, x) => t + f(x), 0));
   function pdData() {
-    ensurePrefix(); const prev = ST.kind; ST.kind = 'cust'; const C = build(); ST.kind = prev; if (!C) return null;
+    ensureCS(); ensurePrefix(); const prev = ST.kind; ST.kind = 'cust'; const C = build(); ST.kind = prev; if (!C) return null;
     const ccAgg = {}; C.L.forEach(l => { const c = C.effCc(l); if (!c) return; c.split(' + ').forEach(cc => { const o = ccAgg[cc] || (ccAgg[cc] = { rev: 0, cost: 0 }); if (/^4/.test(l.code)) o.rev += l.cr - l.dr; else if (/^[5-9]/.test(l.code)) o.cost += l.dr - l.cr; }); });
     // cost centers shared by more than one customer: their revenue/cost must not be credited in full to each
     const ccOwners = {}; C.rows.forEach(r => { const c0 = CS[r.key] || {}; [...new Set(r.ccs.concat(c0.ccs || []))].filter(x => !(c0.hide || []).includes(x)).forEach(cc => { (ccOwners[cc] = ccOwners[cc] || []).push(r.key); }); });
@@ -384,8 +386,9 @@
   const H = () => window.__H, $ = id => document.getElementById(id), esc = s => H().esc(s), tbl = (a, b, c) => H().tbl(a, b, c), fmt = n => H().fmt(n);
   const R2 = x => Math.round((+x + Number.EPSILON) * 100) / 100, num = x => parseFloat(String(x).replace(/,/g, '')) || 0;
   const dt = x => { if (typeof x === 'number' || /^\d{5}(\.\d+)?$/.test(String(x))) return new Date(Math.round((+x - 25569) * 86400000)).toISOString().slice(0, 10); const s = String(x || '').trim(); const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/); return m ? m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') : s.slice(0, 10); };
-  const FL = { cust: '', vat: 15, mapKey: 'rh_pcmap_v1', map: {} }; try { FL.map = JSON.parse(localStorage.getItem(FL.mapKey) || '{}'); } catch (e) { }
-  const saveMap = () => { try { localStorage.setItem(FL.mapKey, JSON.stringify(FL.map)); } catch (e) { } };
+  const FL = { cust: '', vat: 15, mapKey: 'rh_pcmap_v1', map: {} }; const coIdS = () => (window.__RHCO && window.__RHCO.active() && window.__RHCO.active().id) || ''; const coKeyS = b => coIdS() ? b + ':' + coIdS() : b; let flFor = null;
+  function ensureFL() { const id = coIdS(); if (id === flFor) return; flFor = id; FL.cust = ''; FL.map = {}; try { FL.map = JSON.parse(localStorage.getItem(coKeyS(FL.mapKey)) || '{}'); } catch (e) { } }
+  const saveMap = () => { ensureFL(); try { localStorage.setItem(coKeyS(FL.mapKey), JSON.stringify(FL.map)); } catch (e) { } };
   const emp = v => v === '' || v === null || v === undefined;
   const isNum = v => typeof v === 'number' || /^\d+$/.test(String(v).trim());
   function findRaw() {
@@ -424,12 +427,12 @@
   const toks = s => String(s || '').replace(/[ًٌٍَُِّْ،,.\-()]/g, ' ').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').split(/\s+/).map(x => x.replace(/^ال/, '')).filter(x => x.length > 1 && !STOP.has(x));
   function guess(proj, custs) { const pt = toks(proj); if (!pt.length) return ''; let best = '', bs = 0; custs.forEach(c => { const ct = new Set(toks(c)); const sc = pt.filter(t => ct.has(t)).length / pt.length; if (sc > bs) { bs = sc; best = c; } }); return bs >= 0.5 ? best : ''; }
   function data() {
-    const f = findRaw(); if (!f.st && !f.cc) return { f };
+    ensureFL(); const f = findRaw(); if (!f.st && !f.cc) return { f };
     const S = f.st ? flatStmt(f.st.raw) : [], C = f.cc ? flatCost(f.cc.raw) : [];
     const custs = [...new Set(S.map(x => x.name))].sort(), projs = [...new Set(C.map(x => x.proj))];
     const pmap = {}; projs.forEach(p => { pmap[p] = FL.map[p] !== undefined ? FL.map[p] : guess(p, custs); });
     C.forEach(x => x.cust = pmap[x.proj] || '');
-    const vat = 1 + (+FL.vat || 0) / 100, cs = JSON.parse(localStorage.getItem('rh_contracts_v1') || '{}');
+    const vat = 1 + (+FL.vat || 0) / 100, cs = JSON.parse(localStorage.getItem(coKeyS('rh_contracts_v1')) || '{}');
     const contractOf = n => { const k = Object.keys(cs).find(k => k.includes(n)); return k ? +cs[k].value || 0 : 0; };
     const rows = custs.map(n => {
       const L = S.filter(x => x.name === n), pj = projs.filter(p => pmap[p] === n), CL = C.filter(x => x.cust === n);

@@ -787,7 +787,10 @@
     B[6] = { amount: 0, adj: 0, vat: 0 }; [1, 2, 3, 4, 5].forEach(k => { B[6].amount += B[k].amount; B[6].adj += B[k].adj; B[6].vat += B[k].vat; });
     B[7] = b('b7'); B[8] = b('b8'); B[9] = b('b9'); B[10] = b('b10'); B[11] = b('b11');
     B[12] = { amount: 0, adj: 0, vat: 0 }; [7, 8, 9, 10, 11].forEach(k => { B[12].amount += B[k].amount; B[12].adj += B[k].adj; B[12].vat += B[k].vat; });
-    const due = B[6].vat - B[12].vat; const corr = o.corrections || 0, credit = o.credit || 0;
+    // Daftra 'others / تمت التسوية' is its own signed section: it enters the
+    // declaration total once, never inside sales (box 1/6) or purchases (7/12).
+    B.other = b('other');
+    const due = B[6].vat - B[12].vat + B.other.vat; const corr = o.corrections || 0, credit = o.credit || 0;
     return { boxes: B, b13: due, b14: corr, b15: credit, b16: due + corr - credit };
   }
   // Daftra Tax Declaration report (/reports/tax_declaration): rows pulled per
@@ -795,14 +798,34 @@
   // Daftra's own Q1 figures, never a full-year or neighbouring quarter.
   function taxDeclarationCalc(rows, from, to) {
     if (!from || !to || !rows || !rows.length) return null;
-    const mine = rows.filter(r => String(r['من تاريخ'] || '').slice(0, 10) === from && String(r['إلى تاريخ'] || '').slice(0, 10) === to);
+    const d10 = r => String(r || '').slice(0, 10);
+    let mine = rows.filter(r => d10(r['من تاريخ']) === from && d10(r['إلى تاريخ']) === to);
+    if (!mine.length) {
+      // Cumulative period (e.g. 1/1-30/6, 1/1-30/9): sum the pulled quarters
+      // only when they tile the requested period exactly, no gaps/overlaps.
+      const periods = [...new Set(rows.map(r => d10(r['من تاريخ']) + '|' + d10(r['إلى تاريخ'])))].map(x => x.split('|')).filter(x => x[0] >= from && x[1] <= to).sort();
+      const dayAfter = d => new Date(Date.parse(d + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+      const tiles = periods.length > 1 && periods[0][0] === from && periods[periods.length - 1][1] === to && periods.every((x, i) => i === 0 || x[0] === dayAfter(periods[i - 1][1]));
+      if (!tiles) return null;
+      const keep = new Set(periods.map(x => x.join('|')));
+      mine = rows.filter(r => keep.has(d10(r['من تاريخ']) + '|' + d10(r['إلى تاريخ'])));
+    }
     if (!mine.length) return null;
     const sum = (sec, k) => mine.filter(r => r['القسم'] === sec).reduce((a, r) => a + (+r[k] || 0), 0);
-    const netRow = mine.find(r => r['القسم'] === 'net');
-    return { rows: mine, salesBase: sum('sales', 'المبلغ'), salesAdj: sum('sales', 'التعديلات'), outVat: sum('sales', 'الضريبة'),
-      purchBase: sum('purchases', 'المبلغ'), purchAdj: sum('purchases', 'التعديلات'), inVat: sum('purchases', 'الضريبة'),
-      otherBase: sum('others', 'المبلغ'), otherVat: sum('others', 'الضريبة'),
-      netTax: netRow ? +netRow['الضريبة'] || 0 : null, from, to };
+    const netRows = mine.filter(r => r['القسم'] === 'net');
+    const nPeriods = new Set(mine.map(r => d10(r['من تاريخ']) + '|' + d10(r['إلى تاريخ']))).size;
+    const outVat = sum('sales', 'الضريبة'), inVat = sum('purchases', 'الضريبة');
+    let otherVat = sum('others', 'الضريبة');
+    const netTax = netRows.length >= nPeriods ? netRows.reduce((a, r) => a + (+r['الضريبة'] || 0), 0) : null;
+    // Daftra rounds each section; its bottom total can differ by a halala
+    // from sales-purchases+others. Match Daftra's total exactly.
+    let roundingAdj = 0;
+    if (netTax !== null) { const diff = Math.round((netTax - (outVat - inVat + otherVat)) * 100) / 100;
+      if (diff && Math.abs(diff) <= 0.05) { otherVat = Math.round((otherVat + diff) * 100) / 100; roundingAdj = diff; } }
+    return { rows: mine, salesBase: sum('sales', 'المبلغ'), salesAdj: sum('sales', 'التعديلات'), outVat,
+      purchBase: sum('purchases', 'المبلغ'), purchAdj: sum('purchases', 'التعديلات'), inVat,
+      otherBase: sum('others', 'المبلغ'), otherAdj: sum('others', 'التعديلات'), otherVat, roundingAdj,
+      netTax, from, to };
   }
   // ---- Zakat / income tax worksheet (summary-level indirect method; draft)
   function zakatWorksheet(fin, i) {

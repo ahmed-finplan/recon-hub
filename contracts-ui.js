@@ -3,15 +3,19 @@
   'use strict';
   const H = () => window.__H, esc = s => H().esc(s), fmt = n => H().fmt(n), tbl = (a, b, c) => H().tbl(a, b, c);
   const R2 = n => Math.round((+n || 0) * 100) / 100;
-  const KEY = 'rh_contracts_v2';
-  let C = { vat: 15, items: [], basis: 'contract', year: '' };
+  const KEY = 'rh_contracts_v2', LKEY = 'rh_linkmap_v1';
+  // Contracts + manual links are per company: scoped storage key, reloaded
+  // whenever the selected company changes (legacy unscoped = no company).
+  const coId = () => (window.__RHCO && window.__RHCO.active() && window.__RHCO.active().id) || '';
+  const coKey = b => coId() ? b + ':' + coId() : b;
+  let C = { vat: 15, items: [], basis: 'contract', year: '' }, LM = [], loadedFor = null;
   let projMode = 'search'; // 'search' existing project (default) | 'add' new project name
-  try { const j = JSON.parse(localStorage.getItem(KEY) || 'null'); if (j && Array.isArray(j.items)) C = Object.assign(C, j); } catch (e) { }
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(C)); } catch (e) { } };
-  // manual client <-> cost center <-> contract mapping (local only), used when Daftra sales lack cc/contract link
-  const LKEY = 'rh_linkmap_v1'; let LM = [];
-  try { const j = JSON.parse(localStorage.getItem(LKEY) || '[]'); if (Array.isArray(j)) LM = j; } catch (e) { }
-  const saveLM = () => { try { localStorage.setItem(LKEY, JSON.stringify(LM)); } catch (e) { } };
+  function ensureCo() { const id = coId(); if (id === loadedFor) return; loadedFor = id;
+    C = { vat: 15, items: [], basis: 'contract', year: '' }; LM = [];
+    try { const j = JSON.parse(localStorage.getItem(coKey(KEY)) || 'null'); if (j && Array.isArray(j.items)) C = Object.assign(C, j); } catch (e) { }
+    try { const j = JSON.parse(localStorage.getItem(coKey(LKEY)) || '[]'); if (Array.isArray(j)) LM = j; } catch (e) { } }
+  const save = () => { ensureCo(); try { localStorage.setItem(coKey(KEY), JSON.stringify(C)); } catch (e) { } };
+  const saveLM = () => { ensureCo(); try { localStorage.setItem(coKey(LKEY), JSON.stringify(LM)); } catch (e) { } };
   const normA = s => String(s || '').toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
   const clientMatch = (m, acct, code) => { const a = normA(acct), mc = normA(m.client); return mc && (a.indexOf(mc) >= 0 || mc.indexOf(a) >= 0 || (code && mc.indexOf(String(code)) === 0)); };
   const ccForEntry = entryLines => { const m = LM.find(m => m.cc && entryLines.some(l => clientMatch(m, l.acct, l.code))); return m ? m.cc : ''; };
@@ -20,7 +24,7 @@
   const num = v => { const t = String(v == null ? '' : v).replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[,\s\u066c]/g, '').replace(/\u066b/g, '.'); return t === '' ? NaN : +t; };
 
   // ---- data from the journal lines (via the statements module)
-  function data() {
+  function data() { ensureCo();
     const S = window.__STMT; if (!S) return null;
     let D = null; try { D = S.build('cust'); } catch (e) { }
     if (!D || !D.L) return null;
@@ -88,7 +92,7 @@
   const noData = () => '<div class="card"><h3>لا توجد بيانات بعد</h3><div class="hint">ارفع ملف قيود اليومية (أو اسحبه من Daftra) ثم عُد إلى هنا. الأرقام الفعلية تؤخذ من قيود اليومية: الإيراد والتكلفة حسب مركز التكلفة، والفوترة والمدفوعات حسب حساب العميل.</div></div>';
 
   // ---- contracts page
-  function viewContracts() {
+  function viewContracts() { ensureCo();
     const X = data();
     const custOpts = X ? Object.keys(X.custs).sort() : [], ccOpts = X ? Object.keys(X.ccs).sort() : [];
     const sel = (id, arr, cur) => '<select id="' + id + '" data-searchable><option value="">— اختر —</option>' + arr.map(o => '<option value="' + esc(o) + '"' + (o === cur ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
@@ -147,7 +151,7 @@
   }
 
   // ---- dashboard
-  function viewDash() {
+  function viewDash() { ensureCo();
     const X = data(); if (!X) return '<div class="card"><h3>📊 لوحة التحكم</h3></div>' + noData();
     const years = [...new Set(X.L.map(l => yearOf(l.date)).filter(Boolean))].sort(); if (!C.year || (C.year !== 'all' && !years.includes(C.year))) C.year = years[years.length - 1] || 'all';
     const inY = l => C.year === 'all' || yearOf(l.date) === C.year;
@@ -179,6 +183,6 @@
   function suggestLinks(X) { const out = [], toks = s => normA(s).split(' ').filter(t => t.length >= 4 && !/شركه|مؤسسه|مركز|تكلفه|مشروع|عقد/.test(t));
     Object.keys(X.custs).forEach(cu => { const ct = toks(cu); Object.keys(X.ccs).forEach(cc => { if (LM.some(m => m.cc === cc)) return; const hit = toks(cc).some(t => ct.indexOf(t) >= 0); if (hit) out.push({ client: cu, cc, contract: '' }); }); });
     return out.slice(0, 10); }
-  window.__LINKMAP = { list: () => LM.slice(), add: m => { LM.push(m); saveLM(); }, del: i => { LM.splice(i, 1); saveLM(); }, ccForEntry, normA };
-  window.__CONTRACTS = { get: () => C, exVat, incVat, data, actualFor, profitability, suggestLinks, lists: () => { const X = data(); return X ? { clients: Object.keys(X.custs).sort(), ccs: Object.keys(X.ccs).sort(), contracts: C.items.map(c => c.project) } : { clients: [], ccs: [], contracts: C.items.map(c => c.project) }; } };
+  window.__LINKMAP = { list: () => { ensureCo(); return LM.slice(); }, add: m => { ensureCo(); LM.push(m); saveLM(); }, del: i => { ensureCo(); LM.splice(i, 1); saveLM(); }, ccForEntry, normA };
+  window.__CONTRACTS = { get: () => { ensureCo(); return C; }, exVat, incVat, data, actualFor, profitability, suggestLinks, lists: () => { const X = data(); return X ? { clients: Object.keys(X.custs).sort(), ccs: Object.keys(X.ccs).sort(), contracts: C.items.map(c => c.project) } : { clients: [], ccs: [], contracts: C.items.map(c => c.project) }; } };
 })();

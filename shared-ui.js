@@ -24,11 +24,30 @@
   }
   // ---- keep loaded files in THIS browser only (IndexedDB); nothing is uploaded anywhere
   const cid = () => { try { const a = window.__RHCO && window.__RHCO.active(); return a ? a.id : ''; } catch (e) { return ''; } };
-  function unload() { if (window.__RHRESETPERIOD) window.__RHRESETPERIOD(); loaded.length = 0; const ST2 = window.__ACCT; ST2.files = []; ST2.built = null; ST2.mq = null; window.__MERGE.ds = []; H().S.ds = []; H().S.recon = null; H().S.cur = 0; paint(); window.__render(); }
+  // Company isolation: every async load/restore/pull is stamped with the
+  // company + generation it started under. Switching bumps the generation,
+  // so anything still in flight from the previous company is discarded
+  // instead of landing in (or being saved under) the new company.
+  let gen = 0, queue = Promise.resolve();
+  function unload() { gen++; if (window.__RHRESETPERIOD) window.__RHRESETPERIOD(); if (window.__CONNRESET) window.__CONNRESET(); loaded.length = 0;
+    const ST2 = window.__ACCT; if (ST2) { ST2.files = []; ST2.built = null; ST2.mq = null; ST2.step = {}; ST2.co = { name: '', period: '', vat: '' };
+      ST2.vat = { from: '', to: '', credit: 0, corr: 0, b7: null, b7v: null, b8: 0, b8v: 0, b9: 0, b9v: 0, b2: 0, b3: 0, b4: 0, b5: 0, b10: 0, b11: 0 };
+      ST2.zk = { days: 365, saudi: 100, addBack: 0, prov: 0, otherAdd: 0, otherDed: 0, priorLoss: 0 };
+      ST2.dep = {}; ST2.payman = {}; ST2.extra = {}; ST2.link = {}; ST2.unclass = {}; ST2.bank = ''; ST2.bud = null; ST2.budFor = null;
+      ST2.ccSel = ''; ST2.ccSelF = ''; ST2.ccSrc = ''; ST2.pj = 0; ST2.bvaG = null; }
+    if (window.__MERGE) { window.__MERGE.ds = []; window.__MERGE.res = null; }
+    const S = H().S; S.ds = []; S.recon = null; S.cmp = null; S.undo = []; S.f = {}; S.skip = null; S.cur = 0; paint(); window.__render(); }
   const DBN = 'rh-files', idb = () => new Promise((ok, no) => { try { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore('f', { keyPath: 'k' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } });
-  const keep = async f => { try { const db = await idb(), buf = await f.arrayBuffer(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.name === f.name && (r.co === undefined || r.co === cid())) os.delete(r.k); }); os.put({ k: cid() + '|' + f.name + '|' + f.size, co: cid(), name: f.name, type: f.type, buf, ts: Date.now() }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
-  const wipe = async () => { try { const db = await idb(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.co === undefined || r.co === cid()) os.delete(r.k); }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
-  async function restore() { try { const db = await idb(); const all0 = await new Promise(ok => { const q = db.transaction('f').objectStore('f').getAll(); q.onsuccess = () => ok(q.result || []); q.onerror = () => ok([]); }); const me = cid(), leg = all0.filter(r => r.co === undefined); if (leg.length) await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'); leg.forEach(r => { os.delete(r.k); r.co = me; r.k = me + '|' + r.name + '|' + r.size; os.put(r); }); t.oncomplete = t.onerror = ok; }); const all = all0.filter(r => r.co === me); db.close(); const bn = {}; all.forEach(r => { if (!bn[r.name] || (r.ts || 0) >= (bn[r.name].ts || 0)) bn[r.name] = r; }); all.length = 0; Object.keys(bn).forEach(k => all.push(bn[k])); if (all.length) { await intake(all.map(r => new File([r.buf], r.name, { type: r.type })), true); H().toast(T('استرجعت ' + all.length + ' ملف محفوظ في هذا المتصفح.', 'Restored ' + all.length + ' file(s) saved in this browser.')); } } catch (e) { } }
+  const keep = async (f, owner) => { try { const db = await idb(), buf = await f.arrayBuffer(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.name === f.name && r.co === owner) os.delete(r.k); }); os.put({ k: owner + '|' + f.name + '|' + f.size, co: owner, name: f.name, type: f.type, buf, ts: Date.now() }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
+  const wipe = async () => { const owner = cid(); try { const db = await idb(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.co === owner || (owner === '' && r.co === undefined)) os.delete(r.k); }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
+  async function restore() { const me = cid(), g = gen; try { const db = await idb(); const all0 = await new Promise(ok => { const q = db.transaction('f').objectStore('f').getAll(); q.onsuccess = () => ok(q.result || []); q.onerror = () => ok([]); });
+    if (g !== gen || me !== cid()) { db.close(); return; } // switched mid-restore: discard, the new switch restores its own
+    // Legacy files saved before companies existed belong to NO company (''),
+    // never to whichever company happens to be selected first.
+    const leg = all0.filter(r => r.co === undefined); if (leg.length) await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'); leg.forEach(r => { os.delete(r.k); r.co = ''; r.k = '|' + r.name + '|' + r.size; os.put(r); }); t.oncomplete = t.onerror = ok; });
+    if (g !== gen || me !== cid()) { db.close(); return; }
+    const all = all0.filter(r => (r.co === undefined ? '' : r.co) === me); db.close(); const bn = {}; all.forEach(r => { if (!bn[r.name] || (r.ts || 0) >= (bn[r.name].ts || 0)) bn[r.name] = r; }); all.length = 0; Object.keys(bn).forEach(k => all.push(bn[k]));
+    if (all.length) { await intake(all.map(r => new File([r.buf], r.name, { type: r.type })), true); if (g === gen && me === cid()) H().toast(T('استرجعت ' + all.length + ' ملف محفوظ لهذه الشركة في هذا المتصفح.', 'Restored ' + all.length + ' saved file(s) for this company.')); } } catch (e) { } }
   function dropByName(n) {
     const S = H().S, M = window.__MERGE, ST = window.__ACCT;
     for (let i = loaded.length - 1; i >= 0; i--) if (loaded[i].name === n) loaded.splice(i, 1);
@@ -36,8 +55,10 @@
     if (M && M.ds) { M.ds = M.ds.filter(d => d.name !== n && d.name.indexOf(n + ' / ') !== 0); M.res = null; }
     if (ST) { ST.files = (ST.files || []).filter(x => x.name !== n); ST.built = null; ST.mq = null; }
   }
-  async function intake(files, restoring) {
+  async function intakeNow(files, restoring) {
+    const owner = cid(), g = gen, stale = () => g !== gen || owner !== cid();
     for (const f of files) {
+      if (stale()) return; // company switched: previous company's files never enter the new one
       if (restoring && loaded.some(x => x.name === f.name)) continue;
       if (!restoring) dropByName(f.name); // a re-loaded or re-pulled file REPLACES the old copy (no stale or double data)
       const rec = { name: f.name, size: f.size, state: 'ok' }; loaded.push(rec);
@@ -45,12 +66,16 @@
         const isPdf = /\.pdf$/i.test(f.name);
         await H().loadFiles([f]);                      // bank/ledger/compare store
         if (!isPdf) { await window.__acctAdd([f]); await window.__mergeAdd([f]); } // accounting store, merge store
-      } catch (e) { rec.state = 'err'; H().toast(f.name + ': ' + e.message); }
-      if (rec.state === 'ok' && !restoring) await keep(f);
+      } catch (e) { rec.state = 'err'; if (!stale()) H().toast(f.name + ': ' + e.message); }
+      if (stale()) { dropByName(f.name); return; } // loaded after the switch: remove it again (queue serialises, new company's restore has not run yet)
+      if (rec.state === 'ok' && !restoring) await keep(f, owner);
     }
-    paint(); window.__render();
+    if (!stale()) { paint(); window.__render(); }
   }
-  window.__INTAKE = { intake, loaded, unload, restore: () => restore() };
+  // Serialised: a restore/intake/pull for one company can never interleave
+  // with the next company's restore.
+  function intake(files, restoring) { const run = () => intakeNow(files, restoring); queue = queue.then(run, run); return queue; }
+  window.__INTAKE = { intake, loaded, unload, restore: () => restore(), company: cid, gen: () => gen };
   // every existing drop zone / file input in the app routes through the same store
   const route = (e, files) => { e.preventDefault(); e.stopImmediatePropagation(); intake([...files]); };
   document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('.drop,.dz'); if (z && z.id !== 'gdrop' && e.dataTransfer && e.dataTransfer.files.length) route(e, e.dataTransfer.files); }, true);

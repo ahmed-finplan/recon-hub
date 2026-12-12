@@ -24,10 +24,10 @@
     ['دليل الحسابات', 'حساب «عملاء» بكود 2211001 تحت الموردين، أو كود مكرر باسمين مختلفين.', 'انقل الحساب للمجموعة الصحيحة بالكود المقترح، واعمل قيد تصحيح بالرصيد لو الحساب عليه حركة.', '— (حساب)'],
     ['رصيد سالب / مبلغ صغير', 'بنك رصيده دائن، أو سطور بمبالغ أصغر من هللة بتتقرب لصفر.', 'راجع إشارة الرصيد والقيود العكسية، والمبالغ الصغيرة راجع مصدرها وتقريبها.']
   ];
-  const MKEY = 'rh_audit_manual_v1';
+  const MKEY = 'rh_audit_manual_v1'; const coKey = b => { const id = (window.__RHCO && window.__RHCO.active() && window.__RHCO.active().id) || ''; return id ? b + ':' + id : b; };
   let auType = ''; // selected finding type filter ('' = الكل)
-  const manual = () => { try { const a = JSON.parse(localStorage.getItem(MKEY) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
-  const saveManual = a => { try { localStorage.setItem(MKEY, JSON.stringify(a)); } catch (e) { } };
+  const manual = () => { try { const a = JSON.parse(localStorage.getItem(coKey(MKEY)) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+  const saveManual = a => { try { localStorage.setItem(coKey(MKEY), JSON.stringify(a)); } catch (e) { } };
   function addManual(scope, entry, text) {
     text = String(text || '').trim(); if (!text) return null;
     const a = manual(), n = { id: 'm' + Date.now() + Math.floor(Math.random() * 1e4), scope: scope === 'entry' ? 'entry' : 'report', entry: String(entry || '').trim(), text, created: new Date().toISOString().slice(0, 10) };

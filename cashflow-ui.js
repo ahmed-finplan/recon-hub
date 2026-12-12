@@ -17,13 +17,13 @@
   const RX_LIKE = /منصة|منصه|محفظة|محفظه|wallet|paypal|stripe|بوابة|بوابه|gateway|stc ?pay|تمارا|تابي|tabby|tamara|نقاط بيع|pos|شبكة|حوالة|حواله|تحصيل|payment|pay\b|فاي|fi$/i;
   const RXB = /بنك|بنوك|مصرف|bank|الراجحي|الراجحى|rajhi|الأهلي|الاهلي|الإنماء|الانماء|alinma|سامبا|samba|البلاد|الجزيرة|الرياض|(?:^|\s)ساب(?:\s|$)|SNB|مدى|mada/i;
   const RX_AUTO = /منصة|منصه|محفظة|محفظه|wallet|paypal|stripe|بوابة دفع|بوابه دفع|gateway|stc ?pay|تمارا|تابي|tabby|tamara|نقاط بيع|\bpos\b|فاي/i;
-  const LSN = 'rh_cashno';
-  const nox = () => { try { return String(localStorage.getItem(LSN) || '').split(/[\n,،;]+/).map(x => x.trim()).filter(Boolean); } catch (e) { return []; } };
-  const noxSave = a => { try { localStorage.setItem(LSN, a.join('\n')); } catch (e) { } };
+  const LSN = 'rh_cashno'; const coKey = b => { const id = (window.__RHCO && window.__RHCO.active() && window.__RHCO.active().id) || ''; return id ? b + ':' + id : b; };
+  const nox = () => { try { return String(localStorage.getItem(coKey(LSN)) || '').split(/[\n,،;]+/).map(x => x.trim()).filter(Boolean); } catch (e) { return []; } };
+  const noxSave = a => { try { localStorage.setItem(coKey(LSN), a.join('\n')); } catch (e) { } };
   const autoHit = (code, name) => RX_AUTO.test(name) && !RX_ACC.test(name) && !/ذمم|عملاء|مدين|receiv|مخزون|قرض|loan|إيراد|ايراد/i.test(name) && !nox().includes(String(code));
   const LS = 'rh_cashx';
-  const ux = () => { try { return String(localStorage.getItem(LS) || '').split(/[\n,،;]+/).map(x => x.trim()).filter(Boolean); } catch (e) { return []; } };
-  const uxSave = a => { try { localStorage.setItem(LS, a.join('\n')); } catch (e) { } };
+  const ux = () => { try { return String(localStorage.getItem(coKey(LS)) || '').split(/[\n,،;]+/).map(x => x.trim()).filter(Boolean); } catch (e) { return []; } };
+  const uxSave = a => { try { localStorage.setItem(coKey(LS), a.join('\n')); } catch (e) { } };
   const norm = x => String(x || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
   let PARS = null;
   const chain = code => { const c = String(code || ''); if (!PARS) { try { const k = window.__JSTCOA && window.__JSTCOA(); PARS = (k && k.parents) || []; } catch (e) { PARS = []; } } return PARS.filter(p => p.code && p.code !== c && c.startsWith(p.code)); };
@@ -259,8 +259,8 @@
   const LB = { from: '', to: '', ref: '', open: {} }; if (window.__RHDEFPERIOD) window.__RHDEFPERIOD(LB);
   const GR = [['cogs', 'تكلفة مباشرة', 'Direct cost'], ['opex', 'مصروفات تشغيلية (نقدية)', 'Operating expenses (cash)'], ['dep', 'الإهلاك (غير نقدي)', 'Depreciation (non-cash)'], ['prov', 'مخصصات وبنود غير نقدية أخرى', 'Provisions and other non-cash'], ['oinc', 'إيرادات أخرى وعكوس مصروفات', 'Other income and expense reversals']];
   const RE = { dep: /إهلاك|اهلاك|استهلاك|depreciat|amortiz/i, prov: /مخصص|ديون معدومة|ديون مشكوك|شطب|انخفاض قيمة|provision|bad debt|impair|write.?off/i, cogs: /تكلفة (المبيعات|البضاعة|البضائع|المشاريع|المشروع|التشغيل|الإنتاج)|مشتريات|مقاول(ين)? (من )?الباطن|مواد خام|cost of (sales|goods|revenue)|cogs|direct cost/i };
-  const getMap = () => { try { return JSON.parse(localStorage.getItem('rh_lbmap') || '{}'); } catch (e) { return {}; } };
-  const setMap = m => { try { localStorage.setItem('rh_lbmap', JSON.stringify(m)); } catch (e) { } };
+  const getMap = () => { try { return JSON.parse(localStorage.getItem(coKey('rh_lbmap')) || '{}'); } catch (e) { return {}; } };
+  const setMap = m => { try { localStorage.setItem(coKey('rh_lbmap'), JSON.stringify(m)); } catch (e) { } };
   function calc() {
     const L0 = lines(); if (!L0) return null; const map = getMap();
     const L = L0.filter(l => (!LB.from || (l.date && l.date >= LB.from)) && (!LB.to || (l.date && l.date <= LB.to)));
