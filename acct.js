@@ -568,7 +568,7 @@
     const sum = (arr, f) => arr.reduce((a, l) => a + f(l), 0);
     // identical lines (same source, entry no, date, account, amounts) listed twice
     const seen = {}, dupLines = []; let all = [];
-    lines.map(norm).forEach(l => { const k = [l.src, l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.ds, l.date, l.code, Math.round(l.dr * 100), Math.round(l.cr * 100)].join('|'); if (seen[k]) { dupLines.push(l); if (opt.dedupe) return; } seen[k] = 1; all.push(l); });
+    lines.map(norm).forEach(l => { const k = [l.src, l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.ds, l.date, l.code, Math.round(l.dr * 100), Math.round(l.cr * 100)].join('|'); if (seen[k]) { dupLines.push(l); if (opt.dedupe !== false) return; } seen[k] = 1; all.push(l); });
     // Group into entries. Entry numbers repeat across source types and years in
     // Daftra, so the key is source + date + number, never the number alone:
     // grouping by number alone merges a sale with a later settlement and the
@@ -608,8 +608,8 @@
       const customerCr = sum(L.filter(l => (/^1204/.test(l.code) || /عميل|عملاء|customer|receivable/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.cr);
       const supplierDr = sum(L.filter(l => (/^2211/.test(l.code) || /مورد|supplier/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.dr);
       const vatDrSide = outDr + genDr0 + stDr, vatCrSide = inCr + genCr0 + stCr;
-      e.retSales = !descSettle && (retSalesDesc || (e.revDr > 0.005 && vatDrSide > 0.005) || (customerCr > 0.005 && vatDrSide > 0.005 && e.revCr < 0.005 && /مرتجع|مردود|return/i.test(e.desc + ' ' + acctNames)));
-      e.retPurch = !descSettle && (retPurchDesc || (e.purchCr > 0.005 && vatCrSide > 0.005) || (supplierDr > 0.005 && vatCrSide > 0.005 && e.purchDr < 0.005));
+      e.retSales = !(descSettle && !retSalesDesc) && (retSalesDesc || (e.revDr > 0.005 && vatDrSide > 0.005) || (customerCr > 0.005 && vatDrSide > 0.005 && e.revCr < 0.005 && /مرتجع|مردود|return/i.test(e.desc + ' ' + acctNames)));
+      e.retPurch = !(descSettle && !retPurchDesc) && (retPurchDesc || (e.purchCr > 0.005 && vatCrSide > 0.005) || (supplierDr > 0.005 && vatCrSide > 0.005 && e.purchDr < 0.005));
       // Opening/closing entries are not period sales/purchases/VAT. Classify by
       // substance: opening narration, or a P&L-zeroing entry against equity.
       // A mid-year entry merely NAMED إقفال against inventory stays operating.
@@ -740,23 +740,40 @@
     // Settlement evidence per quarter vs computed return: clearing entries
     // (Dr محصلة / Cr مدفوعة) are the reference; direct payments are evidence
     // only when no clearing entry exists for that quarter (no double count).
+    // Cumulative settlement entry (Ahmed 0709 dated 2026-09-30, components
+    // 564,966.61/544,937.03 = Q1+Q2+Q3, narration naming an earlier quarter):
+    // attributing it to the named quarter double-counted Q2 settleNet
+    // (25,007.40) and left Q3 with only its payment. Detect by substance:
+    // components far above the named quarter but matching cumulative computed
+    // output through the entry-date quarter -> attribute to date quarter and
+    // derive that quarter alone by subtracting prior quarters' settlements.
+    entries.filter(e => !e.excluded && e.kind === 'settlement' && e.evQ && e.date).forEach(e => {
+      const dy = +e.date.slice(0, 4), dq = Math.floor((+e.date.slice(5, 7) - 1) / 3) + 1;
+      if (dy === e.evQ.y && dq === e.evQ.q) return;
+      const named = qsAll.find(x => x.y === e.evQ.y && x.q === e.evQ.q);
+      const cumOut = qsAll.filter(x => x.y === dy && x.q <= dq).reduce((a, x) => a + x.c.outVat, 0);
+      if (named && e.settleOut > Math.max(named.c.outVat, 1) * 1.3 && Math.abs(e.settleOut - cumOut) <= Math.max(1000, cumOut * 0.02)) { e.cumulative = true; e.cumOut = e.settleOut; e.cumIn = e.settleIn; e.cumNet = e.settleNet; e.evQ = { y: dy, q: dq }; }
+    });
     qsAll.forEach(Q => { Q.settleNet = 0; Q.settleOut = 0; Q.settleIn = 0; Q.settleEntries = []; Q.payEntries = []; });
     entries.filter(e => !e.excluded && e.kind && e.evQ).forEach(e => {
       let Q = qsAll.find(x => x.y === e.evQ.y && x.q === e.evQ.q);
       if (!Q) { const a = e.evQ.y + '-' + String((e.evQ.q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(e.evQ.y, e.evQ.q * 3, 0)).toISOString().slice(0, 10); const c = calc(a, b); Q = { y: e.evQ.y, q: e.evQ.q, a, b, c, net: c.outVat - c.inVat, paid: 0, pays: [], settleNet: 0, settleOut: 0, settleIn: 0, settleEntries: [], payEntries: [] }; qsAll.push(Q); qsAll.sort((x, z) => x.a < z.a ? -1 : 1); }
       (e.kind === 'settlement' ? Q.settleEntries : Q.payEntries).push(e);
     });
+    let priorSettleOut = 0, priorSettleIn = 0, priorSettleNet = 0, priorSettleYear = null;
     qsAll.forEach(Q => {
+      if (priorSettleYear !== Q.y) { priorSettleOut = 0; priorSettleIn = 0; priorSettleNet = 0; priorSettleYear = Q.y; }
       const src = Q.settleEntries.length ? Q.settleEntries : Q.payEntries;
-      Q.settleNet = src.reduce((a, e) => a + e.settleNet, 0);
-      Q.settleOut = Q.settleEntries.reduce((a, e) => a + e.settleOut, 0);
-      Q.settleIn = Q.settleEntries.reduce((a, e) => a + e.settleIn, 0);
+      const cum = Q.settleEntries.find(e => e.cumulative);
+      if (cum) { Q.settleOut = cum.cumOut - priorSettleOut; Q.settleIn = cum.cumIn - priorSettleIn; Q.settleNet = cum.cumNet - priorSettleNet; Q.cumulativeSettle = cum; }
+      else { Q.settleNet = src.reduce((a, e) => a + e.settleNet, 0); Q.settleOut = Q.settleEntries.reduce((a, e) => a + e.settleOut, 0); Q.settleIn = Q.settleEntries.reduce((a, e) => a + e.settleIn, 0); }
+      if (Q.settleEntries.length) { priorSettleOut += Q.settleOut; priorSettleIn += Q.settleIn; priorSettleNet += Q.settleNet; }
       Q.hasSettle = src.length > 0;
       Q.diffNet = Q.hasSettle ? Q.net - Q.settleNet : null;
       Q.diffOut = Q.settleEntries.length ? Q.c.outVat - Q.settleOut : null;
       Q.diffIn = Q.settleEntries.length ? Q.c.inVat - Q.settleIn : null;
     });
-    let carry = 0; qsAll.forEach(Q => { Q.carryIn = carry; Q.due = Q.net - carry; if (Q.due < -0.5) { carry = -Q.due; Q.credit = carry; } else carry = 0; Q.rem = Math.max(Q.due, 0); });
+    let carry = 0; qsAll.forEach(Q => { Q.carryIn = carry; Q.effectiveNet = Q.hasSettle ? Q.settleNet : Q.net; Q.due = Q.effectiveNet - carry; if (Q.due < -0.5) { carry = -Q.due; Q.credit = carry; } else carry = 0; Q.rem = Math.max(Q.due, 0); });
     const prior = []; const pays = entries.filter(e => !e.excluded && Math.abs(e.pay) > 0.005).sort((x, y) => x.date < y.date ? -1 : 1);
     pays.forEach(e => { let amt = e.pay; let cand = qsAll.filter(Q => Q.a <= e.date); const ev = e.evQ && qsAll.find(Q => Q.y === e.evQ.y && Q.q === e.evQ.q); if (ev) cand = [ev].concat(cand.filter(Q => Q !== ev)); if (amt > 0) { for (const Q of cand) { if (amt < 0.005) break; const cap = Math.max(Q.rem, (Q.hasSettle ? Q.settleNet : 0) - Q.paid, 0); if (cap > 0.005) { const t = Math.min(cap, amt); Q.rem = Math.max(Q.rem - t, 0); Q.paid += t; Q.pays.push({ date: e.date, no: e.no, amount: t }); amt -= t; } } if (amt > 0.005) { const last = cand[cand.length - 1]; if (last && last.due > 0.5) { last.paid += amt; last.over = (last.over || 0) + amt; last.pays.push({ date: e.date, no: e.no, amount: amt }); } else prior.push({ date: e.date, no: e.no, amount: amt }); } } else { const last = cand.find(Q => Q.credit > 0) || null; if (last) { last.paid += amt; last.pays.push({ date: e.date, no: e.no, amount: amt }); } else prior.push({ date: e.date, no: e.no, amount: amt }); } });
     qsAll.forEach(Q => { Q.setl = Q.paid; Q.st = Math.abs(Q.net) < 0.5 && !Q.carryIn && !Q.hasSettle ? 'لا ضريبة' : Q.due < -0.5 && !(Q.hasSettle && Q.settleNet > 0.5) ? 'رصيد دائن يُرحَّل للربع التالي' : Math.abs(Q.due) < 0.5 && !Q.hasSettle ? 'لا ضريبة مستحقة بعد الرصيد المرحّل' : Q.hasSettle && Math.abs(Q.diffNet) > 1 ? 'يوجد قيد تسوية بمبلغ مختلف عن المحسوب — راجع الفرق' : Q.rem < 1 && Q.paid > Q.due + 1 ? 'مدفوع بزيادة' : Q.rem < 1 && Q.paid > 0.5 ? 'تم تسويته وسداده' : Q.hasSettle ? 'تمت التسوية — بانتظار السداد' : Q.paid > 0.5 ? 'تسوية جزئية' : 'لم يُسوَّ'; });
@@ -764,7 +781,7 @@
     const y0 = from ? from.slice(0, 4) : to ? to.slice(0, 4) : (actDates.length ? actDates[actDates.length - 1].slice(0, 4) : dates.length ? dates[dates.length - 1].slice(0, 4) : String(new Date().getFullYear()));
     const qs = [1, 2, 3, 4].map(q => qsAll.find(Q => String(Q.y) === y0 && Q.q === q) || (() => { const a = y0 + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(+y0, q * 3, 0)).toISOString().slice(0, 10); const c = calc(a, b); return { y: +y0, q, a, b, c, net: c.outVat - c.inVat, paid: 0, pays: [], carryIn: 0, due: c.outVat - c.inVat, rem: Math.max(c.outVat - c.inVat, 0), setl: 0, st: 'لا ضريبة', settleNet: 0, settleOut: 0, settleIn: 0, settleEntries: [], payEntries: [], hasSettle: false, diffNet: null, diffOut: null, diffIn: null }; })());
     const qa = from && qsAll.find(Q => Q.a === from); cur.carryIn = qa ? qa.carryIn : 0;
-    return { cur, qs, qsAll, year: y0, lines: all.length, dups: dupLines.length, dupEx: dupLines.slice(0, 5).map(l => (l.no || '') + ' ' + l.code + ' ' + (l.dr || l.cr)), dedupe: !!opt.dedupe, settlements: entries.filter(e => e.settle), settleEntries: entries.filter(e => !e.excluded && e.kind).sort((x, z) => x.date < z.date ? -1 : 1), excluded: entries.filter(e => e.excluded), prior };
+    return { cur, qs, qsAll, year: y0, lines: all.length, dups: dupLines.length, dupEx: dupLines.slice(0, 5).map(l => (l.no || '') + ' ' + l.code + ' ' + (l.dr || l.cr)), dedupe: opt.dedupe !== false, settlements: entries.filter(e => e.settle), settleEntries: entries.filter(e => !e.excluded && e.kind).sort((x, z) => x.date < z.date ? -1 : 1), excluded: entries.filter(e => e.excluded), prior };
   }
   // ---- VAT (ZATCA return layout: 16 boxes) and tax report
   const r2 = x => Math.round(x * 100) / 100;
