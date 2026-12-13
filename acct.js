@@ -55,6 +55,7 @@
   function detect(aoa, fname) {
     const flat = (aoa.slice(0, 4).map(r => r.map(S).join('|')).join('||'));
     const h0 = (aoa[0] || []).map(S).join('|');
+    if (/(?:^|[-_])tax(?:[-_.]|$)|tax-computed/i.test(String(fname || ''))) return null; // tax-rate/computed-tax dataset: its amount column is a rate/total, never a trial balance
     if (/كود الحساب/.test(h0) && /مستوى|مستوي/.test(h0)) return 'coa';
     if (/(^|\|)(code|account code)(\||$)/i.test(h0) && /account name/i.test(h0) && /(^|\|)(type|account_type)(\||$)/i.test(h0)) return 'coa'; // Odoo chart export: Code | Account Name | Type
     if (/الأرصدة/.test(h0) && /الكود/.test(h0)) return 'tb';
@@ -300,6 +301,7 @@
     if (!partners) partners = rx(curA, /(^|[\s\-:()\/])جاري\s+(ال)?(شرك|شريك|مالك|مدير)|partner|current account.*(owner|partner)/i).reduce((a, r) => a + r.net, 0);
     if (!ar) ar = rx(curA, /عميل|عملاء|مدينو|customer|receivable/i, /^12041/).filter(r => r.net > 0 && !/(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])/.test(nm(r))).reduce((a, r) => a + r.net, 0);
     if (!ap) ap = -rx(liabR.filter(r => !/vat|ضريب|wage|salar|رواتب|أجور|اجور|accrued|مستحق/i.test(nm(r))), /مورد|دائنو|supplier|payable/i, /^2211/).reduce((a, r) => a + r.net, 0);
+    const provisions = -rows.filter(r => r['المستوى الأول'] === 'الخصوم' && /مخصص|provision/i.test(nm(r))).reduce((a, r) => a + r.net, 0); // onerous-contract etc: credit provision in liabilities, zakat must see it without manual re-entry
     const ca = bs.assetsCurrent.total, cl = bs.liabCurrent.total;
     const unclLiab = bs.liabOther.total, unclAssets = bs.assetsOther.total;
     const liqBlocked = Math.abs(unclLiab) > 0.005 || Math.abs(unclAssets) > 0.005; // current/non-current unknown: no liquidity verdict
@@ -341,7 +343,7 @@
     { const seen = {}, dups = []; merged.t.rows.forEach(r => { const k = [r['كود الحساب'], r['اسم الحساب'], r['مدين (SAR)'], r['دائن (SAR)']].join('|'); if (seen[k] && (r['مدين (SAR)'] || r['دائن (SAR)'])) dups.push(r['كود الحساب'] + ' ' + r['اسم الحساب']); seen[k] = 1; }); if (dups.length) sanity.push('صفوف مكررة بنفس الكود والاسم والمبالغ في الميزان (' + dups.length + '): قد تكون مضافة مرتين. ' + dups.slice(0, 5).join('، ')); }
     { const rd = rows.reduce((a, r) => a + r['مدين (SAR)'], 0), rc = rows.reduce((a, r) => a + r['دائن (SAR)'], 0); if (Math.abs(rd - rc) > 1) sanity.push('الميزان لا يتوازن بعد استبعاد صفوف «No» والصفوف الأب: مدين ' + Math.round(rd) + ' ودائن ' + Math.round(rc) + ' (الفرق ' + Math.round(rd - rc) + '). راجع الصفوف المستبعدة أو المكررة.'); }
     const mgmt = { 'نسبة التداول بعد استبعاد جاري الشركاء': !liqBlocked && cl ? (ca - partners) / cl : null, 'النسبة السريعة بعد استبعاد جاري الشركاء': !liqBlocked && cl ? (ca - inv - partners) / cl : null };
-    return { finC, pdays, daysKnown, periodLabel, annualized: false, liqBlocked, unclLiab, unclAssets, vatPct, eqCurPL, dblPL, eqTot, mgmt, sanity, unclassified: { exp: unclExp, rev: unclRev, rows: unclRows }, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, otherExpOnly, operatingExp, sellExp, opex, opProfit, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['المستوى الأول'] === 'الإيرادات', -1), sales: sect('إيرادات المبيعات', r => r['المستوى الثاني'] === 'إيرادات المبيعات', -1), otherRev: sect('إيرادات أخرى', r => ['إيرادات أخرى', 'إيرادات أخرى/غير مصنفة'].includes(r['المستوى الثاني']), -1), cogs: sect('تكلفة المبيعات', r => r['المستوى الثاني'] === 'تكلفة المبيعات', 1), exp: sect('المصروفات', r => r['المستوى الأول'] === 'المصروفات' && r['المستوى الثاني'] !== 'تكلفة المبيعات', 1) } };
+    return { provisions, finC, pdays, daysKnown, periodLabel, annualized: false, liqBlocked, unclLiab, unclAssets, vatPct, eqCurPL, dblPL, eqTot, mgmt, sanity, unclassified: { exp: unclExp, rev: unclRev, rows: unclRows }, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, otherExpOnly, operatingExp, sellExp, opex, opProfit, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['المستوى الأول'] === 'الإيرادات', -1), sales: sect('إيرادات المبيعات', r => r['المستوى الثاني'] === 'إيرادات المبيعات', -1), otherRev: sect('إيرادات أخرى', r => ['إيرادات أخرى', 'إيرادات أخرى/غير مصنفة'].includes(r['المستوى الثاني']), -1), cogs: sect('تكلفة المبيعات', r => r['المستوى الثاني'] === 'تكلفة المبيعات', 1), exp: sect('المصروفات', r => r['المستوى الأول'] === 'المصروفات' && r['المستوى الثاني'] !== 'تكلفة المبيعات', 1) } };
   }
 
   // ---- 4. Clients / suppliers

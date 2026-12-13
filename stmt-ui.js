@@ -162,6 +162,9 @@
     for (let i = 0; i < items.length && credit > 0; i++) { const t = Math.min(items[i].amt, credit); items[i].amt -= t; credit -= t; }
     const b = [0, 0, 0, 0]; items.forEach(o => { if (o.amt <= 0.005) return; const a = days(o.date, asOf); b[a <= 30 ? 0 : a <= 60 ? 1 : a <= 90 ? 2 : 3] += o.amt; }); return b.map(x => R2(Math.max(x, 0)));
   }
+  const natCc = l => String((l && l.acctType) || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const isRevCc = l => /^(income|income_other|other_income)$/.test(natCc(l)) ? true : /^(expense|expenses|expense_direct_cost|cost_of_revenue|expense_depreciation|depreciation)$/.test(natCc(l)) ? false : /^4/.test(l.code); // Odoo nature beats code: 400950 contract cost is cost, 500100 sales is revenue
+  const isCostCc = l => /^(expense|expenses|expense_direct_cost|cost_of_revenue|expense_depreciation|depreciation)$/.test(natCc(l)) ? true : /^(income|income_other|other_income)$/.test(natCc(l)) ? false : /^[5-9]/.test(l.code);
   function build() {
     const L = lines(); if (!L) return null; const cust = ST.kind !== 'sup'; const pre = cust ? ST.pc : ST.ps;
     const ccE = {}; L.forEach(l => { if (l.cc && l.ek) (ccE[l.ek] = ccE[l.ek] || new Set()).add(l.cc); });
@@ -173,7 +176,7 @@
       const all = by[k].filter(l => l.date <= to), per = all.filter(l => !from || l.date >= from); const sg = l => cust ? l.dr - l.cr : l.cr - l.dr;
       const open = from ? all.filter(l => l.date < from).reduce((t, l) => t + sg(l), 0) : 0, dr = per.reduce((t, l) => t + l.dr, 0), cr = per.reduce((t, l) => t + l.cr, 0), close = all.reduce((t, l) => t + sg(l), 0);
       const ag = ageing(all, asOf, cust), ccs = [...new Set(per.map(effCc).filter(Boolean).flatMap(x => x.split(' + ')))];
-      let rev = 0; const seen = new Set(); per.forEach(l => { if (l.ek && !seen.has(l.ek)) { seen.add(l.ek); rev += (byEntry[l.ek] || []).filter(x => /^4/.test(x.code)).reduce((t, x) => t + (x.cr - x.dr), 0); } });
+      let rev = 0; const seen = new Set(); per.forEach(l => { if (l.ek && !seen.has(l.ek)) { seen.add(l.ek); rev += (byEntry[l.ek] || []).filter(x => isRevCc(x)).reduce((t, x) => t + (x.cr - x.dr), 0); } });
       return { key: k, lines: per, all, open: R2(open), dr: R2(dr), cr: R2(cr), close: R2(close), advance: R2(Math.max(-close, 0)), ag, over60: R2(Math.max(ag[2] + ag[3], 0)), ccs, rev: R2(rev), last: all.length ? all[all.length - 1].date : '' };
     });
     return { L, rows, cust, from, to, effCc, byEntry };
@@ -220,9 +223,9 @@
     const cashTot = R2(Object.values(cash).reduce((t, x) => t + x, 0)), ar = R2(C.rows.reduce((t, r) => t + r.close, 0)), ap = R2(S.rows.reduce((t, r) => t + r.close, 0));
     let h = '<div class="card"><h3>المركز النهائي (أرصدة ختامية تراكمية حتى ' + esc(C.to) + ')</h3><div class="kpis"><div class="kpi"><small>النقد والبنوك (1201/1202)</small><div>' + fmt(cashTot) + '</div></div><div class="kpi ok"><small>مستحق لنا من العملاء</small><div>' + fmt(ar) + '</div></div><div class="kpi bad"><small>مستحق علينا للموردين</small><div>' + fmt(ap) + '</div></div><div class="kpi"><small>الصافي (نقد + عملاء − موردين)</small><div>' + fmt(R2(cashTot + ar - ap)) + '</div></div></div><div class="hint">حتى تاريخ ' + esc(C.to) + '. الأرصدة الجارية من القيود، وليست قائمة مركز مالي كاملة.</div></div>';
     const perL = L.filter(l => (!C.from || l.date >= C.from) && (!C.to || l.date <= C.to));
-    const ccs = {}; perL.forEach(l => { const c = C.effCc(l) || '(بدون مركز)'; c.split(' + ').forEach(cc => { const o = ccs[cc] || (ccs[cc] = { rev: 0, cost: 0, n: 0 }); if (/^4/.test(l.code)) o.rev += l.cr - l.dr; else if (/^[5-9]/.test(l.code)) o.cost += l.dr - l.cr; o.n++; }); });
+    const ccs = {}; perL.forEach(l => { const c = C.effCc(l) || '(بدون مركز)'; c.split(' + ').forEach(cc => { const o = ccs[cc] || (ccs[cc] = { rev: 0, cost: 0, n: 0 }); if (isRevCc(l)) o.rev += l.cr - l.dr; else if (isCostCc(l)) o.cost += l.dr - l.cr; o.n++; }); });
     const custCc = {}; C.rows.forEach(r => r.ccs.forEach(c => { (custCc[c] = custCc[c] || []).push(r); }));
-    h += '<div class="card"><h3>حسب مركز التكلفة / المشروع — ' + ((C.from || ST.to) ? 'فترة ' + esc(C.from || 'من البداية') + ' → ' + esc(C.to) + ' (نفس فلتر الفترة)' : 'تراكمي: كل القيود المحمّلة (لا فلتر فترة)') + '</h3>' + tbl(['مركز التكلفة', 'إيرادات', 'تكاليف ومصروفات', 'الربح', 'عملاء مرتبطون', 'رصيد هؤلاء العملاء (ختامي تراكمي)'], Object.keys(ccs).sort().map(k => { const o = ccs[k], cl = custCc[k] || []; return [k, R2(o.rev), R2(o.cost), R2(o.rev - o.cost), cl.length, R2(cl.reduce((t, r) => t + r.close, 0))]; }), { num: [1, 2, 3, 4, 5], limit: 500 }) + '<div class="hint">المركز يؤخذ من سطر القيد أو من أي سطر في نفس القيد، وهو وسم على مستوى القيد إن جاء من سحب دفترة. الإيرادات حسابات 4، التكاليف 5 إلى 9.</div></div>';
+    h += '<div class="card"><h3>حسب مركز التكلفة / المشروع — ' + ((C.from || ST.to) ? 'فترة ' + esc(C.from || 'من البداية') + ' → ' + esc(C.to) + ' (نفس فلتر الفترة)' : 'تراكمي: كل القيود المحمّلة (لا فلتر فترة)') + '</h3>' + tbl(['مركز التكلفة', 'إيرادات', 'تكاليف ومصروفات', 'الربح', 'عملاء مرتبطون', 'رصيد هؤلاء العملاء (ختامي تراكمي)'], Object.keys(ccs).sort().map(k => { const o = ccs[k], cl = custCc[k] || []; return [k, R2(o.rev), R2(o.cost), R2(o.rev - o.cost), cl.length, R2(cl.reduce((t, r) => t + r.close, 0))]; }), { num: [1, 2, 3, 4, 5], limit: 500 }) + '<div class="hint">المركز يؤخذ من سطر القيد أو من أي سطر في نفس القيد، وهو وسم على مستوى القيد إن جاء من سحب دفترة. الإيراد والتكلفة بطبيعة الحساب من الدليل (Odoo: 400xxx تكلفة و500xxx مبيعات)، وبدون طبيعة بالكود.</div></div>';
     const sum = (rows, f) => R2(rows.reduce((t, r) => t + f(r), 0));
     h += '<div class="card"><h3>حسب العميل</h3>' + legend(true) + tbl(['العميل', 'مراكز التكلفة', 'مبيعات الفترة (إيراد في نفس القيود)', 'مدين (فواتير)', 'دائن (محصّل)', 'الرصيد', 'ملاحظة', 'متأخر > 60'], C.rows.map(r => [r.key, r.ccs.join('، '), r.rev, r.dr, r.cr, r.close, balNote(r.close, r.over60, true), r.over60]), { num: [2, 3, 4, 5, 7], limit: 1000, raw: [6], totals: [sum(C.rows, r => r.rev), sum(C.rows, r => r.dr), sum(C.rows, r => r.cr), sum(C.rows, r => r.close), '', sum(C.rows, r => r.over60)], rowCls: r => balCls(r[5], r[7]) }) + '</div>';
     h += '<div class="card"><h3>حسب المورد</h3>' + legend(false) + tbl(['المورد', 'مراكز التكلفة', 'مشتريات (دائن)', 'مدفوع (مدين)', 'الرصيد المستحق', 'ملاحظة', 'متأخر > 60'], S.rows.map(r => [r.key, r.ccs.join('، '), r.cr, r.dr, r.close, balNote(r.close, r.over60, false), r.over60]), { num: [2, 3, 4, 6], limit: 1000, raw: [5], totals: [sum(S.rows, r => r.cr), sum(S.rows, r => r.dr), sum(S.rows, r => r.close), '', sum(S.rows, r => r.over60)], rowCls: r => balCls(r[4], r[6]) }) + '</div>';
@@ -282,7 +285,7 @@
   const sm = (a, f) => R2(a.reduce((t, x) => t + f(x), 0));
   function pdData() {
     ensureCS(); ensurePrefix(); const prev = ST.kind; ST.kind = 'cust'; const C = build(); ST.kind = prev; if (!C) return null;
-    const ccAgg = {}; C.L.forEach(l => { const c = C.effCc(l); if (!c) return; c.split(' + ').forEach(cc => { const o = ccAgg[cc] || (ccAgg[cc] = { rev: 0, cost: 0 }); if (/^4/.test(l.code)) o.rev += l.cr - l.dr; else if (/^[5-9]/.test(l.code)) o.cost += l.dr - l.cr; }); });
+    const ccAgg = {}; C.L.forEach(l => { const c = C.effCc(l); if (!c) return; c.split(' + ').forEach(cc => { const o = ccAgg[cc] || (ccAgg[cc] = { rev: 0, cost: 0 }); if (isRevCc(l)) o.rev += l.cr - l.dr; else if (isCostCc(l)) o.cost += l.dr - l.cr; }); });
     // cost centers shared by more than one customer: their revenue/cost must not be credited in full to each
     const ccOwners = {}; C.rows.forEach(r => { const c0 = CS[r.key] || {}; [...new Set(r.ccs.concat(c0.ccs || []))].filter(x => !(c0.hide || []).includes(x)).forEach(cc => { (ccOwners[cc] = ccOwners[cc] || []).push(r.key); }); });
     const today = new Date().toISOString().slice(0, 10);
