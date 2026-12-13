@@ -82,6 +82,15 @@
       if (d1 === '6') return { cat: 'مصروفات أخرى/غير مصنفة', conf: 0.45 };
       return null;
     }
+    if (program === 'qoyod') { // Qoyod chart differs from Daftra: 1 assets, 2 liabilities, 3 equity, 4 revenue, 5 expenses
+      const nm = S(name);
+      if (d1 === '1') return { cat: /أثاث|معدات|سيارات|مباني|أراضي|مجمع/.test(nm) ? 'الأصول الثابتة' : 'الأصول المتداولة', conf: 0.82 };
+      if (d1 === '2') return { cat: /طويل|قرض.*طويل/.test(nm) ? 'الخصوم طويلة الأجل' : 'الخصوم المتداولة', conf: 0.82 };
+      if (d1 === '3') return { cat: 'حقوق الملكية', conf: 0.85 };
+      if (d1 === '4') return { cat: /أخرى|فوائد|خصم مكتسب/.test(nm) ? 'إيرادات أخرى' : 'إيرادات المبيعات', conf: 0.82 };
+      if (d1 === '5') return { cat: /تكلفة/.test(nm) ? 'تكلفة المبيعات' : /إهلاك|اهلاك/.test(nm) ? 'مصروفات الإهلاك' : /تسويق|بيع/.test(nm) ? 'مصروفات بيعية وتسويقية' : 'مصروفات إدارية وعمومية', conf: 0.82 };
+      return null;
+    }
     if (program === 'sap') return null; // SAP GL ranges are company-defined: never guess from code
     // Daftra / Qoyod / Wafeq / Zoho-SA / generic Saudi scheme
     const known = { 11: 'الأصول الثابتة', 12: 'الأصول المتداولة', 21: 'الخصوم المتداولة', 22: 'الخصوم طويلة الأجل', 41: 'إيرادات المبيعات', 42: 'إيرادات أخرى', 51: 'تكلفة المبيعات', 52: 'مصروفات إدارية وعمومية', 53: 'مصروفات الإهلاك', 54: 'مصروفات أخرى', 55: 'مصروفات تشغيلية', 56: 'مصروفات بيعية وتسويقية' }[d2];
@@ -223,14 +232,14 @@
     add('لا أكواد مكررة في الدليل', !dups.length, dups.length ? 'مكرر: ' + dups.slice(0, 5).join('، ') : '');
     const byEntry = {}; journals.forEach(l => { const k = S(l.no || l.entry || l['رقم القيد']) || '?'; const o = byEntry[k] || (byEntry[k] = { d: 0, c: 0 }); o.d += +l.debit || +l['مدين'] || 0; o.c += +l.credit || +l['دائن'] || 0; });
     const badEntries = Object.keys(byEntry).filter(k => Math.abs(byEntry[k].d - byEntry[k].c) > 0.01);
-    add('كل قيد متوازن مدين = دائن', journals.length > 0 && !badEntries.length, journals.length ? (badEntries.length ? 'قيود غير متوازنة: ' + badEntries.slice(0, 5).join('، ') : Object.keys(byEntry).length + ' قيد متوازن') : 'لا قيود مسحوبة: التقارير المحسوبة غير متاحة، ارفع CSV القيود');
+    add('كل قيد متوازن مدين = دائن', (journals.length > 0 || input.journalsOptional) && !badEntries.length, journals.length ? (badEntries.length ? 'قيود غير متوازنة: ' + badEntries.slice(0, 5).join('، ') : Object.keys(byEntry).length + ' قيد متوازن') : 'لا قيود مسحوبة: التقارير المحسوبة غير متاحة، ارفع CSV القيود');
     const m = input.mapping || (coa.length ? buildMapping(coa, input) : null);
     add('تصنيف الدليل مكتمل ومتوازن', !!(m && m.gate.ok), m ? ('اكتمال ' + m.completeness + '%، غير مصنف ' + m.counts.unclassified + '، مراجعة ' + m.counts.review) : 'لا دليل لفحصه');
     const badInv = invoices.filter(v => { const u = +v.untaxed || +v['قبل الضريبة'] || 0, t = +v.tax || +v['الضريبة'] || 0, tot = +v.total || +v['الإجمالي'] || 0; return tot && Math.abs(u + t - tot) > 0.02; });
     add('فواتير متسقة (قبل الضريبة + الضريبة = الإجمالي)', !badInv.length, invoices.length ? (badInv.length ? badInv.length + ' فاتورة غير متسقة' : invoices.length + ' فاتورة متسقة') : 'لا فواتير مسحوبة (اختياري)');
     return { ok: checks.every(c => c.ok), checks };
   }
-  const api = { acceptanceTest, CATS, L1_OF, PROGRAMS, detectProgram, typeCat, nameCat, codeCat, classify, buildMapping, gateCheck, aiPrompt, aiReviewPrompt, parseAiSuggestions, approvedMap, loadSaved, saveSaved, STORE_KEY };
+  const api = { acceptanceTest, buildWizard, previewTotals, suggestTargetCode, TARGET_PREFIX, CATS, L1_OF, PROGRAMS, detectProgram, typeCat, nameCat, codeCat, classify, buildMapping, gateCheck, aiPrompt, aiReviewPrompt, parseAiSuggestions, approvedMap, loadSaved, saveSaved, STORE_KEY };
   root.ChartMap = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
