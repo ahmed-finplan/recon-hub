@@ -76,8 +76,8 @@
     p.step('Promoted Headers', 'Table.PromoteHeaders(Source, [PromoteAllScalars=true])', () => fromAoa(aoa, 0));
     const cc = p.t.cols;
     const col = re => cc.find(c => re.test(c));
-    const cCode = col(/كود/), cName = col(/اسم/), cType = col(/نوع/), cLvl = col(/مستو/), cCost = col(/مركز/);
-    p.step('Text-trim account code', 'Table.TransformColumns(..., {{"كود الحساب", each Text.Trim(Text.From(_)), type text}})', t => T(['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مستوى الحساب', 'مركز التكلفة'], t.rows.filter(r => S(r[cCode]) !== '').map(r => ({ 'كود الحساب': S(r[cCode]), 'اسم الحساب': S(r[cName]), 'نوع الحساب': S(r[cType]), 'مستوى الحساب': S(r[cLvl]), 'مركز التكلفة': S(r[cCost]) }))));
+    const cCode = col(/كود/), cName = col(/اسم/), cType = col(/نوع/), cLvl = col(/مستو/), cCost = col(/مركز/), cDepth = col(/عمق|JournalAccount\.level$|^level$/i);
+    p.step('Text-trim account code', 'Table.TransformColumns(..., {{"كود الحساب", each Text.Trim(Text.From(_)), type text}})', t => T(['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مستوى الحساب', 'مركز التكلفة', 'عمق الحساب'], t.rows.filter(r => S(r[cCode]) !== '').map(r => ({ 'كود الحساب': S(r[cCode]), 'اسم الحساب': S(r[cName]), 'نوع الحساب': S(r[cType]), 'مستوى الحساب': S(r[cLvl]), 'مركز التكلفة': S(r[cCost]), 'عمق الحساب': S(r[cDepth]) }))));
     return p;
   }
   // ---- 2. Trial balance
@@ -123,8 +123,13 @@
   // leaves + remainders always sum to the parent total exactly once.
   function settleHierarchy(rows, hasOwnBalance) {
     const code = r => String(r['كود الحساب'] || '');
+    // Real depth beats code prefix: Daftra 520 (level 3, project meals) is a SIBLING of
+    // 5201-5209 (level 3, admin), not their parent — prefix alone invented a -149,775.12
+    // "parent remainder" by subtracting the admin accounts from 520's own 2,589.80.
+    const depth = r => { const v = r['عمق الحساب'] !== undefined && r['عمق الحساب'] !== '' ? r['عمق الحساب'] : (r['JournalAccount.level'] !== undefined ? r['JournalAccount.level'] : r.level); const n = parseInt(v, 10); if (n > 0) return n; const m = /مستوى\s*(\d+)/.exec(String(r['مستوى الحساب'] || '')); return m ? parseInt(m[1], 10) : null; };
+    const isDesc = (r, x) => code(x).length > code(r).length && code(x).startsWith(code(r)) && !(depth(r) !== null && depth(x) !== null && depth(x) <= depth(r));
     rows.forEach(r => { r.net = r['مدين (SAR)'] - r['دائن (SAR)']; });
-    const hasKids = r => rows.some(x => x !== r && code(x).length > code(r).length && code(x).startsWith(code(r)));
+    const hasKids = r => rows.some(x => x !== r && isDesc(r, x));
     rows.forEach(r => { r.posting = !hasKids(r) && !r._att && !(r._groupRows && r._groupRows.length); });
     const parents = rows.filter(r => !r.posting).sort((a, b) => code(b).length - code(a).length);
     const added = [];
@@ -133,7 +138,7 @@
       // exactly one coverage basis: typed immediate children (each at its own total), else code descendants
       const covered = (r._groupRows && r._groupRows.length)
         ? r._groupRows.reduce((a, x) => a + x.net, 0)
-        : rows.concat(added).filter(x => x.posting && x !== r && ((code(x).length > code(r).length && code(x).startsWith(code(r))) || (r._att && code(x) === r._att))).reduce((a, x) => a + x.net, 0);
+        : rows.concat(added).filter(x => x.posting && x !== r && (isDesc(r, x) || (r._att && code(x) === r._att))).reduce((a, x) => a + x.net, 0);
       const rem = Math.round((r.net - covered) * 100) / 100;
       if (Math.abs(rem) > 0.005) added.push(Object.assign({}, r, {
         'اسم الحساب': String(r['اسم الحساب'] || '') + ' (ترحيل مباشر على الحساب الرئيسي — باقي الأب)',
