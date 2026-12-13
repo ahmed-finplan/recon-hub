@@ -63,14 +63,20 @@
     ['مصروفات الإهلاك', /^(?!.*(مجمع|accumulated)).*(مصروف|مصاريف)?\s*(إهلاك|اهلاك|استهلاك)|depreciation expense/i, 0.9],
     ['الأصول الثابتة', /مجمع\s*(ال)?(إهلاك|اهلاك)|accumulated depreciation/i, 0.95],
     ['حقوق الملكية', /رأس المال|أرباح مرحلة|أرباح مبقاة|احتياطي|جاري الشريك|retained earnings|share capital|owner'?s equity/i, 0.92],
+    ['إيرادات أخرى', /إيرادات أخرى|other income/i, 0.9], // z58: 4201 high-confidence other income; gross substance in acct.js
     ['إيرادات المبيعات', /^(إيرادات?|مبيعات)(\s|$)|sales revenue|service revenue/i, 0.85],
-    ['الأصول المتداولة', /ضريبة.*مدخلات|مدخلات.*ضريبة|input vat|vat (receivable|recoverable)/i, 0.92],
-    ['الخصوم المتداولة', /ضريبة.*مخرجات|مخرجات.*ضريبة|output vat|vat payable/i, 0.92],
+    ['الأصول المتداولة', /ضريبة.*(مدخلات|مستردة|مدينة)|مدخلات.*ضريبة|input vat|vat (receivable|recoverable)/i, 0.92],
+    ['الخصوم المتداولة', /ضريبة.*(مخرجات|مستحقة|دائنة)|مخرجات.*ضريبة|output vat|vat payable/i, 0.92],
+    ['الأصول المتداولة', /^(عميل|عملاء|مخزون|بضاعة)$/i, 0.9],
+    ['الخصوم المتداولة', /^(مورد|موردون|دائنون)$/i, 0.9],
+    ['مصروفات إدارية وعمومية', /^(إيجار|ايجار|رواتب|أجور|اجور)$/i, 0.88],
+    ['مصروفات بيعية وتسويقية', /^(تسويق|دعاية وإعلان|إعلان)$/i, 0.88],
     ['الأصول المتداولة', /^(cash|bank|petty cash|accounts receivable|trade receivables?|inventory|stock|prepaid.*|النقدية|الصندوق|البنك|عملاء|مدينون|مخزون|مصروفات مدفوعة مقدمًا)$/i, 0.9],
     ['الخصوم المتداولة', /^(accounts payable|trade payables?|accrued.*|موردون|دائنون|مصروفات مستحقة)$/i, 0.9],
     ['الأصول الثابتة', /^(equipment|furniture|vehicles?|buildings?|land|معدات|أثاث|سيارات|مباني|أراضي)$/i, 0.9],
+    ['الأصول الثابتة', /(معدات|أثاث|اثاث|سيارات|مركبات|آلات|مباني|أراضي|اراضي)/i, 0.9], // z58: 1501 معدات under prefix 15 -> PPE high-confidence
   ];
-  function nameCat(name) { const n = S(name); for (const [cat, re, conf] of NAME_RULES) if (re.test(n)) return { cat, conf }; return null; }
+  function nameCat(name) { const n = S(name); if (/مصروف|إيجار|ايجار|صيانة/.test(n) && !/مجمع|متراكم|إهلاك|اهلاك/.test(n) && !/^(إيجار|ايجار)$/.test(n)) return null; for (const [cat, re, conf] of NAME_RULES) if (re.test(n)) return { cat, conf }; return null; }
 
   // ---- program code schemes (only when nature+name do not decide) ----
   function codeCat(code, program, name) {
@@ -157,7 +163,8 @@
     const unclAmt = uncl.reduce((s, r) => s + Math.abs(r.net), 0), reviewAmt = review.reduce((s, r) => s + Math.abs(r.net), 0);
     const totalAmt = rows.reduce((s, r) => s + Math.abs(r.net), 0);
     const gate = gateCheck({ debit: totD, credit: totC, unclassified: uncl, unclassifiedAmt: unclAmt, review, reviewAmt, totalAmt });
-    return { detection: det, rows, totals: { debit: totD, credit: totC, diff: totD - totC }, counts: { all: rows.length, auto: rows.filter(r => r.status === 'auto').length, review: review.length, unclassified: uncl.length }, completeness: totalAmt ? Math.round((1 - unclAmt / totalAmt) * 1000) / 10 : 100, gate };
+    const contra = rows.filter(r => /مجمع\s*(ال)?(إهلاك|اهلاك)|accumulated depreciation/i.test(r.name) && r.net < 0).reduce((s, r) => s - r.net, 0); // z58 contra-asset credit
+    return { detection: det, rows, totals: { debit: totD, credit: totC, diff: totD - totC, contra, debitNet: totD - contra, creditNet: totC - contra }, counts: { all: rows.length, auto: rows.filter(r => r.status === 'auto').length, review: review.length, unclassified: uncl.length }, completeness: totalAmt ? Math.round((1 - unclAmt / totalAmt) * 1000) / 10 : 100, gate };
   }
   function gateCheck(g) {
     // STRICT acceptance gate: a wrong report must not be approved/exported silently.

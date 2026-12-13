@@ -151,7 +151,9 @@
   async function testConn() {
     const cfg = cfgNow();
     if (cfg.prog === 'daftra') return H().toast(T('اختبار دفترة من الإعدادات، أو اضغط اسحب الكل.', 'Test Daftra in Settings, or press Pull all.'));
-    if (!cfg.key) return H().toast(T('اكتب المفتاح أو التوكن أولًا (مخفي، لا يُحفظ هنا).', 'Enter the key/token first (masked, not stored here).'));
+    if (!cfg.key) { const cn = cfg.prog === 'zoho' && window.__RHCO && window.__RHCO.conn ? window.__RHCO.conn() : null;
+      if (cn && (cn.zClientId || cn.zSecret || cn.zCode || cn.org)) return H().toast(T('إعدادات Zoho محفوظة (Client/Secret/Code/Organization). اضغط «تبديل كود Zoho» للحصول على Access Token ثم اختبار الاتصال.', 'Zoho settings are saved. Press Exchange Zoho code to get the access token, then Test.'));
+      return H().toast(T('اكتب المفتاح أو التوكن أولًا (مخفي، لا يُحفظ هنا).', 'Enter the key/token first (masked, not stored here).')); }
     ST.log = []; window.__render();
     try { const r = await window.__APIPROV.test(cfg); log('✓ ' + cfg.prog + ' test connection OK' + (r.rows !== undefined ? ' (clients: ' + r.rows + ')' : '')); H().toast(T('✅ الاتصال سليم (قراءة فقط).', '✅ Connection works (read only).')); }
     catch (e) { ST.cors = /Failed to fetch|NetworkError|net/i.test(String(e.message)); log(cfg.prog + ' test: ' + String(e.message || e).slice(0, 320) + T(' — البديل: CSV أو السكربت المحلي.', ' — Fallback: CSV or local script.')); if (cfg.prog === 'odoo' && /خطة Odoo|CORS|Failed to fetch/i.test(String(e.message))) ST.cors = true; }
@@ -160,7 +162,9 @@
   async function pullGeneric() {
     if (window.__RHCO && !window.__RHCO.allow()) return H().toast(T('الشركة المحددة غير مفعّلة. فعّلها من الإعدادات أولًا.', 'The selected company is not activated. Activate it in Settings first.'));
     const cfg = cfgNow();
-    if (!cfg.key) return H().toast(T('اكتب المفتاح أو التوكن أولًا.', 'Enter the key/token first.'));
+    if (!cfg.key) { const cn = cfg.prog === 'zoho' && window.__RHCO && window.__RHCO.conn ? window.__RHCO.conn() : null;
+      if (cn && (cn.zClientId || cn.zSecret || cn.zCode || cn.org)) return H().toast(T('إعدادات Zoho محفوظة. اضغط «تبديل كود Zoho» للحصول على Access Token أولًا ثم جلب البيانات.', 'Zoho settings saved. Exchange the Zoho code for an access token first, then Pull.'));
+      return H().toast(T('اكتب المفتاح أو التوكن أولًا.', 'Enter the key/token first.')); }
     ST.busy = true; ST.log = []; ST.cors = false; window.__render();
     const pullCo = coId(), stale = () => coId() !== pullCo;
     try {
@@ -261,6 +265,7 @@
         + '<label>Zoho Client Secret<input id="zsec" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(cn.zSecret || '') + '"></label>'
         + '<label>Zoho grant code<input id="zcode" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(cn.zCode || '') + '"></label>'
         + '<button class="btn" id="zexchange" type="button">' + T('🔁 تبديل كود Zoho والحصول على Access Token', '🔁 Exchange Zoho code for access token') + '</button>'
+        + '<label>' + T('رابط الوسيط (حل CORS لتبديل Zoho، اختياري)', 'Proxy URL (CORS fix for Zoho exchange, optional)') + '<input id="cproxy" value="' + esc(ST.proxy) + '" dir="ltr" autocomplete="off" placeholder="https://recon-hub-odoo-proxy.<you>.workers.dev"></label>'
         + '<div class="hint">' + T('من API Console: Self Client + grant code بنطاق ZohoBooks.fullaccess.READ. التبديل بيتم من متصفحك لZoho مباشرة، ولو CORS منع، عبر وسيطك. التوكن يتحفظ مخفيًا مع الشركة عند تفعيل التذكّر، وOrganization ID ما بيتمسحش بعد التحديث.', 'Self Client + grant code (ZohoBooks.fullaccess.READ). Exchange runs browser-to-Zoho, via your proxy if CORS blocks. Token stored masked with the company on Remember; Organization ID survives reload.') + '</div>'; }
       if (ST.prog === 'generic') h += '<label>' + T('اسم هيدر المفتاح', 'Key header name') + '<input id="cheader" value="' + esc(ST.header || 'Authorization') + '" dir="ltr" autocomplete="off"></label><label>' + T('مسارات مخصصة (اختياري: journals=/...,clients=/...)', 'Custom paths (optional: journals=/...,clients=/...)') + '<input id="cpaths" value="' + esc(ST.paths) + '" dir="ltr" autocomplete="off"></label>';
     }
@@ -303,11 +308,16 @@
       let j = null;
       try { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }); j = await r.json().catch(() => null); if (!r.ok || !j || !j.access_token) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status)); }
       catch (e1) {
-        if (!ST.proxy) { H().toast(T('فشل تبديل Zoho: ', 'Zoho exchange failed: ') + e1.message); return; }
-        try { const proxy = /^https?:\/\//i.test(ST.proxy) ? ST.proxy : 'https://' + ST.proxy;
+        // z58: direct Zoho token exchange is CORS-blocked; ALWAYS fall back to the
+        // owner's Cloudflare proxy Zoho route (field value, else his known worker).
+        const proxyRaw = (ST.proxy || 'https://recon-hub-odoo-proxy.ahmed-elmoghazy056789.workers.dev').trim();
+        try { const proxy = /^https?:\/\//i.test(proxyRaw) ? proxyRaw : 'https://' + proxyRaw;
           const r = await fetch(proxy, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: url, zoho: true, form }) });
-          j = await r.json().catch(() => null); if (!r.ok || !j || !j.access_token) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status));
-        } catch (e2) { H().toast(T('فشل تبديل Zoho مباشرة وعبر الوسيط: ', 'Zoho exchange failed direct and via proxy: ') + e2.message); return; } }
+          j = await r.json().catch(() => null);
+          if (!r.ok || !j || !j.access_token) { const em = (j && (j.error || j.message)) || ('HTTP ' + r.status);
+            if (/target must be|read-only proxy|origin not allowed/i.test(em)) throw new Error(T('الوسيط لسه بنسخته القديمة ومفيهوش مسار Zoho: حدّث كود Cloudflare Worker من odoo-proxy/cloudflare-worker.js واعمل Deploy، وبعدين اضغط التبديل تاني. (', 'Proxy worker is outdated (no Zoho route): redeploy odoo-proxy/cloudflare-worker.js, then exchange again. (') + em + ')');
+            throw new Error(em); }
+        } catch (e2) { H().toast(T('فشل تبديل Zoho مباشرة (CORS) وعبر الوسيط: ', 'Zoho exchange failed direct (CORS) and via proxy: ') + e2.message); return; } }
       ST._key = j.access_token;
       if (window.__RHCO && window.__RHCO.saveZoho) window.__RHCO.saveZoho({ org, zClientId: cid.trim(), zSecret: sec.trim(), zCode: '', zRefresh: j.refresh_token || cn.zRefresh || '', key: j.access_token });
       log(T('✅ Zoho: تم الحصول على Access Token (مخفي) وحفظه مع الشركة. اضغط اختبار الاتصال ثم جلب البيانات.', '✅ Zoho access token obtained (masked) and saved with the company. Press Test, then Pull.'));

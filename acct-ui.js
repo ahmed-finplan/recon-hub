@@ -42,7 +42,7 @@
   function build() {
     // Self-heal stale persisted state (pre-z57 saves / mixed cached modules):
     // re-detect every pull file from filename+headers, ignoring saved kind.
-    try { const V = '20261213z57'; window.__RH_VER = V;
+    try { const V = '20261213z58'; window.__RH_VER = V;
       ST.files.forEach(f => { const d = A.detect(f.aoa, f.name);
         if (d) f.kind = d;
         else if (/(?:^|[-_])(?:isr|bsr|tax)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(f.name || '')) f.kind = '';
@@ -112,7 +112,7 @@
     if (cm) {
       const amb = cm.rows.filter(r => r.status !== 'auto');
       h += '<div class="card" style="border:2px solid ' + (cm.gate.ok ? '#15803d' : '#b45309') + '"><h3>تهيئة الدليل والبرنامج — فحص قبل التقارير</h3>' +
-        '<div class="hint">البرنامج المتعرف عليه: <b>' + esc(cm.detection.programAr) + '</b> (ثقة ' + Math.round(cm.detection.confidence * 100) + '%: ' + esc(cm.detection.evidence.join('، ')) + '). التصنيف: طبيعة الحساب أولًا، ثم جوهر الاسم، ثم مخطط أكواد البرنامج. حسابات ' + cm.counts.all + ': تلقائي ' + cm.counts.auto + '، مراجعة ' + cm.counts.review + '، غير مصنف ' + cm.counts.unclassified + '، اكتمال التصنيف بالمبلغ ' + cm.completeness + '%. مدين ' + fmt(cm.totals.debit) + ' = دائن ' + fmt(cm.totals.credit) + '.</div>' +
+        '<div class="hint">البرنامج المتعرف عليه: <b>' + esc(cm.detection.programAr) + '</b> (ثقة ' + Math.round(cm.detection.confidence * 100) + '%: ' + esc(cm.detection.evidence.join('، ')) + '). التصنيف: طبيعة الحساب أولًا، ثم جوهر الاسم، ثم مخطط أكواد البرنامج. حسابات ' + cm.counts.all + ': تلقائي ' + cm.counts.auto + '، مراجعة ' + cm.counts.review + '، غير مصنف ' + cm.counts.unclassified + '، اكتمال التصنيف بالمبلغ ' + cm.completeness + '%. مدين ' + fmt(cm.totals.debit) + ' = دائن ' + fmt(cm.totals.credit) + ' (إجمالي قبل خصم مجمع الإهلاك).' + (cm.totals.contra ? ' مجمع الإهلاك الدائن ' + fmt(cm.totals.contra) + ' يُخصم من الأصول الثابتة، فيكون إجمالي ميزان المراجعة بعد الخصم مدين ' + fmt(cm.totals.debitNet) + ' = دائن ' + fmt(cm.totals.creditNet) + ' وهو نفس إجمالي ميزان البرنامج المصدر (دفترة بيخصم المجمع داخل الأصول الثابتة).' : '') + '</div>' +
         cm.gate.blockers.map(w => '<div style="color:#b91c1c;font-weight:700">⛔ ' + esc(w) + '</div>').join('') +
         cm.gate.warnings.map(w => '<div style="color:#b45309;font-weight:700">' + esc(w) + '</div>').join('') +
         (window.ChartMap ? (() => { const at = ChartMap.acceptanceTest({ coa: cm.rows, mapping: cm, journalsOptional: true }); return '<div class="hint"><b>اختبار قبول الربط (أي API محاسبي: دفترة/Zoho/CRM/غيره):</b> ' + at.checks.map(c => (c.ok ? '✅ ' : '⛔ ') + esc(c.name) + (c.detail ? ' (' + esc(c.detail) + ')' : '')).join(' | ') + '</div>'; })() : '') +

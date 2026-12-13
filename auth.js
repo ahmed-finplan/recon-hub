@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20261213z57';
+  var CACHE = '20261213z58';
   /* Only XLSX is needed to restore data; pdf/pptx load lazily on first use
      (or idle preload) instead of blocking every refresh. */
   var CDN = [
@@ -72,6 +72,20 @@
   function cred() { try { var v = lsGet(CRED_KEY); if (!v) { v = cookieGet(CRED_KEY); if (v) lsSet(CRED_KEY, v); } var c = JSON.parse(v || 'null'); return (c && c.user && c.hash && c.salt) ? c : null; } catch (e) { return null; } }
   function unlocked() { var c = cred(); return !!(c && ssGet(SESS_KEY) === c.user); }
 
+  /* z58 root-cache self-heal: GitHub Pages/browser may serve a stale index/auth
+     at the root URL while index.html?v=... is fresh. Fetch index no-store, and if
+     it references a newer CACHE, reload once with that version in the URL. */
+  (function () { try {
+    if (sessionStorage.getItem('rh_ver_check') === CACHE) return;
+    fetch('index.html?cb=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
+      var m = /auth\.js\?v=([0-9a-z]+)/i.exec(t); if (!m) return;
+      sessionStorage.setItem('rh_ver_check', CACHE);
+      if (m[1] !== CACHE && sessionStorage.getItem('rh_ver_reload') !== m[1]) {
+        sessionStorage.setItem('rh_ver_reload', m[1]);
+        location.replace(location.pathname + '?v=' + m[1]);
+      }
+    }).catch(function () {});
+  } catch (e) {} })();
   var loaded = false;
   function loadApp() {
     if (loaded) return; loaded = true;
