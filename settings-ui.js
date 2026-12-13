@@ -79,6 +79,17 @@
       '<label style="display:block;margin:6px 0"><input type="checkbox" id="set-openq"' + (lsGet('rh_ai_openq', '0') === '1' ? ' checked' : '') + '> ' + T('السماح بأسئلة ذكاء اصطناعي مفتوحة (موقوف افتراضيًا؛ عند التفعيل يُرسل نص سؤالك إلى المزوّد المختار)', 'Allow open AI questions (OFF by default; when on, your question text is sent to the chosen provider)') + '</label>' +
       '<label style="display:block;margin:6px 0"><input type="checkbox" id="set-xrev"' + (A && A.xrev() ? ' checked' : '') + '> ' + T('مراجعة ثانية بنموذج آخر (موقوف افتراضيًا؛ يرسل الرد لنموذج ثانٍ)', 'Cross-review by a second model (OFF by default)') + '</label>' +
       '<button class="b g" id="set-save-ai">' + T('حفظ مفاتيح الذكاء الاصطناعي', 'Save AI keys') + '</button> <button class="b r" id="set-clear-ai">' + T('مسح كل مفاتيح الذكاء الاصطناعي', 'Clear all AI keys') + '</button>' +
+      '<h4>' + T('💬 Claude العادي باشتراكك (استفسار أو طلب تعديل)', '💬 Your regular Claude subscription (question or change request)') + '</h4>' +
+      '<div class="hint">' + T('لو عندك اشتراك Claude العادي أو Claude Code، اكتب استفسارك أو التعديل اللي عايزه هنا، وانسخ السياق الجاهز والصقه في Claude بتاعك. بصدق: الاشتراك العادي مش API داخل الأداة ومش بيربطها تلقائيًا؛ الـAPI اللي فوق حساب منفصل بالدفع حسب الاستخدام. السياق المنسوخ مفيهوش مفاتيح ولا أسماء شركات ولا أرقام من بياناتك، راجعه قبل اللصق ومتحطش فيه بيانات حساسة.', 'If you have a regular Claude subscription or Claude Code, type your question or the change you want, copy the ready context and paste it into your Claude. Honestly: the regular subscription is not an API inside the tool and does not connect it automatically; the API above is separate pay-per-use. The copied context has no keys, company names or figures from your data; review it before pasting and never add sensitive data.') + '</div>' +
+      '<label style="display:block;margin:6px 0">' + T('استفسارك أو التعديل المطلوب', 'Your question or requested change') + ' <textarea id="claude-q" rows="3" style="width:100%;box-sizing:border-box" placeholder="' + T('مثال: إزاي أراجع تصنيف حساب غامض؟ / عايز تعديل في شكل تقرير مراكز التكلفة…', 'e.g. How do I review an ambiguous account? / I want a change in the cost-center report…') + '"></textarea></label>' +
+      '<button type="button" class="b" id="claude-copy-q">' + T('نسخ سياق الاستفسار', 'Copy question context') + '</button> ' +
+      '<button type="button" class="b" id="claude-copy-change">' + T('نسخ سياق طلب التعديل', 'Copy change-request context') + '</button> ' +
+      '<a class="b" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer" style="text-decoration:none">' + T('فتح Claude بتاعك', 'Open your Claude') + '</a>' +
+      '<div class="hint">' + T('Claude Code بيشتغل على جهازك باشتراكك؛ الصق نفس السياق فيه لو التعديل على كود عندك. الأداة نفسها ما بتعدلش كودها من الاشتراك العادي.', 'Claude Code runs on your device with your subscription; paste the same context there if the change is to code you hold. The tool does not edit its own code from the regular subscription.') + '</div>' +
+      '<div class="hint">' + T('تنزيل لClaude/Code قراءة بس: تقرير ملخص وdata من القيود المحمّلة حاليًا (حسابات وميزان وقيود) عشان يستفاد بيها في التحليل والتحسين، من غير ما يعدل الأداة أو بيانات الشركة. الملفات فيها بيانات شركتك المحمّلة، راجعها قبل ما ترفعها لأي مكان، ومفيهاش مفاتيح.', 'Download for Claude/Code, read-only: a summary report and data from the currently loaded journals (accounts, trial balance, entries) for analysis and improvement, without modifying the tool or company data. Files contain your loaded company data; review before uploading anywhere. No keys included.') + '</div>' +
+      '<button type="button" class="b" id="claude-dl-report">' + T('تنزيل تقرير لClaude (Markdown)', 'Download report for Claude (Markdown)') + '</button> ' +
+      '<button type="button" class="b" id="claude-dl-json">' + T('تنزيل data لClaude/Code (JSON)', 'Download data for Claude/Code (JSON)') + '</button> ' +
+      '<button type="button" class="b" id="claude-dl-csv">' + T('تنزيل القيود CSV', 'Download journals CSV') + '</button>' +
       '<h4>' + T('قيود (Qoyod)', 'Qoyod') + '</h4>' + keyRow('qoyod', 'Qoyod API-KEY', A ? A.qoyod() : '', '') +
       '<button class="b g" id="set-save-qy">' + T('حفظ مفتاح قيود', 'Save Qoyod key') + '</button>' +
       '<h4>' + T('عام', 'General') + '</h4>' +
@@ -125,6 +136,75 @@
     document.querySelectorAll('input[type="password"]').forEach(i => { if (aiOnly && i.dataset.setkey === 'qoyod') return; i.value = ''; });
     try { window.dispatchEvent(new Event('aikey-changed')); } catch (e) { }
   }
+  // Regular Claude subscription helper: builds a paste-ready context with NO keys,
+  // company names or figures. The subscription is not an in-tool API.
+  function claudeCtx(kind, qtext) {
+    const c = act(), prog = c ? progOf(c) : 'manual';
+    const page = (H() && H().S && H().S.tab) || 'settings';
+    const head = kind === 'change'
+      ? 'أنا بستخدم أداة محاسبة اسمها Recon Hub (مطابقة وتحليل) في المتصفح، وعايز طلب تعديل أو تحسين. اشرح لي خطوة بخطوة إيه اللي يتعدل وإزاي أتحقق إن النتيجة صح، وما تخترعش أرقام ولا تفترض بيانات مش مكتوبة هنا، واسألني لو ناقص معلومة.'
+      : 'أنا بستخدم أداة محاسبة اسمها Recon Hub (مطابقة وتحليل) في المتصفح، وعندي استفسار. جاوب ببساطة وبمثال صغير، وما تخترعش أرقام ولا تفترض بيانات مش مكتوبة هنا، واسألني لو ناقص معلومة.';
+    return head + '\nالبرنامج المحاسبي المرتبط: ' + prog + '\nالصفحة الحالية في الأداة: ' + page + '\n' + (kind === 'change' ? 'التعديل المطلوب: ' : 'الاستفسار: ') + (String(qtext || '').trim() || '(اكتب طلبك هنا)') + '\nملحوظة: مش هبعت مفاتيح API ولا بيانات شركات حساسة في الشات.';
+  }
+  window.__CLAUDECTX = claudeCtx;
+  // Read-only export pack for the user's own Claude/Code: loaded journals only,
+  // no keys, no writes back to the tool or the accounting program.
+  function claudePack(qtext) {
+    let L = [];
+    try { L = (window.__STMT && __STMT.lines && __STMT.lines()) || []; } catch (e) { L = []; }
+    const r2 = x => Math.round((+x || 0) * 100) / 100;
+    const journals = L.map(l => ({ date: l.date || '', entry: l.no || '', code: l.code || '', account: l.acct || '', description: l.ds || '', debit: r2(l.dr), credit: r2(l.cr), costCenter: l.cc || '' }));
+    const byAcct = {};
+    journals.forEach(j => { const k = j.code + '|' + j.account; if (!byAcct[k]) byAcct[k] = { code: j.code, account: j.account, debit: 0, credit: 0, lines: 0 }; byAcct[k].debit = r2(byAcct[k].debit + j.debit); byAcct[k].credit = r2(byAcct[k].credit + j.credit); byAcct[k].lines++; });
+    const trial = Object.values(byAcct).map(a => Object.assign(a, { balance: r2(a.debit - a.credit) })).sort((a, b) => String(a.code).localeCompare(String(b.code), 'en', { numeric: true }));
+    const dates = journals.map(j => j.date).filter(Boolean).sort();
+    const c = act();
+    return {
+      tool: 'Recon Hub', exportedAt: new Date().toISOString(), program: c ? progOf(c) : 'manual',
+      readOnly: true, note: 'Read-only export for analysis in your own Claude/Code. Do not modify the tool or company data from this file; propose improvements and verify numbers against the source program.',
+      question: String(qtext || '').trim(),
+      period: dates.length ? { from: dates[0], to: dates[dates.length - 1] } : null,
+      totals: { lines: journals.length, debit: r2(journals.reduce((t, j) => t + j.debit, 0)), credit: r2(journals.reduce((t, j) => t + j.credit, 0)), accounts: trial.length },
+      trialBalance: trial, journals
+    };
+  }
+  window.__CLAUDEPACK = claudePack;
+  function claudeReport(qtext) {
+    const p = claudePack(qtext), f = n => (+n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const top = p.trialBalance.slice().sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance)).slice(0, 25);
+    return '# Recon Hub — تقرير لClaude/Code (قراءة بس)\n\n' +
+      '- البرنامج المرتبط: ' + p.program + '\n- الفترة: ' + (p.period ? p.period.from + ' إلى ' + p.period.to : 'لا توجد قيود محمّلة') + '\n' +
+      '- سطور القيود: ' + p.totals.lines + ' | الحسابات: ' + p.totals.accounts + '\n- إجمالي مدين: ' + f(p.totals.debit) + ' | إجمالي دائن: ' + f(p.totals.credit) + ' | الفرق: ' + f(p.totals.debit - p.totals.credit) + '\n' +
+      (p.question ? '- طلب المستخدم: ' + p.question + '\n' : '') +
+      '\nتعليمات: حلل واقترح تحسينات فقط، قراءة بس. ما تعدلش الأداة ولا بيانات الشركة، وما تخترعش أرقام، واذكر أي رقم من الملف ده بمصدره (حساب/قيد)، واسأل لو ناقص معلومة.\n\n' +
+      '## أكبر أرصدة الحسابات\n\n| الكود | الحساب | مدين | دائن | الرصيد | سطور |\n|---|---|---:|---:|---:|---:|\n' +
+      top.map(a => '| ' + a.code + ' | ' + String(a.account).replace(/\|/g, '/') + ' | ' + f(a.debit) + ' | ' + f(a.credit) + ' | ' + f(a.balance) + ' | ' + a.lines + ' |').join('\n') +
+      '\n\nالقيود كاملة في ملف JSON/CSV المرافق.\n';
+  }
+  window.__CLAUDEREPORT = claudeReport;
+  function dlFile(name, text, type) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  function claudeDownload(kind, qtext) {
+    if (!confirm(T('الملف فيه بيانات شركتك المحمّلة حاليًا (حسابات وقيود) من غير مفاتيح، قراءة بس. تنزله وتراجعه قبل رفعه لClaude/Code؟', 'The file contains your currently loaded company data (accounts and journals), no keys, read-only. Download and review before uploading to Claude/Code?'))) return;
+    if (kind === 'report') return dlFile('recon-hub-claude-report.md', claudeReport(qtext), 'text/markdown;charset=utf-8');
+    if (kind === 'json') return dlFile('recon-hub-claude-data.json', JSON.stringify(claudePack(qtext), null, 1), 'application/json;charset=utf-8');
+    const p = claudePack(qtext), cell = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const csv = '﻿date,entry,code,account,description,debit,credit,costCenter\n' + p.journals.map(j => [j.date, j.entry, j.code, j.account, j.description, j.debit, j.credit, j.costCenter].map(cell).join(',')).join('\n');
+    dlFile('recon-hub-journals.csv', csv, 'text/csv;charset=utf-8');
+  }
+  function copyText(t) {
+    const done = () => H().toast(T('اتنسخ السياق، الصقه في Claude بتاعك', 'Context copied, paste it into your Claude'));
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(done).catch(() => fallbackCopy(t, done));
+    fallbackCopy(t, done);
+  }
+  function fallbackCopy(t, done) {
+    const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) { H().toast(T('تعذّر النسخ التلقائي، انسخ يدويًا', 'Auto-copy failed, copy manually')); }
+    ta.remove();
+  }
   function bindUnified() {
     const A = window.__AISET, q = s => document.querySelector(s), qa = s => document.querySelectorAll(s);
     qa('[data-showkey]').forEach(b => b.onclick = () => { const i = q('[data-setkey="' + b.dataset.showkey + '"]'); if (i) i.type = i.type === 'password' ? 'text' : 'password'; });
@@ -133,6 +213,12 @@
     qa('[data-lmdel]').forEach(b => b.onclick = () => { if (window.__LINKMAP) window.__LINKMAP.del(+b.dataset.lmdel); window.__render(); });
     const saveAi = q('#set-save-ai'); if (saveAi) saveAi.onclick = () => { if (!A) return; const rem = !!q('#set-rem').checked; A.providers.forEach(x => { const i = q('[data-setkey="' + x[0] + '"]'); if (i) A.set(x[0], i.value.trim(), rem); }); A.setPref(q('#set-pref').value); A.setXrev(!!q('#set-xrev').checked); lsSet('rh_ai_openq', q('#set-openq').checked ? '1' : '0'); H().toast(T('تم حفظ إعدادات الذكاء الاصطناعي في هذا المتصفح فقط', 'AI settings saved in this browser only')); try { window.dispatchEvent(new Event('aikey-changed')); } catch (e) { } };
     const clrAi = q('#set-clear-ai'); if (clrAi) clrAi.onclick = () => { clearKeySlots(true); H().toast(T('تم مسح كل مفاتيح الذكاء الاصطناعي (شامل مفتاح Gemini في صفحة الترحيل rh_gk)', 'All AI keys cleared (including the migrate-page Gemini key rh_gk)')); window.__render(); };
+    const ccq = q('#claude-copy-q'); if (ccq) ccq.onclick = () => copyText(claudeCtx('question', q('#claude-q') ? q('#claude-q').value : ''));
+    const ccc = q('#claude-copy-change'); if (ccc) ccc.onclick = () => copyText(claudeCtx('change', q('#claude-q') ? q('#claude-q').value : ''));
+    const cq = () => q('#claude-q') ? q('#claude-q').value : '';
+    const dlr = q('#claude-dl-report'); if (dlr) dlr.onclick = () => claudeDownload('report', cq());
+    const dlj = q('#claude-dl-json'); if (dlj) dlj.onclick = () => claudeDownload('json', cq());
+    const dlc = q('#claude-dl-csv'); if (dlc) dlc.onclick = () => claudeDownload('csv', cq());
     const saveQy = q('#set-save-qy'); if (saveQy) saveQy.onclick = () => { if (A) A.setQoyod(q('[data-setkey="qoyod"]').value.trim(), !!q('#set-rem').checked); H().toast(T('تم حفظ مفتاح قيود محليًا فقط', 'Qoyod key saved locally only')); };
     const lang = q('#set-lang'); if (lang) lang.onchange = () => { lsSet('lang', lang.value); window.__render(); if (window.I18N && I18N.apply) I18N.apply(); };
     const cur = q('#set-cur'); if (cur) cur.onchange = () => lsSet('rh_currency', cur.value);
