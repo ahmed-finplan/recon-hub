@@ -16,8 +16,10 @@
     ['حساب غير مصنف', 'سطر حسابه مش داخل مجموعة معروفة (أصول/التزامات/ملكية/إيراد/مصروف).', 'صحح مجموعة الحساب في دليل الحسابات عشان يدخل التقارير في مكانه.'],
     ['أصل مسجل كمصروف / إهلاك', 'شراء أصل ثابت اتسجل مصروف، أو أصل ثابت بدون قيد إهلاك.', 'انقل الشراء للأصول الثابتة وسجّل الإهلاك على عمره؛ الرواتب والأجور والتكلفة مش أصول.'],
     ['جاري شريك', 'جاري شريك رصيده مدين، يعني الشريك مدين للشركة.', 'اتفق على سداد أو إعادة تصنيف موثقة؛ راجع قيود التوزيعات والمصروفات اللي دفعها الشريك.'],
+    ['أطراف ذات علاقة', 'سحوبات شريك متكررة وكبيرة، أو الشريك دفع فواتير الشركة، أو الشركة دفعت بنودًا شخصية للشريك.', 'حلّل ليه الجاري اتحرك، طابق البنك والمستندات، وثّق طبيعة كل حركة، وافصح وفق IAS 24 عن العلاقة والمعاملات والرصيد وشروطه.'],
     ['عهدة / مقدم / مستحق', 'عهدة بدون تسوية من فترة طويلة، أو تأمين مقدم لم يُحمّل، أو مستحق قديم بدون حركة.', 'اطلب كشف تسوية، وحمّل المقدم على فترته، واعكس أو سدّد المستحق لو لم يعد التزامًا.'],
     ['عميل / مورد متأخر', 'عميل عليه فاتورة عدّت مدة السداد المتفق عليها بدون تحصيل.', 'تابع التحصيل أو السداد، وراجع مخصص ديون مشكوك فيها للعملاء القدام.'],
+    ['دفعة مقدمة من عميل قديمة', 'عميل دفع دفعة مقدمة اتسجلت في حسابه وعدّت شهور بدون ما تتطبق على فواتير أو تتحرك.', 'اعرضها التزام عقد/دفعات مقدمة من عملاء مش إيراد ولا خصم من الذمم، وطبّقها على الفواتير عند التسليم أو ردّها لو لم يتم التنفيذ.'],
     ['ضريبة قيمة مضافة', 'فاتورة إيراد ضريبتها أقل من نسبة الضريبة المطبقة على أساسها الخاضع.', 'راجع نسبة الضريبة والفاتورة الضريبية؛ صحح القيد قبل الإقرار.'],
     ['مركز تكلفة / بيان / مرفق ناقص', 'مصروف مشروع بدون مركز تكلفة أو بيان أو مرفق.', 'أضف مركز التكلفة والبيان والمرفق عشان ربحية المشروع والمراجعة تبقى مظبوطة.'],
     ['مبلغ كبير دائري', 'مصروف كبير بمبلغ دائري بالضبط بدون تفصيل.', 'اطلب المستند والتفصيل؛ المبالغ الدائرية الكبيرة محتاجة دليل أقوى.'],
@@ -56,6 +58,7 @@
     // Counterparties first: a supplier/client company name may contain سيارات/معدات
     // (e.g. شركة ألفا كار لتأجير السيارات 2211085) — it is a payable/receivable, never an asset.
     if (/^2211|^221/.test(c)) return ['2', 'التزامات — موردون (طرف مقابل، الاسم لا يغير المجموعة)', 'عالية'];
+    if (/دفعات?\s*مقدمة\s*من\s*(ال)?عملاء|مقدمات?\s*(من\s*)?(ال)?عملاء|التزام\s*عقد|contract\s*liability|customer\s*advance/i.test(n)) return ['2', 'التزامات — دفعات مقدمة من عملاء (التزام عقد IFRS 15)', 'عالية'];
     if (/^1204/.test(c)) return ['1', 'أصول — عملاء (طرف مقابل، الاسم لا يغير المجموعة)', 'عالية'];
     // Operating-expense context beats asset nouns: maintenance, rental, licences, fuel...
     if (/صيانة|إصلاح|اصلاح|تأجير|ايجار|إيجار|تجديد\s*(رخص|استمار)|رخص|لوحات|محروقات|وقود|تأمين|maintenance|repair|rental|licen[cs]e/i.test(n)) return ['5', 'مصروفات تشغيلية (صيانة/تأجير/رخص ليست أصلًا)', 'عالية'];
@@ -246,6 +249,16 @@
         if (sev) push('عميل متأخر', sev, T('عميل متأخر أكثر من 90 يوم', 'Customer overdue beyond 90 days'), o.k, f.open.reduce((t, x) => t + x.a, 0),
           ageTxt(old.d, a) + T('، أقدم مبلغ مفتوح ', ', oldest open amount ') + fmt(old.a) + T(' من قيد ', ' from entry ') + (old.l.no || '') + T('، وإجمالي المستحق على العميل ', ', total receivable ') + fmt(bal) + T('. التأخير الطويل يستدعي مخصص ديون مشكوك فيها.', '.'),
           T('تابع التحصيل وطابق كشف العميل، واعمل مخصص عند الحاجة: من ح/ مصروف ديون مشكوك فيها إلى ح/ مخصص ديون مشكوك فيها.', 'Chase collection; provide for doubtful debts if needed.'), f.open.slice(0, 8).map(x => entryRef(x.l))); }
+      // 4b) customer advance (credit balance) aged / not applied to invoices (z60, Ahmed)
+      // Mirror of supplier-debit: client paid an advance recorded in the client
+      // account and nothing moved/applied against it for a period.
+      if (isCli(o) && bal < -0.005) { const f = fifo(o, 'cr'), old = f.open[0], a = old ? age(old.d) : null, sev = a != null ? sevAge(a, 61, 181) : null;
+        if (sev) { const separate = /^2/.test(o.code) && /دفعات?\s*مقدمة|مقدمات?\s*(من\s*)?(ال)?عملاء|التزام\s*عقد|contract\s*liability|customer\s*advance/i.test(o.acct);
+          push('دفعة مقدمة من عميل قديمة', sev, T('دفعة مقدمة من عميل لم تُطبق على فواتير من فترة طويلة', 'Customer advance not applied to invoices for a long period'), o.k, -bal,
+            ageTxt(old.d, a) + T('، أقدم دفعة مفتوحة ', ', oldest open advance ') + fmt(old.a) + T(' من قيد ', ' from entry ') + (old.l.no || '') + T(' بتاريخ ' + old.d + '، وإجمالي الرصيد الدائن ', ' dated ' + old.d + ', total credit balance ') + fmt(-bal) + T(' بدون حركة/تطبيق على فواتير يغطيه. الدفعة المقدمة الراكدة التزام عقد (IFRS 15) مش إيراد: لو اتعرف بيها إيراد بدري الربح مبالغ فيه، ولو الشغل اتسلم ولسه ما اتطبقتش فالإيراد والذمم ناقصين، وممكن تكون دفعة مكررة أو مستحقة الرد للعميل.', ' with no application against invoices covering it. A stale advance is a contract liability (IFRS 15), not revenue.'),
+            T((separate ? 'العرض سليم في حساب دفعات مقدمة/التزام عقد منفصل. ' : 'العرض محتاج تصحيح: الدفعة مسجلة جوه حساب العميل (ذمم مدينة) فبتقلل الذمم بدل ما تظهر التزامًا — انقلها: من ح/ ' + o.acct + ' ' + fmt(-bal) + ' إلى ح/ دفعات مقدمة من عملاء (التزام عقد) ' + fmt(-bal) + '. ')
+              + 'وبعدين طبّقها على الفواتير عند التسليم/الإصدار: من ح/ دفعات مقدمة من عملاء إلى ح/ العميل (أو الإيراد وضريبة المخرجات)، أو ردّها للعميل لو لم يتم التنفيذ: من ح/ دفعات مقدمة من عملاء إلى ح/ البنك، ووثّق اتفاق العميل.',
+              (separate ? 'Presentation in a separate advances/contract-liability account is correct. ' : 'Reclassify out of receivables: Dr customer / Cr customer advances (contract liability). ') + 'Then apply to invoices on delivery, or refund if not performed.'), f.open.slice(0, 8).map(x => entryRef(x.l))); } }
       // 5) stale custody / advances
       if ((isCustody(o) || isAdvance(o)) && bal > 0.005) { const lastCr = lastSide(o, 'cr'), ref = lastCr || o.lines[0].date, a = age(ref), sev = a != null ? sevAge(a, 61, 181) : null;
         if (sev) push(isCustody(o) ? 'عهدة' : 'سلف ومقدمات قديمة', sev, T(isCustody(o) ? 'عهدة بدون تسوية من فترة طويلة' : 'سلفة/مقدمة قديمة بدون تسوية', 'Stale custody/advance'), o.k, bal,
@@ -276,6 +289,51 @@
         push('جاري شريك', 'high', T('جاري شريك مدين قديم بدون حركة', 'Old partner debit with no movement'), o.k, bal,
           ageTxt(lm, lmAge) + T('، الشريك مدين بـ', ', partner owes ') + fmt(bal) + T(' وآخر حركة ' + lm + '. سحوبات قديمة بدون سداد بتأكل رأس المال.', ', last movement ' + lm + '.'),
           T('اتفق على سداد مجدول أو إعادة تصنيف موثقة كقرض/توزيعات، ووثّق قرار الشركاء.', 'Agree scheduled repayment or documented reclassification.'), refs(o));
+    });
+    // 10b) related parties / partner current analysis (z60, Ahmed): why did جاري الشريك move?
+    // Per partner: totals, count, largest entries, withdrawals vs capital/profit,
+    // partner paying company costs, company paying partner personal items, round
+    // amounts, undocumented lines, year-end spikes, growing debit. A normal
+    // documented capital contribution alone is NOT flagged. IAS 24 disclosure.
+    const isPartner = o => /جاري\s*(الشريك|الشركاء)|أطراف\s*ذات\s*علاقة|طرف\s*ذو\s*علاقة|شركة\s*شقيقة|partner\s*current|related\s*part/i.test(o.acct);
+    const byEntP = {}; ALL.forEach(l => { const k = l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('r' + l.row))); (byEntP[k] = byEntP[k] || []).push(l); });
+    const capitalTot = Object.values(accts).filter(o => /رأس\s*(ال)?مال|راس\s*(ال)?مال|capital/i.test(o.acct) && !/جاري/.test(o.acct)).reduce((t, o) => t + Math.max(0, -o.bal), 0);
+    const profitTot = -Object.values(accts).filter(o => /^[456]/.test(o.code)).reduce((t, o) => t + o.bal, 0);
+    Object.values(accts).filter(isPartner).forEach(o => {
+      const drT = o.lines.reduce((t, l) => t + (l.dr || 0), 0), crT = o.lines.reduce((t, l) => t + (l.cr || 0), 0);
+      if (drT + crT <= 0.005) return;
+      const bal = r2(o.bal), largest = o.lines.slice().sort((a, b) => Math.max(b.dr || 0, b.cr || 0) - Math.max(a.dr || 0, a.cr || 0)).slice(0, 3);
+      const noDs = o.lines.filter(l => !String(l.ds || '').trim() && !String(l.es || '').trim());
+      const roundL = o.lines.filter(l => { const a = Math.max(l.dr || 0, l.cr || 0); return a >= 10000 && Math.abs(a % 5000) < 0.01; });
+      const decDr = o.lines.filter(l => String(l.date).slice(5, 7) === '12').reduce((t, l) => t + (l.dr || 0), 0);
+      let partnerPays = 0, companyPaysPersonal = 0; const ppRefs = [], cpRefs = [];
+      o.lines.forEach(l => { const es = byEntP[l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('r' + l.row)))] || [];
+        const others = es.filter(x => x !== l);
+        if ((l.cr || 0) > 0.005 && others.some(x => /^[56]/.test(String(x.code || '')) || isSup({ code: String(x.code || ''), acct: x.acct || '' }))) { partnerPays += l.cr; ppRefs.push(l); }
+        if ((l.dr || 0) > 0.005 && others.some(x => /شخصي|منزل|بيت\s*الشريك|سيارة\s*الشريك|مدرسة\s*أولاد|personal/i.test(String(x.acct || '') + ' ' + String(x.ds || '') + ' ' + String(x.es || '')))) { companyPaysPersonal += l.dr; cpRefs.push(l); } });
+      const flags = [];
+      if (bal > 1000) flags.push(T('رصيد مدين متنامي/قائم ' + fmt(bal) + ' (الشريك مدين للشركة)', 'debit balance ' + fmt(bal)));
+      if (o.lines.length >= 8) flags.push(T('حركة متكررة ' + o.lines.length + ' سطر', 'frequent movements ' + o.lines.length));
+      if (largest.length && Math.max(largest[0].dr || 0, largest[0].cr || 0) >= 50000) flags.push(T('حركة كبيرة واحدة ' + fmt(Math.max(largest[0].dr || 0, largest[0].cr || 0)), 'single large movement'));
+      if (partnerPays > 0.005) flags.push(T('الشريك دفع مصروفات/فواتير الشركة بـ' + fmt(partnerPays) + ' (' + ppRefs.length + ' قيد)', 'partner paid company costs ' + fmt(partnerPays)));
+      if (companyPaysPersonal > 0.005) flags.push(T('الشركة دفعت بنودًا شخصية للشريك بـ' + fmt(companyPaysPersonal), 'company paid partner personal items ' + fmt(companyPaysPersonal)));
+      if (noDs.length >= 2) flags.push(T(noDs.length + ' سطر بدون بيان/توثيق', noDs.length + ' undocumented lines'));
+      if (roundL.length >= 2) flags.push(T(roundL.length + ' حركة بمبالغ دائرية كبيرة', roundL.length + ' large round amounts'));
+      if (drT > 0.005 && decDr / drT >= 0.4 && decDr >= 10000) flags.push(T('طفرة سحوبات آخر السنة (ديسمبر ' + fmt(decDr) + ' = ' + Math.round(decDr / drT * 100) + '% من السحوبات)', 'year-end withdrawal spike'));
+      const ratioCap = capitalTot > 0.005 ? drT / capitalTot : null, ratioProfit = profitTot > 0.005 ? drT / profitTot : null;
+      if (ratioCap != null && ratioCap >= 0.5 && drT >= 10000) flags.push(T('السحوبات ' + Math.round(ratioCap * 100) + '% من رأس المال', 'withdrawals vs capital'));
+      if (ratioProfit != null && ratioProfit >= 1 && drT >= 10000) flags.push(T('السحوبات أكبر من ربح الفترة (' + Math.round(ratioProfit * 100) + '%)', 'withdrawals exceed period profit'));
+      if (!flags.length) return; // normal documented contribution/movement: no false positive
+      const sev = (bal > 1000 && (ratioCap == null || bal >= capitalTot * 0.25)) || companyPaysPersonal > 0.005 ? 'high' : 'med';
+      push('أطراف ذات علاقة', sev, T('حركة جاري شريك/طرف ذو علاقة تستحق التحليل — ليه اتحرك؟', 'Related-party / partner current movements need analysis'), o.k, Math.max(drT, Math.abs(bal)),
+        T('إجمالي مدين (سحوبات/تحميلات) ' + fmt(drT) + '، إجمالي دائن (إيداعات/تمويل) ' + fmt(crT) + '، الصافي ' + fmt(bal) + (bal > 0 ? ' مدين' : bal < 0 ? ' دائن' : '') + '، عدد الحركات ' + o.lines.length + '، آخر حركة ' + lastMove(o) + '. '
+          + 'أكبر الحركات: ' + largest.map(l => T('قيد ', 'entry ') + (l.no || '') + ' | ' + l.date + ' | ' + ((l.dr || 0) > 0 ? T('مدين ', 'Dr ') + fmt(l.dr) : T('دائن ', 'Cr ') + fmt(l.cr))).join('، ') + '. '
+          + (capitalTot > 0.005 ? T('رأس المال ' + fmt(capitalTot) + ' والسحوبات ' + Math.round((ratioCap || 0) * 100) + '% منه. ', 'Capital ' + fmt(capitalTot) + '. ') : '')
+          + (profitTot > 0.005 ? T('ربح الفترة التقريبي ' + fmt(profitTot) + ' والسحوبات ' + Math.round((ratioProfit || 0) * 100) + '% منه. ', 'Period profit ' + fmt(profitTot) + '. ') : '')
+          + T('مؤشرات التركيز: ', 'Focus indicators: ') + flags.join('؛ ') + T('. معاملات الأطراف ذات العلاقة خطر مراجعة معروف: ممكن تكون تمويلًا مشروعًا أو سحوبات/مصروفات شخصية مخلوطة بالشركة، ولازم تتفهم وتتوثق قبل الإقفال.', '. Related-party transactions are a known audit risk and must be understood and documented.')),
+        T('اطلب كشف جاري الشريك وطابقه مع البنك والمستندات، ووثّق طبيعة كل حركة كبيرة (تمويل/سحب/توزيع/مصروف دفع نيابة). البنود الشخصية تُحمّل على الجاري أو تُسترد، ومصروفات الشركة اللي دفعها الشريك تُسدد له أو تُقاص بقرار موثق، واتفق على سداد الرصيد المدين أو إعادة تصنيفه قرضًا/توزيعات. وافصح في الإيضاحات وفق IAS 24: طبيعة العلاقة، قيمة المعاملات، الرصيد القائم وشروطه وأي مخصص/ضمانات.',
+          'Reconcile partner statement to bank/documents; document each large movement; charge personal items to current account or recover; agree debit repayment/reclassification; disclose per IAS 24 (relationship, transactions, outstanding balance and terms).'),
+        [...largest, ...ppRefs, ...cpRefs, ...noDs].slice(0, 10).map(entryRef));
     });
     // 11) missing recurring accrual (rent/salaries/utilities pattern with a gap month)
     const recurRe = /إيجار|رواتب|أجور|كهرباء|مياه|اتصالات|هاتف|إنترنت|انترنت|تأمين|rent|salaries|wages|electric|water|telecom|insurance/i;
