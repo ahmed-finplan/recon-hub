@@ -30,7 +30,8 @@
           const first = (aoa[0] || []).filter(x => String(x === null || x === undefined ? '' : x).trim() !== '').length;
           if (first < 3 || !hdr(aoa[0])) { const k = aoa.slice(0, 12).findIndex(hdr); if (k > 0) aoa = aoa.slice(k); }
         }
-        const kind = A.detect(aoa, f.name);
+        let kind = A.detect(aoa, f.name);
+        if (!kind) { const _hh=(aoa[0]||[]).map(x=>String(x||'').replace(/^\uFEFF/,'').trim().toLowerCase()); if (/bank[-_ ]?statement|كشف[-_ ]?(?:حساب[-_ ]?)?بنك/i.test(f.name) || (['date','description','debit','credit','balance'].every(h=>_hh.includes(h)) && !_hh.some(h=>/account code|journal|كود الحساب|رقم القيد/.test(h)))) kind='bank'; } // z66: actual upload path fallback (BOM/header variants) — never unknown/manual for a bank statement
         if (hadM && !kind) continue;
         ST.files = ST.files.filter(x => x.name !== f.name); ST.files.push({ name: f.name, aoa, kind: kind || '' });
         if (kind === 'bank') H().toast('تم التعرف على ' + f.name + ' ككشف حساب بنك — المطابقة في تقرير Audit.'); // z65: correct type/toast, no manual journal mapping
@@ -43,7 +44,7 @@
   function build() {
     // Self-heal stale persisted state (pre-z57 saves / mixed cached modules):
     // re-detect every pull file from filename+headers, ignoring saved kind.
-    try { const V = '20261213z65'; window.__RH_VER = V;
+    try { const V = '20261213z66'; window.__RH_VER = V;
       ST.files.forEach(f => { const d = A.detect(f.aoa, f.name);
         if (d) f.kind = d;
         else if (/(?:^|[-_])(?:isr|bsr|tax)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(f.name || '')) f.kind = '';
