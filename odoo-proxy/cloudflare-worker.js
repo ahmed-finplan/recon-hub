@@ -1,0 +1,24 @@
+// Recon Hub Odoo CORS proxy — deploy on YOUR free Cloudflare Workers account.
+// Read-only: only Odoo authenticate + search_read/read/search/search_count/fields_get.
+// The API key passes through in the request body only; nothing is stored or logged here.
+const ORIGINS = new Set(['https://ahmed-finplan.github.io','http://localhost:8000','http://127.0.0.1:8000']);
+const READ_METHODS = new Set(['search_read','read','search','search_count','fields_get']);
+function cors(origin){return {'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type','Vary':'Origin','Cache-Control':'no-store'};}
+function json(obj,status,origin){return new Response(JSON.stringify(obj),{status,headers:{'Content-Type':'application/json',...cors(origin)}});}
+export default { async fetch(req){
+  const origin=req.headers.get('Origin')||'';
+  if(!ORIGINS.has(origin)) return json({error:'origin not allowed'},403,origin||'null');
+  if(req.method==='OPTIONS') return new Response(null,{status:204,headers:cors(origin)});
+  if(req.method!=='POST') return json({error:'POST only'},405,origin);
+  let body; try{body=await req.json();}catch(e){return json({error:'bad json'},400,origin);}
+  let target; try{target=new URL(body.target);}catch(e){return json({error:'bad target'},400,origin);}
+  if(target.protocol!=='https:'||target.pathname!=='/jsonrpc'||target.username||target.password) return json({error:'target must be https://<odoo-host>/jsonrpc'},400,origin);
+  const p=body.payload&&body.payload.params;
+  if(!p||!Array.isArray(p.args)) return json({error:'bad payload'},400,origin);
+  const okAuth=p.service==='common'&&p.method==='authenticate';
+  const okRead=p.service==='object'&&p.method==='execute_kw'&&READ_METHODS.has(p.args[4]);
+  if(!okAuth&&!okRead) return json({error:'read-only proxy: method not allowed'},403,origin);
+  const r=await fetch(target.toString(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body.payload),redirect:'error'});
+  const text=await r.text();
+  return new Response(text,{status:r.status,headers:{'Content-Type':'application/json',...cors(origin)}});
+}};

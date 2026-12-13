@@ -196,14 +196,23 @@
   }
   const ODOO_PLAN_MSG = 'خطة Odoo أو صلاحية المستخدم لا تسمح بالوصول الخارجي API: على Odoo Online لازم خطة Custom (مش Free ولا Standard)، والمستخدم لازم يكون عنده صلاحية قراءة المحاسبة. بديل مؤقت: ارفع CSV القيود والفواتير من Odoo.';
   function odooErr(m) { return /accesserror|access denied|not allowed|forbidden|external api|api access|upgrade|custom plan/i.test(String(m || '')) ? ODOO_PLAN_MSG + ' (' + String(m).slice(0, 80) + ')' : m; }
+  const ODOO_CORS_MSG = 'المتصفح منع الاتصال المباشر بـ Odoo (CORS). الحل: حط رابط وسيط Odoo بتاعك في الإعدادات (ملف odoo-proxy/cloudflare-worker.js يتنشر مجانًا على Cloudflare Workers بتاعك، قراءة فقط ومش بيخزن المفتاح)، والأداة هتستخدمه تلقائيًا. ما تستخدمش بروكسي عام مجهول مع مفتاح حقيقي.';
+  function proxyNorm(cfg) { let p = cleanBase(cfg.proxy || ''); if (p && !/^https?:\/\//i.test(p)) p = 'https://' + p; cfg.proxy = p; return p; }
   async function odooCall(cfg, service, method, args, fetchFn) {
     odooNorm(cfg); const base = cleanBase(cfg.base);
     if (!/^https:\/\//i.test(base)) throw new Error('Odoo URL must start with https://');
-    const r = await (fetchFn || fetch)(base + '/jsonrpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'call', id: Date.now(), params: { service, method, args } }) });
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? ODOO_PLAN_MSG + ' (HTTP ' + r.status + ')' : 'HTTP ' + r.status);
-    const j = await r.json();
-    if (j.error) throw new Error(odooErr(String((j.error.data && j.error.data.message) || j.error.message || 'Odoo error').slice(0, 200)));
-    return j.result;
+    const payload = { jsonrpc: '2.0', method: 'call', id: Date.now(), params: { service, method, args } };
+    const doFetch = fetchFn || fetch;
+    const parse = async r => { if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? ODOO_PLAN_MSG + ' (HTTP ' + r.status + ')' : 'HTTP ' + r.status);
+      const j = await r.json(); if (j.error) throw new Error(odooErr(String((j.error.data && j.error.data.message) || j.error.message || 'Odoo error').slice(0, 200))); return j.result; };
+    const viaProxy = async () => { const proxy = proxyNorm(cfg); if (!proxy) throw new Error(ODOO_CORS_MSG);
+      if (!/^https:\/\//i.test(proxy)) throw new Error('رابط وسيط Odoo لازم يبدأ بـ https://');
+      let r; try { r = await doFetch(proxy, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: base + '/jsonrpc', payload }) }); }
+      catch (e) { throw new Error('الوسيط ما ردش (' + String(e.message || e).slice(0, 80) + '). تأكد إن رابط الوسيط صح ومنشور.'); }
+      const out = await parse(r); cfg._proxyOnly = true; cfg._viaProxy = true; return out; };
+    if (cfg._proxyOnly && cfg.proxy) return viaProxy();
+    try { return await parse(await doFetch(base + '/jsonrpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })); }
+    catch (e) { if (/Failed to fetch|NetworkError|Load failed|net/i.test(String(e.message || e))) return viaProxy(); throw e; }
   }
   async function pullOdooTable(cfg, id, fetchFn, uid) {
     const models = { coa: ['account.account', [], ['code', 'name', 'account_type']],
@@ -245,7 +254,7 @@
       const uid = await odooCall(cfg, 'common', 'authenticate', [cfg.org, cfg.user, cfg.key, {}], fetchFn);
       if (!uid) throw new Error('دخول Odoo مرفوض: تأكد من رابط Odoo وقاعدة البيانات واسم الدخول وAPI key (المفتاح ينتهي في Odoo 18+، اعمل مفتاح جديد لو قديم).');
       const probe = await odooCall(cfg, 'object', 'execute_kw', [cfg.org, uid, cfg.key, 'account.account', 'search_read', [[]], { fields: ['code', 'name'], limit: 1 }], fetchFn);
-      return { ok: true, uid, rows: Array.isArray(probe) ? probe.length : 0, db: cfg.org, base: cfg.base };
+      return { ok: true, uid, rows: Array.isArray(probe) ? probe.length : 0, db: cfg.org, base: cfg.base, viaProxy: !!cfg._viaProxy };
     }
     if (cfg.prog === 'zoho' && !cfg.org) throw new Error('Zoho needs organization_id');
     const rows = await pullRestTable(cfg, 'clients', fetchFn);
@@ -347,7 +356,7 @@
     if (cfg.prog === 'odoo') { odooNorm(cfg); return 'import os, requests, csv, json\n# Run on YOUR PC only. Set ODOO_API_KEY in an environment variable, never share it.\nBASE = "' + cleanBase(cfg.base || 'https://mycompany.odoo.com') + '"\nDB = "' + (cfg.org || 'mycompany') + '"\nUSER = "' + (cfg.user || 'your-login') + '"\nKEY = os.environ["ODOO_API_KEY"]\ndef rpc(service, method, args):\n    r = requests.post(BASE + "/jsonrpc", json={"jsonrpc": "2.0", "method": "call", "id": 1, "params": {"service": service, "method": method, "args": args}}, timeout=60)\n    r.raise_for_status(); j = r.json()\n    if j.get("error"): raise SystemExit(str(j["error"])[:300] + " -- Odoo Online external API needs the Custom plan")\n    return j["result"]\nuid = rpc("common", "authenticate", [DB, USER, KEY, {}])\nfor name, model, domain, fields in [("coa", "account.account", [], ["code", "name", "account_type"]), ("invoices", "account.move", [["move_type", "in", ["out_invoice", "out_refund", "in_invoice", "in_refund"]]], ["name", "invoice_date", "partner_id", "amount_untaxed", "amount_tax", "amount_total", "amount_residual", "payment_state", "state", "move_type"]), ("journals", "account.move.line", [["parent_state", "=", "posted"]], ["date", "move_id", "account_id", "name", "debit", "credit", "partner_id", "analytic_distribution"])]:\n    rows, offset = [], 0\n    while True:\n        page = rpc("object", "execute_kw", [DB, uid, KEY, model, "search_read", [domain], {"fields": fields, "limit": 1000, "offset": offset, "order": "id"}])\n        if not page: break\n        rows += page; offset += len(page)\n    if rows:\n        flat = [{k: (v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False)) for k, v in x.items()} for x in rows]\n        with open("odoo-%s.csv" % name, "w", newline="", encoding="utf-8-sig") as f:\n            w = csv.DictWriter(f, fieldnames=sorted({k for x in flat for k in x})); w.writeheader(); w.writerows(flat)\n    print(name, len(rows))\n'; }
     return 'import os, requests, csv, json\n# Run on YOUR PC only. Set the key in an environment variable, never share it.\nBASE = "' + cleanBase(cfg.base || '') + '"\nKEY = os.environ["ACCOUNTING_API_KEY"]\nHEADERS = {"Accept": "application/json", "' + (cfg.prog === 'qoyod' ? 'API-KEY' : cfg.prog === 'generic' ? (cfg.header || 'Authorization') : 'Authorization') + '": ' + (cfg.prog === 'wafeq' ? '"Api-Key " + KEY' : cfg.prog === 'zoho' ? '"Zoho-oauthtoken " + KEY' : 'KEY') + '}\nPATHS = ' + JSON.stringify(pathsFor(cfg)) + '\nfor name, path in PATHS.items():\n    rows, page, seen = [], 1, set()\n    while page <= 200:\n        sep = "&" if "?" in path else "?"\n        r = requests.get(BASE + path + sep + "page=" + str(page), headers=HEADERS, timeout=60)\n        r.raise_for_status(); j = r.json()\n        data = j if isinstance(j, list) else (j.get("data") or j.get("items") or j.get("results") or [])\n        if not data: break\n        fp = repr(data)\n        if fp in seen: break\n        seen.add(fp); rows += data; page += 1\n    if page > 200: print(name, "WARNING: stopped at safety cap 200 pages, data may be incomplete")\n    if rows:\n        flat = [{k: (v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False)) for k, v in x.items()} for x in rows]\n        with open("' + cfg.prog + '-%s.csv" % name, "w", newline="", encoding="utf-8-sig") as f:\n            w = csv.DictWriter(f, fieldnames=sorted({k for x in flat for k in x})); w.writeheader(); w.writerows(flat)\n    print(name, len(rows))\n';
   }
-  const api = { PROGS, TABLES, REPORTS, COV, coverageFor, computedReports, pathsFor, headersFor, mapJournals, buildTB, mapSimple, pullRestTable, pullOdooTable, odooCall, odooNorm, ODOO_PLAN_MSG, test, pullAll, script, items, flat };
+  const api = { PROGS, TABLES, REPORTS, COV, coverageFor, computedReports, pathsFor, headersFor, mapJournals, buildTB, mapSimple, pullRestTable, pullOdooTable, odooCall, odooNorm, proxyNorm, ODOO_PLAN_MSG, ODOO_CORS_MSG, test, pullAll, script, items, flat };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   window.__APIPROV = api;
 })();
