@@ -66,6 +66,9 @@
     ['إيرادات المبيعات', /^(إيرادات?|مبيعات)(\s|$)|sales revenue|service revenue/i, 0.85],
     ['الأصول المتداولة', /ضريبة.*مدخلات|مدخلات.*ضريبة|input vat|vat (receivable|recoverable)/i, 0.92],
     ['الخصوم المتداولة', /ضريبة.*مخرجات|مخرجات.*ضريبة|output vat|vat payable/i, 0.92],
+    ['الأصول المتداولة', /^(cash|bank|petty cash|accounts receivable|trade receivables?|inventory|stock|prepaid.*|النقدية|الصندوق|البنك|عملاء|مدينون|مخزون|مصروفات مدفوعة مقدمًا)$/i, 0.9],
+    ['الخصوم المتداولة', /^(accounts payable|trade payables?|accrued.*|موردون|دائنون|مصروفات مستحقة)$/i, 0.9],
+    ['الأصول الثابتة', /^(equipment|furniture|vehicles?|buildings?|land|معدات|أثاث|سيارات|مباني|أراضي)$/i, 0.9],
   ];
   function nameCat(name) { const n = S(name); for (const [cat, re, conf] of NAME_RULES) if (re.test(n)) return { cat, conf }; return null; }
 
