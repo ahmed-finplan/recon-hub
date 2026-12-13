@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20261213z44';
+  var CACHE = '20261213z45';
   /* Only XLSX is needed to restore data; pdf/pptx load lazily on first use
      (or idle preload) instead of blocking every refresh. */
   var CDN = [

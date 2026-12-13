@@ -87,7 +87,7 @@
           'الحساب': String(accName || ''),
           'كود الحساب': pk(f, /account_?code$|(^|\.)code$/i),
           'مدين': dr, 'دائن': cr,
-          'بيان السطر': pk(f, /(^|\.)(description|name|label|memo|notes?)$/i),
+          'بيان السطر': pk(f, /(^|\.)(description|name|label|memo|notes?)$/i), 'العميل/المورد': String(pair(ln.partner_id) || pk(f, /(^|\.)partner$/i) || ''),
           'مركز التكلفة': ccOf(ln) || ccOf(e),
           'نوع المصدر': prog || '', 'رقم المصدر': pk(ef, /(^|\.)id$/i)
         });
@@ -117,8 +117,8 @@
     return (rows || []).map(raw => {
       const r = flat(raw);
       const base = { 'الكود': pk(r, /(^|\.)(code|number|sku)$/i) || pk(r, /(^|\.)id$/i), 'الاسم': pk(r, /(^|\.)(name|display_name|business_name|contact_name|item_name)$/i) };
-      if (id === 'coa') return Object.assign({ 'كود الحساب': base['الكود'], 'اسم الحساب': base['الاسم'], 'نوع الحساب': /credit|دائن/i.test(String(pk(r, /(^|\.)(type|nature|account_type|classification)$/i))) ? 'دائن' : 'مدين', 'مستوى الحساب': 'حساب فرعي', 'مركز التكلفة': '' }, r);
-      if (id === 'invoices') return Object.assign({ 'رقم الفاتورة': pk(r, /(invoice_?number|(^|\.)number|(^|\.)name|(^|\.)id)$/i), 'التاريخ': dateOf(r), 'العميل': String(pair(raw.contact_id ?? raw.customer_id ?? raw.partner_id ?? pk(r, /contact_?name$|customer_?name$|partner_?name$/i)) || ''), 'الإجمالي': num(pk(r, /(^|\.)(total|amount_total|grand_total|amount)$/i)), 'المدفوع': num(pk(r, /(paid|amount_paid|payment_made)$/i)), 'المتبقي': num(pk(r, /(balance|amount_residual|due_amount|outstanding)$/i)), 'الحالة': pk(r, /(^|\.)(status|state|payment_state)$/i) }, r);
+      if (id === 'coa') return Object.assign({ 'كود الحساب': base['الكود'], 'اسم الحساب': base['الاسم'], 'نوع الحساب': /credit|دائن|liabilit|equity|income|revenue/i.test(String(pk(r, /(^|\.)(type|nature|account_type|classification)$/i))) ? 'دائن' : 'مدين', 'مستوى الحساب': 'حساب فرعي', 'مركز التكلفة': '' }, r);
+      if (id === 'invoices') return Object.assign({ 'رقم الفاتورة': pk(r, /(invoice_?number|(^|\.)number|(^|\.)name|(^|\.)id)$/i), 'التاريخ': dateOf(r), 'العميل': String(pair(raw.contact_id ?? raw.customer_id ?? raw.partner_id ?? pk(r, /contact_?name$|customer_?name$|partner_?name$/i)) || ''), 'قبل الضريبة': num(pk(r, /(^|\.)(amount_untaxed|untaxed|subtotal)$/i)), 'الضريبة': num(pk(r, /(^|\.)(amount_tax|tax_amount|vat_amount)$/i)), 'الإجمالي': num(pk(r, /(^|\.)(total|amount_total|grand_total|amount)$/i)), 'المدفوع': num(pk(r, /(paid|amount_paid|payment_made)$/i)), 'المتبقي': num(pk(r, /(balance|amount_residual|due_amount|outstanding)$/i)), 'الحالة': pk(r, /(^|\.)(status|state|payment_state)$/i) }, r);
       if (id === 'payments') return Object.assign({ 'التاريخ': dateOf(r), 'المبلغ': num(pk(r, /(^|\.)(amount|payment_amount|total)$/i)), 'العميل': String(pair(raw.contact_id ?? raw.customer_id ?? raw.partner_id ?? pk(r, /contact_?name$|customer_?name$/i)) || ''), 'رقم الفاتورة': pk(r, /invoice_?(id|number)$/i), 'طريقة الدفع': pk(r, /payment_?(mode|method|type)$/i) }, r);
       return Object.assign(base, r);
     });
@@ -188,20 +188,28 @@
     return all;
   }
   /* Odoo JSON-RPC: authenticate then search_read per model (read-only). */
+  function odooNorm(cfg) { // accept the login link Ahmed copies (…/web, …/odoo/…) and derive the database from *.odoo.com
+    let base = cleanBase(cfg.base || '');
+    if (base && !/^https?:\/\//i.test(base)) base = 'https://' + base;
+    try { const u = new URL(base); base = u.origin; if (!cfg.org && /\.odoo\.com$/i.test(u.hostname)) cfg.org = u.hostname.replace(/\.odoo\.com$/i, ''); } catch (e) {}
+    cfg.base = base; return cfg;
+  }
+  const ODOO_PLAN_MSG = 'خطة Odoo أو صلاحية المستخدم لا تسمح بالوصول الخارجي API: على Odoo Online لازم خطة Custom (مش Free ولا Standard)، والمستخدم لازم يكون عنده صلاحية قراءة المحاسبة. بديل مؤقت: ارفع CSV القيود والفواتير من Odoo.';
+  function odooErr(m) { return /accesserror|access denied|not allowed|forbidden|external api|api access|upgrade|custom plan/i.test(String(m || '')) ? ODOO_PLAN_MSG + ' (' + String(m).slice(0, 80) + ')' : m; }
   async function odooCall(cfg, service, method, args, fetchFn) {
-    const base = cleanBase(cfg.base);
+    odooNorm(cfg); const base = cleanBase(cfg.base);
     if (!/^https:\/\//i.test(base)) throw new Error('Odoo URL must start with https://');
     const r = await (fetchFn || fetch)(base + '/jsonrpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', method: 'call', id: Date.now(), params: { service, method, args } }) });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? ODOO_PLAN_MSG + ' (HTTP ' + r.status + ')' : 'HTTP ' + r.status);
     const j = await r.json();
-    if (j.error) throw new Error(String((j.error.data && j.error.data.message) || j.error.message || 'Odoo error').slice(0, 160));
+    if (j.error) throw new Error(odooErr(String((j.error.data && j.error.data.message) || j.error.message || 'Odoo error').slice(0, 200)));
     return j.result;
   }
   async function pullOdooTable(cfg, id, fetchFn, uid) {
     const models = { coa: ['account.account', [], ['code', 'name', 'account_type']],
       clients: ['res.partner', [['customer_rank', '>', 0]], ['name', 'email', 'phone', 'vat']],
       suppliers: ['res.partner', [['supplier_rank', '>', 0]], ['name', 'email', 'phone', 'vat']],
-      invoices: ['account.move', [['move_type', 'in', ['out_invoice', 'out_refund']]], ['name', 'invoice_date', 'partner_id', 'amount_total', 'amount_residual', 'payment_state', 'state']],
+      invoices: ['account.move', [['move_type', 'in', ['out_invoice', 'out_refund']]], ['name', 'invoice_date', 'partner_id', 'amount_untaxed', 'amount_tax', 'amount_total', 'amount_residual', 'payment_state', 'state', 'move_type']],
       payments: ['account.payment', [], ['date', 'amount', 'partner_id', 'payment_type', 'state']],
       products: ['product.product', [], ['default_code', 'name', 'list_price', 'standard_price']],
       stock: ['stock.quant', [], ['product_id', 'location_id', 'quantity', 'value']],
@@ -224,15 +232,20 @@
       const fp = JSON.stringify(rows); if (seenPages.has(fp)) break; seenPages.add(fp);
       all.push(...rows); offset += rows.length; // short page is not proof of end
     }
-    if (id === 'journals') return all.map(x => ({ date: x.date, number: pair(x.move_id), description: x.name, account_id: pairId(x.account_id), account: pair(x.account_id), debit: x.debit, credit: x.credit, cost_center: x.analytic_distribution ? JSON.stringify(x.analytic_distribution) : '' }));
+    if (id === 'journals') return all.map(x => { const an = String(pair(x.account_id) || ''), mm = an.match(/^(\S+)\s+(.*)$/); let cc = ''; try { const d = typeof x.analytic_distribution === 'string' ? JSON.parse(x.analytic_distribution) : x.analytic_distribution; if (d && typeof d === 'object') cc = Object.keys(d).map(k => 'تحليلي ' + k + (d[k] !== 100 ? ' (' + d[k] + '%)' : '')).join(' + '); } catch (e) { cc = String(x.analytic_distribution || ''); }
+      return { date: x.date, number: pair(x.move_id), description: x.name, account_id: pairId(x.account_id), account: mm ? mm[2] : an, account_code: mm ? mm[1] : '', debit: x.debit, credit: x.credit, partner: pair(x.partner_id) || '', cost_center: cc }; });
     return all;
   }
   async function test(cfg, fetchFn) {
     if (cfg.prog === 'odoo') {
-      if (!cfg.org || !cfg.user || !cfg.key) throw new Error('Odoo needs database, username and API key/password');
+      odooNorm(cfg);
+      if (!cfg.base) throw new Error('اكتب رابط Odoo (مثال https://mycompany.odoo.com)');
+      if (!cfg.user || !cfg.key) throw new Error('Odoo يحتاج اسم الدخول وAPI key (من Odoo: صورتك ← تفضيلاتي ← أمان الحساب ← مفتاح API جديد)');
+      if (!cfg.org) throw new Error('اكتب قاعدة البيانات (في Odoo Online هي نفس اسم الشركة قبل .odoo.com)');
       const uid = await odooCall(cfg, 'common', 'authenticate', [cfg.org, cfg.user, cfg.key, {}], fetchFn);
-      if (!uid) throw new Error('Odoo authentication failed (database/username/key)');
-      return { ok: true, uid };
+      if (!uid) throw new Error('دخول Odoo مرفوض: تأكد من رابط Odoo وقاعدة البيانات واسم الدخول وAPI key (المفتاح ينتهي في Odoo 18+، اعمل مفتاح جديد لو قديم).');
+      const probe = await odooCall(cfg, 'object', 'execute_kw', [cfg.org, uid, cfg.key, 'account.account', 'search_read', [[]], { fields: ['code', 'name'], limit: 1 }], fetchFn);
+      return { ok: true, uid, rows: Array.isArray(probe) ? probe.length : 0, db: cfg.org, base: cfg.base };
     }
     if (cfg.prog === 'zoho' && !cfg.org) throw new Error('Zoho needs organization_id');
     const rows = await pullRestTable(cfg, 'clients', fetchFn);
@@ -331,9 +344,10 @@
     return okAny;
   }
   function script(cfg) {
+    if (cfg.prog === 'odoo') { odooNorm(cfg); return 'import os, requests, csv, json\n# Run on YOUR PC only. Set ODOO_API_KEY in an environment variable, never share it.\nBASE = "' + cleanBase(cfg.base || 'https://mycompany.odoo.com') + '"\nDB = "' + (cfg.org || 'mycompany') + '"\nUSER = "' + (cfg.user || 'your-login') + '"\nKEY = os.environ["ODOO_API_KEY"]\ndef rpc(service, method, args):\n    r = requests.post(BASE + "/jsonrpc", json={"jsonrpc": "2.0", "method": "call", "id": 1, "params": {"service": service, "method": method, "args": args}}, timeout=60)\n    r.raise_for_status(); j = r.json()\n    if j.get("error"): raise SystemExit(str(j["error"])[:300] + " -- Odoo Online external API needs the Custom plan")\n    return j["result"]\nuid = rpc("common", "authenticate", [DB, USER, KEY, {}])\nfor name, model, domain, fields in [("coa", "account.account", [], ["code", "name", "account_type"]), ("invoices", "account.move", [["move_type", "in", ["out_invoice", "out_refund", "in_invoice", "in_refund"]]], ["name", "invoice_date", "partner_id", "amount_untaxed", "amount_tax", "amount_total", "amount_residual", "payment_state", "state", "move_type"]), ("journals", "account.move.line", [["parent_state", "=", "posted"]], ["date", "move_id", "account_id", "name", "debit", "credit", "partner_id", "analytic_distribution"])]:\n    rows, offset = [], 0\n    while True:\n        page = rpc("object", "execute_kw", [DB, uid, KEY, model, "search_read", [domain], {"fields": fields, "limit": 1000, "offset": offset, "order": "id"}])\n        if not page: break\n        rows += page; offset += len(page)\n    if rows:\n        flat = [{k: (v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False)) for k, v in x.items()} for x in rows]\n        with open("odoo-%s.csv" % name, "w", newline="", encoding="utf-8-sig") as f:\n            w = csv.DictWriter(f, fieldnames=sorted({k for x in flat for k in x})); w.writeheader(); w.writerows(flat)\n    print(name, len(rows))\n'; }
     return 'import os, requests, csv, json\n# Run on YOUR PC only. Set the key in an environment variable, never share it.\nBASE = "' + cleanBase(cfg.base || '') + '"\nKEY = os.environ["ACCOUNTING_API_KEY"]\nHEADERS = {"Accept": "application/json", "' + (cfg.prog === 'qoyod' ? 'API-KEY' : cfg.prog === 'generic' ? (cfg.header || 'Authorization') : 'Authorization') + '": ' + (cfg.prog === 'wafeq' ? '"Api-Key " + KEY' : cfg.prog === 'zoho' ? '"Zoho-oauthtoken " + KEY' : 'KEY') + '}\nPATHS = ' + JSON.stringify(pathsFor(cfg)) + '\nfor name, path in PATHS.items():\n    rows, page, seen = [], 1, set()\n    while page <= 200:\n        sep = "&" if "?" in path else "?"\n        r = requests.get(BASE + path + sep + "page=" + str(page), headers=HEADERS, timeout=60)\n        r.raise_for_status(); j = r.json()\n        data = j if isinstance(j, list) else (j.get("data") or j.get("items") or j.get("results") or [])\n        if not data: break\n        fp = repr(data)\n        if fp in seen: break\n        seen.add(fp); rows += data; page += 1\n    if page > 200: print(name, "WARNING: stopped at safety cap 200 pages, data may be incomplete")\n    if rows:\n        flat = [{k: (v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False)) for k, v in x.items()} for x in rows]\n        with open("' + cfg.prog + '-%s.csv" % name, "w", newline="", encoding="utf-8-sig") as f:\n            w = csv.DictWriter(f, fieldnames=sorted({k for x in flat for k in x})); w.writeheader(); w.writerows(flat)\n    print(name, len(rows))\n';
   }
-  const api = { PROGS, TABLES, REPORTS, COV, coverageFor, computedReports, pathsFor, headersFor, mapJournals, buildTB, mapSimple, pullRestTable, pullOdooTable, odooCall, test, pullAll, script, items, flat };
+  const api = { PROGS, TABLES, REPORTS, COV, coverageFor, computedReports, pathsFor, headersFor, mapJournals, buildTB, mapSimple, pullRestTable, pullOdooTable, odooCall, odooNorm, ODOO_PLAN_MSG, test, pullAll, script, items, flat };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
   window.__APIPROV = api;
 })();
