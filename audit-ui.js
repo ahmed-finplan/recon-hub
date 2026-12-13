@@ -379,7 +379,7 @@
       accDep.map(o => o.k).join('، '), accBal - fixCost,
       T('مجمع الإهلاك ', 'Accumulated depreciation ') + fmt(accBal) + T(' أكبر من تكلفة الأصول الثابتة ', ' exceeds fixed asset cost ') + fmt(fixCost) + T(' بفرق ', ' by ') + fmt(accBal - fixCost) + T('. مستحيل محاسبيًا: إهلاك زائد أو أصل مستبعد لم يُستبعد مجمعه.', '.'),
       T('راجع سجل الأصول: اعكس الإهلاك الزائد (من ح/ مجمع الإهلاك إلى ح/ مصروف الإهلاك) أو استبعد مجمع الأصل المباع.', 'Reverse excess depreciation or derecognise disposed asset.'), accDep.flatMap(o => refs(o, 4)));
-    const depExp = L.filter(l => /مصروف.*إهلاك|إهلاك.*مصروف|depreciation expense/i.test(l.acct || ''));
+    const depExp = L.filter(l => (/مصروف.*إهلاك|إهلاك.*مصروف|depreciation expense/i.test(l.acct || '') || /^إهلاك\s/.test(String(l.acct || '').trim())) && !/مجمع|متراكم/.test(l.acct || ''));
     const depExpTot = depExp.reduce((t, l) => t + net(l), 0);
     const accMove = L.filter(l => isAccDep({ acct: l.acct })).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0);
     if (depExpTot > 0.005 && Math.abs(accMove) <= 0.005) push('أصل / إهلاك', 'med', T('مصروف إهلاك بدون حركة في مجمع الإهلاك', 'Depreciation expense with no accumulated movement'),
@@ -576,7 +576,7 @@
   // ---- z63 bank-statement reconciliation (Ahmed): bank charges recur legitimately;
   // matched to an uploaded statement they are correct, not duplicates. ----
   const isBankChargeAcct = n => /مصاريف بنكية|مصروفات بنكية|عمولات بنكية|رسوم بنكية|bank (charges|fees|commission)/i.test(String(n||''));
-  const isBankAcct = n => /بنك|مصرف|bank/i.test(String(n||'')) && !isBankChargeAcct(n) && !/قرض|تسهيلات|loan|facility/i.test(String(n||''));
+  const isBankAcct = n => /بنك|مصرف|bank/i.test(String(n||'')) && !isBankChargeAcct(n) && !/قرض|قروض|تسهيلات|بطاق|ائتمان|loan|facility|credit card/i.test(String(n||''));
   function bankRecon(D) {
     const dsAll = ((window.__H && window.__H.S && window.__H.S.ds) || []).filter(d => d && d.headers && d.rows);
     const num = v => { if (typeof v === 'number') return v; const t = String(v == null ? '' : v).replace(/[,\s]/g, '').replace(/[()]/g, m => m === '(' ? '-' : ''); const n = parseFloat(t); return isNaN(n) ? 0 : n; };
