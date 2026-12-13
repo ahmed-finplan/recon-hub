@@ -44,7 +44,7 @@
   function build() {
     // Self-heal stale persisted state (pre-z57 saves / mixed cached modules):
     // re-detect every pull file from filename+headers, ignoring saved kind.
-    try { const V = '20261213z70'; window.__RH_VER = V;
+    try { const V = '20261213z71'; window.__RH_VER = V;
       ST.files.forEach(f => { const d = A.detect(f.aoa, f.name);
         if (d) f.kind = d;
         else if (/(?:^|[-_])(?:isr|bsr|tax)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(f.name || '')) f.kind = '';
@@ -69,7 +69,8 @@
       if (tbP) {
         B.tbP = tbP; B.pipes.push({ key: 'tb', title: 'ميزان المراجعة', p: tbP, raw: tbF.aoa, file: tbF.name });
         if (tbF.kind === 'tb' && coaF) { const cP = run('دليل الحسابات', () => A.pqCoA(coaF.aoa)); if (cP) { B.pipes.push({ key: 'coa', title: 'دليل الحسابات', p: cP, raw: coaF.aoa, file: coaF.name }); B.merged = run('الدمج', () => A.pqMerge(cP, tbP)); } }
-        else { if (coaF) { const cP2 = run('دليل الحسابات', () => A.pqCoA(coaF.aoa)); if (cP2) { B.pipes.push({ key: 'coa', title: 'دليل الحسابات', p: cP2, raw: coaF.aoa, file: coaF.name }); const typeBy = {}; cP2.t.rows.forEach(r => { if (r['كود الحساب']) typeBy[String(r['كود الحساب'])] = r['نوع الحساب'] || ''; }); tbP.t.rows.forEach(r => { if (!r.Type && typeBy[String(r.Code || '')]) r.Type = typeBy[String(r.Code)]; }); } } // Odoo nature from chart, not code prefix
+        else { if (coaF) { const cP2 = run('دليل الحسابات', () => A.pqCoA(coaF.aoa)); if (cP2) { B.pipes.push({ key: 'coa', title: 'دليل الحسابات', p: cP2, raw: coaF.aoa, file: coaF.name }); const typeBy = {}; cP2.t.rows.forEach(r => { if (r['كود الحساب']) typeBy[String(r['كود الحساب'])] = r; }); tbP.t.rows.forEach(r => { const cr = typeBy[String(r.Code || '')]; if (cr) { if (!r.Type) r.Type = cr['نوع الحساب'] || ''; if (!r.Depth) r.Depth = cr['عمق الحساب'] || cr['مستوى الحساب'] || ''; if (!r.Parent) r.Parent = cr['الحساب الأب'] || ''; } }); // z71: chart depth/parent must reach synthMerged or 520/5201 siblings become parent/child again (diff 194,459.59)
+          } } // Odoo nature from chart, not code prefix
           B.merged = run('الدمج', () => A.synthMerged(tbP, ST.unclass)); }
         if (B.merged && window.ChartMap) { try { const co = window.__RHCO && window.__RHCO.active ? window.__RHCO.active() : null; const sv = ChartMap.loadSaved(null, co ? co.id : 'default'); if (sv && sv.map) { B.merged.t.rows.forEach(r => { const _sv = sv.map[r['كود الحساب']] || sv.map[r['اسم الحساب']]; const cat = typeof _sv === 'string' ? _sv : (_sv && _sv.cat); if (cat) { r['المستوى الثاني'] = cat; if (_sv && _sv.targetCode) r['الكود المستهدف'] = _sv.targetCode; r['المستوى الأول'] = ChartMap.L1_OF[cat]; } }); } const hdrs = ST.files.flatMap(f => (f.aoa[0] || []).map(x => String(x || ''))); const det = ChartMap.detectProgram({ headers: hdrs, fname: ST.files.map(f => f.name).join(' '), progHint: co && co.prog ? co.prog : '' }); B.chartWizard = ChartMap.buildWizard(B.merged.t.rows.filter(r => r.posting).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], type: r['نوع الحساب'], debit: r['مدين (SAR)'], credit: r['دائن (SAR)'] })), { detection: det, savedMap: sv ? sv.map : {} }); B.chartMap = B.chartWizard.mapping; if (B.dupSources && B.dupSources.length) { B.chartMap.gate.ok = false; B.dupSources.forEach(d => B.chartMap.gate.blockers.push('مصدر بيانات مكرر يمنع التقارير: ' + d + '. احذف النسخة القديمة أو اسحب من جديد ليستبدلها.')); } } catch (e) { B.err.push('تهيئة الدليل: ' + e.message); } }
         if (B.merged) { B.pipes.push({ key: 'merge', title: 'دمج دليل الحسابات مع ميزان المراجعة', p: B.merged, raw: null }); B.fin = run('القوائم المالية', () => A.financials(B.merged, { days: ST.pdays, vatPct: ST.vatPct })); }

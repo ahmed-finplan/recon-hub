@@ -145,7 +145,8 @@
     // 5201-5209 (level 3, admin), not their parent — prefix alone invented a -149,775.12
     // "parent remainder" by subtracting the admin accounts from 520's own 2,589.80.
     const depth = r => { const v = r['عمق الحساب'] !== undefined && r['عمق الحساب'] !== '' ? r['عمق الحساب'] : (r['JournalAccount.level'] !== undefined ? r['JournalAccount.level'] : r.level); const n = parseInt(v, 10); if (n > 0) return n; const m = /مستوى\s*(\d+)/.exec(String(r['مستوى الحساب'] || '')); return m ? parseInt(m[1], 10) : null; };
-    const isDesc = (r, x) => code(x).length > code(r).length && code(x).startsWith(code(r)) && !(depth(r) !== null && depth(x) !== null && depth(x) <= depth(r));
+    const parOf = x => String(x['الحساب الأب'] || x.parent || x.Parent || '');
+    const isDesc = (r, x) => { const px = parOf(x); if (px) return px === code(r); return code(x).length > code(r).length && code(x).startsWith(code(r)) && !(depth(r) !== null && depth(x) !== null && depth(x) <= depth(r)); };
     rows.forEach(r => { r.net = r['مدين (SAR)'] - r['دائن (SAR)']; });
     const hasKids = r => rows.some(x => x !== r && isDesc(r, x));
     rows.forEach(r => { r.posting = !hasKids(r) && !r._att && !(r._groupRows && r._groupRows.length); });
@@ -601,7 +602,9 @@
     debit: /^(debit|dr|total debit|debit \(.*\)|ytd debit|مدين|المدين|مدين \(.*\)|حركة مدينة)$/i,
     credit: /^(credit|cr|total credit|credit \(.*\)|ytd credit|دائن|الدائن|دائن \(.*\)|حركة دائنة)$/i,
     balance: /^(balance|net|net balance|ending balance|closing balance|amount|الرصيد|صافي|الرصيد النهائي)$/i,
-    type: /^(type|account type|class|category|نوع الحساب|النوع|التصنيف)$/i
+    type: /^(type|account type|class|category|نوع الحساب|النوع|التصنيف)$/i,
+    depth: /^(عمق الحساب|المستوى|مستوى الحساب|level|depth|JournalAccount\.level)$/i,
+    parent: /^(الحساب الأب|parent|parent code|parent account)$/i
   };
   function genericTB(aoa) {
     let hr = -1, map = {};
@@ -622,9 +625,9 @@
         const name = S(r[map.name]); if (!name || /^(total|الإجمالي|المجموع|grand total)/i.test(name)) return;
         let d = 0, c = 0; if (map.debit !== undefined && map.credit !== undefined) { d = n0(r[map.debit]); c = n0(r[map.credit]); } else { const b = n0(r[map.balance]); if (b >= 0) d = b; else c = -b; }
         if (d === 0 && c === 0 && map.code === undefined && !/\w/.test(name)) return;
-        const net = d - c; rows.push({ Name: name, Code: map.code !== undefined ? S(r[map.code]).replace(/\.0+$/, '') : '', 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0, Type: map.type !== undefined ? S(r[map.type]) : '' });
+        const net = d - c; rows.push({ Name: name, Code: map.code !== undefined ? S(r[map.code]).replace(/\.0+$/, '') : '', 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0, Type: map.type !== undefined ? S(r[map.type]) : '', Depth: map.depth !== undefined ? S(r[map.depth]) : '', Parent: map.parent !== undefined ? S(r[map.parent]) : '' });
       });
-      return T(['Name', 'Code', 'مدين (SAR)', 'دائن (SAR)', 'Type'], rows);
+      return T(['Name', 'Code', 'مدين (SAR)', 'دائن (SAR)', 'Type', 'Depth', 'Parent'], rows);
     });
     return p;
   }
@@ -695,7 +698,7 @@
     const p = new Pipe('Merge (synthesized chart from trial balance)', 'دمج (دليل حسابات مُولّد من الميزان)', tbP.t); override = override || {}; const NAMED = [], UNCL = []; p.named = NAMED; p.uncl = UNCL;
     p.step('Classify accounts (code digits, else keywords in name/type)', 'Level 2 from first two digits (1x/2x/3x/4x/5x) or EN/AR keywords; unclassified accounts can be assigned manually', t => T(['كود الحساب', 'اسم الحساب', 'مدين (SAR)', 'دائن (SAR)', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'Yes / No'], t.rows.map((r, i) => {
       const key = r.Code || r.Name; const inf = classifyInfo(r.Name, r.Code, r.Type); let l2 = override[key] || inf.cat; if (!override[key] && inf.src === 'name' && l2 && L1_OF[l2] === 'الأصول' && r['دائن (SAR)'] - r['مدين (SAR)'] > 0.005) { l2 = 'الخصوم المتداولة'; inf.cat = l2; } if (!override[key] && (inf.src === 'name' || inf.src === 'conflict')) NAMED.push({ key, code: r.Code || '', name: r.Name, cat: l2, src: inf.src }); if (!l2) UNCL.push({ code: r.Code || '', name: r.Name }); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
-      return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'نوع الحساب': r.Type || '', 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(r.Code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) && !/قرض|loan|تسهيل/i.test(r.Name) && L1_OF[l2] === 'الأصول' ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
+      return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'نوع الحساب': r.Type || '', 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(r.Code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) && !/قرض|loan|تسهيل/i.test(r.Name) && L1_OF[l2] === 'الأصول' ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key, 'عمق الحساب': r.Depth || r['عمق الحساب'] || '', 'الحساب الأب': r.Parent || r['الحساب الأب'] || '' };
     })));
     
     // Parents/branches without double counting (same rule as pqMerge): main with no branches
