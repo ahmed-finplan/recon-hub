@@ -25,7 +25,7 @@
   applyToConnect();
 
   function switchTo(id) {
-    if (id === ST.active) return;
+    if (id === ST.active) { drawBar(); if (window.__render) window.__render(); return; } // z64: header always resyncs
     ST.active = id; persist(); applyToConnect();
     // each company keeps its own saved files; only the in-memory view is cleared, then THIS company's files come back
     if (window.__INTAKE) { window.__INTAKE.unload(); window.__INTAKE.restore(); }
@@ -36,9 +36,9 @@
     let bar = document.getElementById('co-bar');
     if (!bar) { const h = document.querySelector('header'); if (!h) return; bar = document.createElement('div'); bar.id = 'co-bar'; bar.style.cssText = 'display:flex;gap:6px;align-items:center;padding:6px 12px;background:#eef2ff;border-bottom:1px solid #c7d2fe;flex-wrap:wrap'; h.insertAdjacentElement('afterend', bar); }
     const c = act();
-    bar.innerHTML = '<b>' + T('🏢 الشركة:', '🏢 Company:') + '</b><select id="co-sel" style="min-width:160px"><option value="">' + T('— بدون شركة (إدخال يدوي) —', '— No company (manual) —') + '</option>' + ST.items.map(x => '<option value="' + x.id + '"' + (x.id === ST.active ? ' selected' : '') + '>' + esc(x.name || 'بدون اسم') + '</option>').join('') + '</select>' +
+    bar.innerHTML = '<b>' + T('🏢 الشركة الحالية:', '🏢 Current company:') + '</b><span id="co-current-name" style="font-weight:800;color:#14285a">' + esc(c ? (c.name || 'بدون اسم') : T('بدون شركة (إدخال يدوي)', 'No company (manual)')) + '</span><select id="co-sel" style="min-width:160px"><option value="">' + T('— بدون شركة (إدخال يدوي) —', '— No company (manual) —') + '</option>' + ST.items.map(x => '<option value="' + x.id + '"' + (x.id === ST.active ? ' selected' : '') + '>' + esc(x.name || 'بدون اسم') + '</option>').join('') + '</select>' +
       (c ? '<button class="b" id="co-act" style="font-size:13px">' + (c.activated ? T('🟢 مفعّلة (اضغط للإيقاف)', '🟢 Activated (click to turn off)') : T('⚪ غير مفعّلة، اضغط للتفعيل', '⚪ Not activated, click to activate')) + '</button>' : '') + '<button class="b" id="co-set">' + T('⚙ الإعدادات', '⚙ Settings') + '</button><span style="margin-inline-start:auto;font-size:11px;color:#555">' + T('إصدار: 11 ديسمبر 2026', 'Version: Dec 11, 2026') + '</span>';
-    document.getElementById('co-sel').onchange = e => switchTo(e.target.value);
+    const selEl = document.getElementById('co-sel'); selEl.value = ST.active || ''; selEl.onchange = e => switchTo(e.target.value); if (c) document.title = (c.name || '') + ' - Recon Hub';
     const ca = document.getElementById('co-act'); if (ca) ca.onclick = () => { const c0 = act(); if (!c0) return; c0.activated = !c0.activated; persist(); applyToConnect(); drawBar(); if (c0.activated) { H().toast(actMsg(c0)); if ((progOf(c0) === 'daftra' ? !c0.sub : !c0.base) || !keyOf(c0)) { H().S.tab = 'settings'; } } else H().toast(T('أُوقف الاتصال. لن يتصل بالبرنامج.', 'Connection turned off.')); window.__render(); };
     document.getElementById('co-set').onclick = () => { H().S.tab = 'settings'; window.__render(); window.scrollTo(0, 0); };
   }

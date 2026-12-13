@@ -222,7 +222,7 @@
     const ageTxt = (from, a) => T('العمر ' + a + ' يوم (من ' + from + ' إلى نهاية الفترة ' + asOf + ')', 'Age ' + a + ' days (from ' + from + ' to period end ' + asOf + ')');
     const isSup = o => /^2211/.test(o.code) || (/مورد|supplier|vendor/i.test(o.acct) && !/مصروف/.test(o.acct));
     const isCli = o => /^12041/.test(o.code) || (/عملاء|عميل|customer|receivable/i.test(o.acct) && !/مورد/.test(o.acct));
-    const isPrepaid = o => /مقدم|prepaid|مدفوع\s*مقدما/i.test(o.acct) && !/مورد|عميل/.test(o.acct);
+    const isPrepaid = o => /^1/.test(o.code) && /مقدم|prepaid|مدفوع\s*مقدما/i.test(o.acct) && !/مورد|عميل|تكلفة|مصروف|ضمان/.test(o.acct); // z64: 513 تكلفة خدمات مقدمة is COGS, not prepaid asset
     const isAccrued = o => (/مستحق|accrued/i.test(o.acct) && /^2/.test(o.code) && !/ضريب|vat/i.test(o.acct));
     const isCustody = o => /عهدة|عهد(?![\u0600-\u06FF])|custody/i.test(o.acct);
     const isAdvance = o => /سلف|مقدمات\s*(موظفين|عاملين)|دفعات\s*مقدمة\s*(للموردين|موردين)|employee advance/i.test(o.acct);
@@ -844,6 +844,24 @@
       const lines = L.filter(l => codes.includes(String(l.code || ''))).sort((a, b) => Math.abs(net(b)) - Math.abs(net(a)));
       n.entryRefs = lines.slice(0, 8).map(l => ({ no: String(l.no || ('سطر ' + l.row)), date: l.date || '', year: String(l.date || '').slice(0, 4), key: l.reportKey || l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('سطر ' + l.row))) })); n.entries = n.entryRefs.map(e => e.no); });
     out.sort((a, b) => SEV[b.sev][2] - SEV[a.sev][2] || b.amt - a.amt);
+    // z64 dedupe overlapping notes: one primary note per account+amount+concept;
+    // closing checklist/section references it instead of repeating it.
+    { const seen = new Map(), kept = [];
+      const codeOf = n => { const m = String(n.detail || '').match(/\b(\d{3,6})\b/); return m ? m[1] : ''; };
+      const concept = n => /قائمة إقفال السنة/.test(n.title) ? '' : /مورد مدين|دفعة مقدمة لمورد|دفعات مقدمة للموردين/.test(n.type + n.title + n.detail) ? 'sup-advance'
+        : /إهلاك/.test(n.type + n.title) && /بدون تكلفة|بدون أصل|من غير تكلفة/.test(n.title + n.evidence) ? 'dep-no-asset'
+        : /مسحوبات/.test(n.type + n.title + n.detail) ? 'partner-drawings'
+        : /مخزون/.test(n.type + n.title + n.detail) && /جرد|راكد|قائم/.test(n.title) ? 'inventory'
+        : /إيجار مقدم|مدفوع مقدمًا/.test(n.type + n.title + n.detail) ? 'prepaid-' + codeOf(n)
+        : /مستحق|GOSI|تأمينات اجتماعية|زكاة/.test(n.type + n.title + n.detail) ? 'accrued-' + codeOf(n)
+        : '';
+      const rank = n => (/أطراف ذات علاقة/.test(n.type) ? 0 : /إقفال السنة/.test(n.type) ? 2 : 1);
+      out.slice().sort((a, b) => rank(a) - rank(b)).forEach(n => { const c = concept(n);
+        const k = c ? c + '|' + (c === 'dep-no-asset' || c === 'inventory' ? '' : codeOf(n)) + '|' + Math.round(n.amt * 100) : 'exact|' + n.type + '|' + n.title + '|' + n.detail + '|' + Math.round(n.amt * 100);
+        if (c && seen.has(k)) { const primary = seen.get(k); if (!/مذكورة أيضًا في/.test(primary.evidence)) primary.evidence += T(' (مذكورة أيضًا في: ' + n.type + ' — ملاحظة واحدة أساسية هنا، والقائمة تشير إليها بدون تكرار.)', ' (Also referenced in: ' + n.type + '.)'); return; }
+        if (!c && seen.has(k)) return;
+        seen.set(k, n); kept.push(n); });
+      out.length = 0; out.push(...kept); }
     return out;
   }
   const summary = notes => {
