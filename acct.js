@@ -819,6 +819,18 @@
           else if (!blockKind) { e.pay += outDr - outCr; e.settleOut += outDr - outCr; e.settleNet += outDr - outCr; e.kind = 'payment'; } // output debit with no sales return = direct payment of net due
           if (inDr - inCr >= 0 || e.retPurch) { e.inn += inDr - inCr; e.inLines.push(...inL); if (e.retPurch && inCr > inDr) { e.retInVat += inCr - inDr; e.retInLines.push(...inL.filter(l => l.cr > 0.005)); } }
           else if (!blockKind) { e.pay += inDr - inCr; e.settleIn += inCr - inDr; e.settleNet += inDr - inCr; if (!e.kind) e.kind = 'payment'; } // input credit with no purchase return = credit applied
+          // Supplier debit note booked on the output account (Rawnq Q2 entry
+          // 0202: Dr supplier 1,483.26 / Cr 215001 193.47 / Cr cost 1,289.79;
+          // Q3 entry 0354 chunk: Cr 215001 1,121.25 beside supplier debit and
+          // cost credit). By substance it REDUCES input VAT, it is not extra
+          // output VAT: counting it as output left a real-looking 193.47 diff
+          // against the settlement claimed inputs. Customer/advance manual
+          // output (Q4 entry 0525) has no supplier debit / purchase credit
+          // and stays output.
+          if (outCr > 0.005 && outDr < 0.005 && e.revCr < 0.005 && customerCr < 0.005 && e.purchCr > 0.005 && (supplierDr > 0.005 || e.purchCr > outCr)) {
+            e.out -= outCr; e.inn -= outCr; e.retInVat += outCr; e.retPurch = true;
+            e.outLines = e.outLines.filter(l => outL.indexOf(l) < 0); e.inLines.push(...outL); e.retInLines.push(...outL);
+          }
         }
         // Generic single VAT account (215): credit beside revenue = output,
         // debit beside a purchase base = input, otherwise settlement/refund.
@@ -1031,6 +1043,29 @@
       otherBase: sum('others', 'المبلغ'), otherAdj: sum('others', 'التعديلات'), otherVat, roundingAdj,
       netTax, from, to }, extra || {});
   }
+  // Daftra puts purchases booked by journal/expense/asset (not purchase
+  // invoices) inside 'others / تمت التسوية' as a signed net with manual
+  // output VAT and settlement clearing, leaving its purchases section zero
+  // (Rawnq Q4 2026: others -778,629.16 / -116,794.37 = journal input VAT
+  // 118,360.37 on base 789,069.13 minus manual output VAT 1,566.00).
+  // For the ZATCA draft, split the journal purchases into box 7/12 and
+  // leave only the residual (manual output / settlement) on the other line.
+  // Net is unchanged: -purchVat + (otherVat + purchVat) = otherVat.
+  // Without journal detail, a negative others net is shown as purchases.
+  function declDisplay(d, journalInVat, journalInBase) {
+    if (!d) return null;
+    let purchBase = d.purchBase, purchAdj = d.purchAdj, purchVat = d.inVat;
+    let otherBase = d.otherBase, otherAdj = d.otherAdj || 0, otherVat = d.otherVat, reclass = null;
+    if (Math.abs(purchVat) <= 0.005 && Math.abs(purchBase) <= 0.005 && otherVat < -0.005) {
+      if (journalInVat > 0.005) {
+        purchVat = journalInVat; purchBase = journalInBase > 0.005 ? journalInBase : journalInVat / 0.15;
+        otherVat += purchVat; otherBase += purchBase; reclass = 'journal';
+      } else {
+        purchVat = -otherVat; purchBase = -otherBase; otherVat = 0; otherBase = 0; reclass = 'other';
+      }
+    }
+    return { purchBase, purchAdj, purchVat, otherBase, otherAdj, otherVat, reclass };
+  }
   // Year total (Ahmed: كل ربع تمام، الإجمالي بيظهر رقم كبير): sum ONLY the
   // pulled Daftra quarters of the selected year. No-period / full-year views
   // must never fall back to all journals of all years. Quarters not pulled
@@ -1090,7 +1125,7 @@
     return { warn, equity, equityAdj: internal, internal, internalCap, includesProfit, bookProfit, lt, externalRaw, external, externalCap, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, partnersDebit, blocked, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
+  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, declDisplay, vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
     __clearCache: () => { _rcGen++; }, __cacheStats: () => ({ hits: _rcHits, misses: _rcMiss, gen: _rcGen }) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);

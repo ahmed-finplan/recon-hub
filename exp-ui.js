@@ -2552,7 +2552,7 @@
         payments.push({ date: e.date, no: e.no, desc: e.desc, amount: r2(e.pay), fine: r2(e.fine || 0), hint: e.evQ || explicitQ(e.desc, e.date), fromBase: true });
       });
       const docCarry = opt.documentedCarry || opt.carryOut || {};
-      let carry = 0;
+      let carry = 0, priorUnsettled = 0;
       qsAll.forEach((Q, idx) => {
         const out = r2(Q.c.outVat || 0), inn = r2(Q.c.inVat || 0), calcNet = r2(out - inn);
         const mine = accruals.filter(ac => ac.evQ.y === Q.y && ac.evQ.q === Q.q);
@@ -2570,20 +2570,29 @@
         const carryIn = r2(carry);
         const documented = docCarry[qKey(Q.y, Q.q)] !== undefined ? r2(docCarry[qKey(Q.y, Q.q)]) : null;
         let carryOut, carrySource, diffAfter = null;
+        // A summarised accrual whose due equals this quarter plus earlier
+        // unsettled quarters covers those quarters too (Rawnq 2025Q2 due
+        // 1,214.78 = Q1 calc 1,642.92 + Q2 calc -428.14). Deriving unclaimed
+        // inputs from it invented a phantom 1,642.93 carry that then rode
+        // through every later quarter. It is not unclaimed input VAT.
+        const coversPrior = due !== null && !hasGross && Math.abs(priorUnsettled) > 0.005 && Math.abs(due - (calcNet + priorUnsettled - carryIn)) <= 0.01;
         if (due !== null) {
           const implied = hasGross ? r2(inn + carryIn - claimedIn) : r2(due - calcNet + carryIn);
           const available = r2(inn + carryIn);
-          if (documented !== null) { carryOut = documented; carrySource = 'documented'; }
+          if (coversPrior) { carryOut = carryIn; carrySource = 'covers-prior-unsettled'; }
+          else if (documented !== null) { carryOut = documented; carrySource = 'documented'; }
           else if (Math.abs(implied) <= 0.01) { carryOut = 0; carrySource = 'none'; }
           else if (implied < 0) { carryOut = 0; carrySource = 'none-negative-implied'; }
           else if (implied > available + 0.005) { carryOut = Math.max(available, 0); carrySource = 'capped-available-inputs'; }
           else { carryOut = implied; carrySource = hasGross ? 'claimed-inputs-diff' : 'due-vs-calculated'; }
-          diffAfter = r2(calcNet - carryIn + carryOut - due);
+          diffAfter = r2(calcNet + (coversPrior ? priorUnsettled : 0) - carryIn + carryOut - due);
           if (!hasGross) claimedIn = r2(inn + carryIn - carryOut);
         } else if (documented !== null) { carryOut = documented; carrySource = 'documented'; }
         else if (Math.abs(out) < 0.005 && Math.abs(inn) < 0.005) { carryOut = carryIn; carrySource = 'pass-through'; }
         else { carryOut = 0; carrySource = 'unknown-no-settlement'; }
         carry = carryOut;
+        Q.priorUnsettled = coversPrior ? r2(priorUnsettled) : 0;
+        priorUnsettled = due === null ? r2(priorUnsettled + calcNet) : 0;
         Q.net = calcNet; Q.carryIn = carryIn; Q.carryOut = r2(carryOut); Q.carrySource = carrySource;
         Q.dueSettle = due; Q.hasSettle = due !== null; Q.settleNet = due === null ? 0 : due;
         Q.claimedOut = claimedOut; Q.claimedIn = claimedIn;
@@ -2594,20 +2603,20 @@
         Q.due = due !== null ? due : r2(calcNet - carryIn + carryOut);
         Q.credit = Q.due < 0 ? r2(-Q.due) : 0;
         Q.paid = 0; Q.pays = []; Q.over = 0;
-        Q.recon = { y: Q.y, q: Q.q, a: Q.a, b: Q.b, out, inn, calc: calcNet, carryIn, due, carryOut: Q.carryOut, diffAfterCarry: diffAfter, claimedOut, claimedIn, carrySource, cumulative: mine.some(ac => ac.cumulative) };
+        Q.recon = { y: Q.y, q: Q.q, a: Q.a, b: Q.b, out, inn, calc: calcNet, carryIn, due, carryOut: Q.carryOut, diffAfterCarry: diffAfter, claimedOut, claimedIn, carrySource, priorUnsettled: Q.priorUnsettled, cumulative: mine.some(ac => ac.cumulative) };
         Q._accruals = mine; Q._idx = idx;
       });
-      // Explanations (plain, one sentence each).
+      // Explanations (plain, one sentence each; no مرحل داخل/خارج jargon).
       qsAll.forEach((Q, i) => {
-        const R = Q.recon, next = qsAll[i + 1];
+        const R = Q.recon;
         let s;
-        if (R.due === null) s = Math.abs(R.calc) < 0.005 ? 'لا ضريبة محسوبة ولا قيد تسوية في الربع ده.' : 'لسه مفيش قيد استحقاق/تسوية للربع ده، فالمحسوب ' + fmt(R.calc) + ' رصيد مستحق من القيود بس ومش تسوية مسجلة.';
-        else if (R.diffAfterCarry !== null && Math.abs(R.diffAfterCarry) > 1) s = 'فيه فرق حقيقي ' + fmt(R.diffAfterCarry) + ' بعد المرحل، ما اتخفاش جوه المرحل؛ راجع مخرجات/مدخلات الربع مقابل قيد التسوية.';
-        else if (R.carryOut > 0.005 && R.carryIn > 0.005) s = 'دخلت مدخلات مرحلة ' + fmt(R.carryIn) + ' وخرجت مدخلات مرحلة ' + fmt(R.carryOut) + ' للربع التالي، وبكده المحسوب بيطابق المستحق.';
-        else if (R.carryOut > 0.005) s = 'مدخلات القيود أكبر من المطالب بها في التسوية بـ ' + fmt(R.carryOut) + '، فاترحلت للربع التالي؛ عشان كده المستحق موجب رغم إن المحسوب ممكن يكون سالب.' + (next && next.hasSettle ? ' ودخولها الربع التالي بيأكدها.' : ' ولسه تأكيدها بدخولها ربع تالي.');
-        else if (R.carryIn > 0.005) s = 'دخلت مدخلات مرحلة من الربع اللي فات ' + fmt(R.carryIn) + ' فقللت المستحق، ومفيش مرحل خارج.';
-        else s = 'لا مرحل داخل ولا مرحل خارج؛ المحسوب من القيود يساوي مستحق التسوية' + (R.diffAfterCarry && Math.abs(R.diffAfterCarry) <= 0.01 ? ' وفرق ' + fmt(R.diffAfterCarry) + ' تقريب بس.' : '.');
-        if (R.cumulative) s += ' قيد التسوية إجمالياته متراكمة من أول السنة، لكن صافي دائن الهيئة فيه هو مستحق الربع ده بس وما اتجمعش فوق الأرباع اللي فاتت.';
+        if (R.due === null) s = Math.abs(R.calc) < 0.005 ? 'لا ضريبة محسوبة ولا قيد تسوية في الربع ده.' : 'لسه مفيش قيد تسوية للربع ده، فمدخلاته ' + fmt(R.inn) + ' ما دخلتش تسوية بعد والمحسوب ' + fmt(R.calc) + ' مستحق تقديري من القيود.';
+        else if (R.diffAfterCarry !== null && Math.abs(R.diffAfterCarry) > 1) s = 'فيه فرق حقيقي ' + fmt(R.diffAfterCarry) + ' بين مخرجات القيود والمدخلات اللي دخلت التسوية والمستحق، ما اتخفاش؛ راجع قيود الربع مقابل قيد التسوية.';
+        else if (R.priorUnsettled) s = 'قيد التسوية ده غطى الربع ده والأرباع اللي قبله اللي ما اتسوّتش (' + fmt(R.priorUnsettled) + ')، فمفيش مدخلات مرحلة للربع اللي بعده.';
+        else if (R.carryOut > 0.005) s = 'دخل التسوية ' + fmt(R.claimedIn) + ' من مدخلات ' + fmt(R.inn + R.carryIn) + (R.carryIn > 0.005 ? ' (منها ' + fmt(R.carryIn) + ' مرحلة من الربع اللي فات)' : '') + '، والباقي ' + fmt(R.carryOut) + ' مدخلات مرحلة للربع اللي بعده، فالمستحق ' + fmt(R.due) + '.';
+        else if (R.carryIn > 0.005) s = 'مدخلات الربع ' + fmt(R.inn) + ' ومدخلات مرحلة من الربع اللي فات ' + fmt(R.carryIn) + ' دخلت التسوية كلها (' + fmt(R.claimedIn) + ')، ومفيش مدخلات مرحلة للربع اللي بعده.';
+        else s = 'كل مدخلات الربع ' + fmt(R.inn) + ' دخلت التسوية، ومفيش مدخلات مرحلة للربع اللي بعده' + (R.diffAfterCarry && Math.abs(R.diffAfterCarry) <= 0.01 && Math.abs(R.diffAfterCarry) > 0.001 ? '، وفرق ' + fmt(R.diffAfterCarry) + ' تقريب بس.' : '.');
+        if (R.cumulative) s += ' إجماليات قيد التسوية متراكمة من أول السنة، لكن مستحق الربع ده لوحده هو ' + fmt(R.due) + '.';
         R.explain = s; Q.explain = s;
       });
       // Payments allocate only to accrued dues (oldest first); excess is a
@@ -2675,12 +2684,12 @@
     }
     function html(R) {
       R = R || last; if (!R || !R.recon) return '';
-      const rows = R.recon.quarters.map(x => '<tr><td>ربع ' + x.q + ' (' + esc(x.a) + ' إلى ' + esc(x.b) + ')</td><td class="n">' + fmt(x.out) + '</td><td class="n">' + fmt(x.inn) + '</td><td class="n">' + fmt(x.calc) + '</td><td class="n">' + fmt(x.carryIn) + '</td><td class="n">' + (x.due === null ? '— لا تسوية بعد' : fmt(x.due)) + '</td><td class="n">' + fmt(x.carryOut) + '</td><td class="n">' + (x.diffAfterCarry === null ? '—' : fmt(x.diffAfterCarry)) + '</td><td>' + esc(x.explain || '') + '</td></tr>').join('');
+      const rows = R.recon.quarters.map(x => '<tr><td>ربع ' + x.q + ' (' + esc(x.a) + ' إلى ' + esc(x.b) + ')</td><td class="n">' + fmt(x.out) + '</td><td class="n">' + fmt(x.inn) + '</td><td class="n">' + (x.due === null ? '— لسه ما اتسوّاش' : fmt(x.claimedIn)) + '</td><td class="n">' + (x.due === null ? '—' : fmt(x.carryOut)) + '</td><td class="n">' + (x.due === null ? '— لا تسوية بعد' : fmt(x.due)) + '</td><td class="n">' + (x.diffAfterCarry === null ? '—' : fmt(x.diffAfterCarry)) + '</td><td>' + esc(x.explain || '') + '</td></tr>').join('');
       const dueQs = R.recon.quarters.filter(x => x.due !== null);
-      const tot = '<tr class="tot"><td>إجمالي الأرباع المسوّاة</td><td class="n">' + fmt(r2(sum(dueQs, x => x.out))) + '</td><td class="n">' + fmt(r2(sum(dueQs, x => x.inn))) + '</td><td class="n">' + fmt(r2(sum(dueQs, x => x.calc))) + '</td><td></td><td class="n">' + fmt(r2(sum(dueQs, x => x.due))) + '</td><td></td><td class="n">' + fmt(r2(sum(dueQs, x => x.diffAfterCarry || 0))) + '</td><td>الإجمالي من مستحق كل ربع لوحده؛ إجماليات القيد المتراكم ما اتجمعتش فوق الأرباع اللي فاتت.</td></tr>';
-      let h = '<div id="rh-tax-recon"><h4>مطابقة ضريبة القيمة المضافة بالمرحل: المحسوب من القيود مقابل مستحق التسوية</h4>'
-        + '<div class="hint">المستحق = المحسوب − مرحل داخل + مرحل خارج. المرحل هو مدخلات في القيود ما اتطالبتش في تسوية الربع واترحلت للربع اللي بعده. الفرق بعد المرحل لازم يبقى صفر أو تقريب؛ أي فرق حقيقي بيظهر زي ما هو ومش بيستخبى في المرحل.</div>'
-        + '<div class="tbl"><table><thead><tr><th>الربع</th><th>مخرجات القيود</th><th>مدخلات القيود</th><th>المحسوب (مخرجات − مدخلات)</th><th>مرحل داخل</th><th>مستحق تسوية</th><th>مرحل خارج</th><th>فرق بعد مرحل</th><th>تفسير بسيط</th></tr></thead><tbody>' + rows + tot + '</tbody></table></div>';
+      const tot = '<tr class="tot"><td>إجمالي الأرباع المسوّاة</td><td class="n">' + fmt(r2(sum(dueQs, x => x.out))) + '</td><td class="n">' + fmt(r2(sum(dueQs, x => x.inn))) + '</td><td class="n">' + fmt(r2(sum(dueQs, x => x.claimedIn || 0))) + '</td><td class="n">' + fmt(dueQs.length ? dueQs[dueQs.length - 1].carryOut : 0) + '</td><td class="n">' + fmt(r2(sum(dueQs, x => x.due))) + '</td><td class="n">' + fmt(r2(sum(dueQs, x => x.diffAfterCarry || 0))) + '</td><td>المدخلات المرحلة في الإجمالي هي اللي لسه مرحلة بعد آخر ربع مسوّى، مش مجموع كل ربع.</td></tr>';
+      let h = '<div id="rh-tax-recon"><h4>مطابقة ضريبة القيمة المضافة: ايه دخل التسوية وايه اترحل</h4>'
+        + '<div class="hint">لكل ربع: مخرجات القيود − المدخلات اللي دخلت التسوية فعلًا = مستحق التسوية. المدخلات اللي ما دخلتش تسوية الربع بتترحل للربع اللي بعده. الفرق لازم يبقى صفر أو تقريب؛ أي فرق حقيقي بيظهر زي ما هو.</div>'
+        + '<div class="tbl"><table><thead><tr><th>الربع</th><th>مخرجات القيود</th><th>مدخلات القيود</th><th>مدخلات دخلت التسوية فعلًا</th><th>مدخلات مرحلة للربع اللي بعده</th><th>مستحق التسوية</th><th>الفرق</th><th>تفسير بجملة</th></tr></thead><tbody>' + rows + tot + '</tbody></table></div>';
       const sideHtml = (title, S) => S && S.entries.length ? '<h4>' + title + ' (منفصلة، لا تدخل جدول القيمة المضافة)</h4><div class="tbl"><table><thead><tr><th>التاريخ</th><th>رقم القيد</th><th>النوع</th><th>المبلغ</th><th>البيان</th></tr></thead><tbody>'
         + S.entries.map(x => '<tr><td>' + esc(x.date) + '</td><td>' + esc(String(x.no == null ? '' : x.no)) + '</td><td>' + (x.kind === 'accrual' ? 'استحقاق' : 'سداد') + '</td><td class="n">' + fmt(x.amount) + '</td><td>' + esc(x.desc || '') + '</td></tr>').join('')
         + '<tr class="tot"><td colspan="3">الرصيد المستحق</td><td class="n">' + fmt(S.balance) + '</td><td>استحقاق ' + fmt(S.accrual) + ' − سداد ' + fmt(S.paid) + '</td></tr></tbody></table></div>' : '';
