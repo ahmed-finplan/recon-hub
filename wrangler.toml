@@ -1,0 +1,4 @@
+name = "recon-hub-odoo-proxy"
+main = "odoo-proxy/cloudflare-worker.js"
+compatibility_date = "2026-12-13"
+workers_dev = true
