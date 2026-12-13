@@ -508,6 +508,64 @@
     if (vatNet > 0.005) push('ضريبة قيمة مضافة', 'low', T('ضريبة قيمة مضافة مستردة مرحلة لنهاية الفترة', 'VAT receivable carried forward at period end'), T('حسابات ضريبة القيمة المضافة', 'VAT accounts'), vatNet,
       T('صافي حسابات الضريبة مدين ' + fmt(vatNet) + ' في ' + asOf + ' (تسوية سابقة + مدخلات بعدها). ده رصيد مستحق الاسترداد أو الترحيل للفترة الجاية، مش مصروف.', 'Net VAT debit ' + fmt(vatNet) + ' carried forward.'),
       T('رحّله في إقرار الفترة الجاية كرصيد دائن مرحل أو اطلب استرداده، وطابقه مع تقرير الضريبة.', 'Carry forward in next return or claim refund; reconcile.'), []);
+    // z62 year-end closing readiness (Ahmed): depreciation tie-out per class, bad debts,
+    // inventory count adjustments, rent prepaid/accrued, closing checklist.
+    { const CT='إقفال السنة — جاهزية الإقفال';
+      const classes={};
+      Object.values(accts).forEach(o=>{ const isAcc=/مجمع\s*إهلاك|accumulated depreciation/i.test(o.acct||'');
+        const isCost=/^1/.test(o.code)&&/معدات|أثاث|سيارات|آلات|مباني|أجهزة|أصول ثابتة|equipment|furniture|vehicle|building/i.test(o.acct||'')&&!/مجمع|مصروف|إهلاك/.test(o.acct||'');
+        if(!isAcc&&!isCost) return;
+        const cls=(o.acct||'').replace(/مجمع\s*إهلاك\s*/g,'').trim().split(/\s+/).slice(-1)[0]||o.acct;
+        const c=classes[cls]=classes[cls]||{cls,cost:0,acc:0,charge:0,refs:[]};
+        if(isAcc){c.acc+=Math.max(0,-o.bal);c.charge+=o.lines.reduce((t,l)=>t+(l.cr||0)-(l.dr||0),0);} else c.cost+=Math.max(0,o.bal);
+        c.refs.push(...refs(o,2)); });
+      Object.values(classes).forEach(c=>{ const netB=r2(c.cost-c.acc);
+        if(c.cost>0.005&&c.acc<=0.005) push(CT,'high',T('أصل ثابت بدون إهلاك — جدول الإهلاك لا يطابق الميزانية','Fixed asset with no depreciation — schedule does not tie to balance sheet'),c.cls,c.cost,
+          T('تكلفة '+fmt(c.cost)+'، مجمع إهلاك 0، صافي '+fmt(netB)+'، مصروف الفترة 0. وفق IAS 16 لازم الإهلاك يتوزع على العمر الإنتاجي ويظهر في جدول الأصول: تكلفة ومجمع وصافي ومصروف الفترة لكل فئة.','Cost '+fmt(c.cost)+', accumulated 0, net '+fmt(netB)+'. IAS 16.'),
+          T('سجل إهلاك الفترة: من ح/ مصروف إهلاك '+c.cls+' إلى ح/ مجمع إهلاك '+c.cls+'، وطابق جدول الإهلاك مع الميزانية فئة فئة قبل الإقفال.','Record period depreciation and tie schedule to balance sheet by class.'),c.refs);
+        else if(c.cost>0.005&&c.acc>c.cost+0.01) push(CT,'high',T('مجمع الإهلاك أكبر من التكلفة في فئة أصول','Accumulated depreciation exceeds cost in asset class'),c.cls,c.acc-c.cost,
+          T('تكلفة '+fmt(c.cost)+'، مجمع '+fmt(c.acc)+'، صافي سالب '+fmt(netB)+'.','Cost '+fmt(c.cost)+', accumulated '+fmt(c.acc)+'.'),
+          T('اعكس الإهلاك الزائد أو استبعد مجمع الأصل المباع، وطابق الجدول مع الميزانية.','Reverse excess or derecognise disposed asset.'),c.refs);
+        else if(c.cost<=0.005&&c.acc>0.005) push(CT,'high',T('إهلاك بدون أصل في فئة','Depreciation without asset in class'),c.cls,c.acc,
+          T('مجمع إهلاك '+fmt(c.acc)+' بدون تكلفة أصل مقابلة.','Accumulated '+fmt(c.acc)+' with no cost.'),
+          T('سجل الأصل الناقص أو صحح الفئة أو اقفل مجمع المستبعد.','Record missing asset or correct class.'),c.refs); });
+      // bad debts > 1 year
+      Object.values(accts).filter(o=>isCli(o)&&o.bal>0.005).forEach(o=>{ const f=fifo(o,'dr'),old=f.open[0];
+        if(old&&age(old.d)>365) push(CT,'high',T('عميل متأخر أكثر من سنة — ديون مشكوك فيها/معدومة','Receivable aged over one year — doubtful/bad debt'),o.k,f.open.filter(x=>age(x.d)>365).reduce((t,x)=>t+x.a,0),
+          T('أقدم مبلغ مفتوح '+fmt(old.a)+' من '+old.d+' ('+ageTxt(old.d,age(old.d))+') وإجمالي المستحق '+fmt(o.bal)+'. عدى سنة بدون تحصيل.','Oldest open '+fmt(old.a)+' from '+old.d+'.'),
+          T('كوّن مخصص ديون مشكوك فيها: من ح/ مصروف مخصص ديون إلى ح/ مخصص ديون مشكوك فيها، ولو استنفدت وسائل التحصيل وثّق الإعدام: من ح/ المخصص إلى ح/ العميل (IFRS 9).','Provide for doubtful debt; write off only with documented collection efforts (IFRS 9).'),f.open.slice(0,6).map(x=>entryRef(x.l))); });
+      // inventory: negative / stale / no count adjustment
+      const invAccts=Object.values(accts).filter(o=>isInv(o)&&!/مخصص|هبوط/.test(o.acct||''));
+      const hasCountAdj=ALL.some(l=>/تسوية جرد|تسويات جردية|جرد|inventory adjustment|stock count/i.test(String(l.ds||'')+' '+String(l.es||'')+' '+(l.acct||'')));
+      invAccts.forEach(o=>{ if(o.bal<-0.005) push(CT,'high',T('مخزون سالب','Negative inventory'),o.k,-o.bal,
+          T('رصيد المخزون دائن '+fmt(-o.bal)+' يعني بيع/صرف بدون رصيد كافٍ أو تسوية جردية ناقصة.','Inventory credit balance '+fmt(-o.bal)+'.'),
+          T('اعمل جرد فعلي وسجل التسوية الجردية: من ح/ المخزون إلى ح/ تكلفة البضاعة المباعة (أو العكس) حسب نتيجة الجرد (IAS 2).','Physical count and record count adjustment (IAS 2).'),refs(o));
+        else if(o.bal>0.005&&age(lastMove(o))>180) push(CT,'med',T('مخزون راكد بدون حركة — تسوية جردية مطلوبة','Stale inventory — count adjustment needed'),o.k,o.bal,
+          T('رصيد '+fmt(o.bal)+' وآخر حركة '+lastMove(o)+' ('+ageTxt(lastMove(o),age(lastMove(o)))+').','Balance '+fmt(o.bal)+', last movement '+lastMove(o)+'.'),
+          T('جرد فعلي وتقييم صافي القيمة القابلة للتحقق، وسجل هبوط/تسوية جردية للراكد والتالف (IAS 2).','Count, NRV review, write down obsolete (IAS 2).'),refs(o)); });
+      if(invAccts.some(o=>Math.abs(o.bal)>0.005)&&!hasCountAdj) push(CT,'med',T('لا توجد تسوية جردية مسجلة في الفترة','No inventory count adjustment recorded in period'),
+        invAccts.map(o=>o.k).join('، '),invAccts.reduce((t,o)=>t+Math.max(0,o.bal),0),
+        T('في رصيد مخزون قائم لكن مفيش قيد تسوية جردية/جرد في القيود المحملة، ففرق الجرد ممكن يكون غير مسجل.','Inventory balance with no count adjustment entry.'),
+        T('اعمل جرد نهاية السنة وطابق الفعلي بالدفتري وسجل الفرق تسوية جردية قبل الإقفال.','Year-end count; record difference before closing.'),invAccts.flatMap(o=>refs(o,2)));
+      // rent prepaid/accrued at year end
+      Object.values(accts).filter(o=>/إيجار/.test(o.acct||'')&&(/مقدم/.test(o.acct||'')&&o.bal>0.005||/مستحق/.test(o.acct||'')&&o.bal<-0.005)).forEach(o=>
+        push(CT,'med',T('إيجار مقدم/مستحق قائم في نهاية السنة','Rent prepaid/accrued outstanding at year end'),o.k,Math.abs(o.bal),
+          T('رصيد '+fmt(Math.abs(o.bal))+' في '+asOf+'. لازم الجزء الخاص بالسنة يتحمل مصروف والباقي يفضل مقدم/مستحق بس.','Balance '+fmt(Math.abs(o.bal))+' at '+asOf+'.'),
+          T('راجع عقد الإيجار: حمّل المستهلك (من ح/ مصروف إيجار إلى ح/ إيجار مقدم) أو استحق غير المسدد (من ح/ مصروف إيجار إلى ح/ إيجار مستحق).','Amortise prepaid or accrue unpaid rent per contract.'),refs(o)));
+      // closing checklist summary
+      const openItems=[];
+      const cnt=(re,side)=>Object.values(accts).filter(o=>re.test(o.acct||'')&&(side==='cr'?o.bal<-0.005:o.bal>0.005)).length;
+      [['مستحقات',Object.values(accts).filter(o=>/مستحق|accrued/i.test(o.acct||'')&&!/ضريب|vat/i.test(o.acct||'')&&o.bal<-0.005).length],['مدفوعات مقدمة',cnt(/مقدم|prepaid/i,'dr')],
+       ['مخصصات زكاة/GOSI/نهاية خدمة',cnt(/مخصص الزكاة|تأمينات اجتماعية مستحقة|مخصص.*نهاية الخدمة/i,'cr')],
+       ['ضريبة قيمة مضافة غير مسواة',Object.values(accts).filter(o=>isVat(o)&&Math.abs(o.bal)>0.005).length],
+       ['جاري شركاء/أطراف ذات علاقة',Object.values(accts).filter(o=>/جاري\s*(الشريك|الشركاء)|مسحوبات.*شركاء/.test(o.acct||'')&&o.bal>0.005).length],
+       ['مخزون بدون تسوية جردية',invAccts.length&&!hasCountAdj?invAccts.length:0]
+      ].forEach(x=>{if(x[1])openItems.push(x[0]+': '+x[1]);});
+      if(openItems.length>=2) push(CT,openItems.length>=4?'high':'med',T('قائمة إقفال السنة — بنود مفتوحة قبل الإقفال','Year-end closing checklist — open items before closing'),
+        openItems.join(' · '),0,
+        T('قبل إقفال السنة راجع: الاستحقاقات، المقدمات، المخصصات (زكاة وتأمينات ونهاية خدمة)، تسوية ضريبة القيمة المضافة، جاري الشركاء والأطراف ذات العلاقة، التكرارات، الإهلاك، والتسوية الجردية. البنود المفتوحة في بياناتك: '+openItems.join('، ')+'.','Closing checklist open items: '+openItems.join(', ')+'.'),
+        T('اقفل كل بند بقيد موثق أو إفصاح، وبعدين أعد تشغيل Audit لحد ما القائمة تفضى أو تتبرر.','Close each item with documented entry/disclosure, rerun Audit.'),[]);
+    }
     push = _push0;
     if (_pe > 0) push('نطاق المراجعة', 'low', T('تاريخ نهاية فترة المراجعة (as-of): ' + asOf, 'Audit as-of date: ' + asOf), asOf, 0,
       T('الأعمار محسوبة حتى ' + ((D && D.to) ? 'نهاية الفترة المختارة ' : 'أحدث تاريخ قيد محمّل ') + asOf + '. الأرصدة المفتوحة في التاريخ ده هي موضوع ملاحظات نهاية الفترة.', 'Ages computed to ' + asOf + '.'),
@@ -526,7 +584,7 @@
     // duplicates: identical whole entries on same date (recurring monthly amounts on other dates are NOT flagged)
     const sig = es => es.map(l => [l.code, Math.round((l.dr || 0) * 100), Math.round((l.cr || 0) * 100), String(l.cc || '').trim()].join(':')).sort().join(','); // cost center is part of identity: same amounts on different projects are not duplicates
     const sigG = {}; Object.keys(byEnt).forEach(k => { const es = byEnt[k]; const key = es[0].date + '|' + sig(es); (sigG[key] = sigG[key] || []).push(es); });
-    const dupSmall = [];
+    const dupSmall = []; const dupEntKeys = new Set(); Object.values(sigG).filter(g=>g.length>1).forEach(g=>g.forEach(es=>dupEntKeys.add(String(es[0].date)+'|'+String(es[0].no))));
     Object.values(sigG).filter(g => g.length > 1).forEach(g => {
       const amt = g[0].reduce((t, l) => t + (l.dr || 0), 0), srcs = [...new Set(g.flatMap(es => es.map(l => l.src)).filter(Boolean))];
       const sameSrc = srcs.length === 1 && g.every(es => es.some(l => l.src === srcs[0]));
@@ -541,6 +599,59 @@
       dupSmall.reduce((t, x) => t + x.amt * (x.g.length - 1), 0),
       T('مبالغ صغيرة متطابقة بدون نفس المرجع، زي رسوم بنكية أو دفعات متكررة بنفس القيمة في نفس اليوم. مش دليل تكرار لوحدها.', 'Small identical amounts without shared reference, e.g. bank fees.'),
       T('راجع عينة واحدة بس لو شاكك؛ الباقي سيبه.', 'Spot-check one sample only.'), entNos(...dupSmall.slice(0, 10).flatMap(x => x.g)));
+    // z62 duplicate detection (Ahmed): same counterparty+amount same date / short window,
+    // same invoice/document number in different entries, duplicate lines. Legitimate
+    // recurring monthly payments (different months) and documented splits are NOT flagged.
+    { const splitDoc = l => /دفعة جزئية|دفعات جزئية|قسط|أقساط|جزء من|partial|installment|split payment/i.test(String(l.ds||'')+' '+String(l.es||''));
+      const entKey = l => l.ek || l.no || ('r'+l.row);
+      const dayN = d => { const t=Date.parse(String(d||'')+'T00:00:00Z'); return isNaN(t)?null:t/86400000; };
+      const revDup = T('طابق كشف البنك وكشف الطرف والمستند الأصلي؛ لو عملية واحدة اعكس القيد المكرر بالكامل (قيد عكسي بنفس المبلغ والحسابات) واسترد الدفعة الزائدة، ووثّق سبب التكرار.', 'Reconcile bank/counterparty statement and source document; if one transaction, reverse the duplicate entry in full and recover the excess payment.');
+      // (a) supplier payment / customer receipt: same account+amount, same date (high) or <=7 days (med)
+      const cp = {};
+      L.forEach(l => { const sup = /مورد|supplier/i.test(l.acct||'') && (l.dr||0) >= 100, cli = /عملاء|عميل|customer/i.test(l.acct||'') && (l.cr||0) >= 100;
+        if ((!sup && !cli) || splitDoc(l)) return; const amt = sup ? l.dr : l.cr;
+        const k = (sup?'sup':'cli')+'|'+l.code+'|'+Math.round(amt*100); (cp[k]=cp[k]||[]).push(l); });
+      Object.values(cp).forEach(g => { g.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+        for (let i=1;i<g.length;i++){ const a=g[i-1],b=g[i]; if (entKey(a)===entKey(b)) continue;
+          const dd = (dayN(b.date)!=null && dayN(a.date)!=null) ? dayN(b.date)-dayN(a.date) : 99;
+          if (dd<0||dd>7) continue; const amt=Math.max(a.dr||0,a.cr||0);
+          push('تكرار محتمل', dd===0?'high':'med', T(dd===0?'نفس الطرف اتدفع/اتحصل مرتين بنفس المبلغ في نفس التاريخ':'نفس الطرف والمبلغ في أيام متقاربة — تكرار محتمل','Same counterparty and amount '+(dd===0?'twice on same date':'within days')),
+            a.code+' - '+a.acct, amt,
+            T('قيد '+(a.no||'')+' بتاريخ '+a.date+' بمبلغ '+fmt(amt)+' وقيد '+(b.no||'')+' بتاريخ '+b.date+' بنفس المبلغ على نفس الحساب. ممكن تكون دفعة/تحصيل مكرر أو تحويل اتسجل مرتين.', 'Entry '+(a.no||'')+' '+a.date+' and entry '+(b.no||'')+' '+b.date+', same amount/account.'),
+            revDup, [entryRef(a),entryRef(b)]); break; } });
+      // (b) same invoice/document number in different entries
+      const invRe = /(?:فاتورة|invoice|inv|sinv|pinv|مستند|document)\s*(?:رقم|no\.?|#|:)?\s*([A-Za-z]{0,4}[-/]?\d{2,})/gi;
+      const invG = {};
+      L.forEach(l => { const txt=String(l.ds||'')+' '+String(l.es||'')+' '+(l.src&&/^\d+$/.test(l.src)?'':''); let m; invRe.lastIndex=0;
+        while ((m=invRe.exec(txt))) { const num=m[1].toUpperCase().replace(/^0+(?=\d)/,''); const k=num; (invG[k]=invG[k]||[]).push(l); } });
+      Object.keys(invG).forEach(num => { const g=invG[num], ents=[...new Map(g.map(l=>[entKey(l),l])).values()];
+        if (ents.length<2) return;
+        const dates=[...new Set(ents.map(l=>l.date))], amt=Math.max(...g.map(l=>Math.max(l.dr||0,l.cr||0)));
+        push('تكرار محتمل', dates.length===1?'high':'med', T('نفس رقم الفاتورة/المستند مسجل في أكثر من قيد','Same invoice/document number in multiple entries'),
+          T('فاتورة/مستند ','Invoice/document ')+num, amt,
+          T('رقم '+num+' ظهر في قيود: '+ents.map(l=>(l.no||'')+' بتاريخ '+l.date).join('، ')+'. نفس الفاتورة ممكن تكون اتسجلت مرتين فالمصروف/الإيراد والضريبة مضخمين.', 'Number '+num+' in entries: '+ents.map(l=>(l.no||'')+' '+l.date).join(', ')+'.'),
+          revDup, ents.slice(0,6).map(entryRef)); });
+      // (c) duplicate journal lines: same account+amount+date in different entries (not whole-entry dup already above)
+      const lineG = {};
+      L.forEach(l => { const amt=Math.max(l.dr||0,l.cr||0); if (amt<1000||splitDoc(l)||/بنك|مصرف|صندوق|نقدية|bank|cash/i.test(l.acct||'')) return; // bank/cash leg shared across projects is not a duplicate line
+        const k=[l.date,l.code,Math.round((l.dr||0)*100),Math.round((l.cr||0)*100),String(l.cc||'').trim()].join('|'); (lineG[k]=lineG[k]||[]).push(l); });
+      Object.values(lineG).forEach(g => { const ents=[...new Map(g.map(l=>[entKey(l),l])).values()]; if (ents.length<2) return; if (ents.every(l=>dupEntKeys.has(String(l.date)+'|'+String(l.no)))) return; // already whole-entry duplicate note
+        const a=ents[0], amt=Math.max(a.dr||0,a.cr||0);
+        push('تكرار محتمل','med', T('سطر قيد مكرر: نفس الحساب والمبلغ والتاريخ','Duplicate journal line: same account, amount and date'),
+          a.code+' - '+a.acct, amt,
+          T('نفس السطر ظهر في قيود: '+ents.map(l=>(l.no||'')+' بتاريخ '+l.date).join('، ')+' بمبلغ '+fmt(amt)+'. لو مش دفعتين منفصلتين موثقتين فده تكرار.', 'Same line in entries: '+ents.map(l=>(l.no||'')+' '+l.date).join(', ')+'.'),
+          revDup, ents.slice(0,6).map(entryRef)); });
+      // (d) duplicate invoice numbers inside sales/purchase datasets
+      ((window.__H&&window.__H.S&&window.__H.S.ds)||[]).forEach(d => { if (!d.headers||!d.rows) return;
+        const ii=d.headers.findIndex(h=>/^(رقم الفاتورة|invoice (no|number)|invoice_no|فاتورة)$/i.test(String(h).trim())); if(ii<0) return;
+        const ia=d.headers.findIndex(h=>/مبلغ|إجمالي|total|amount/i.test(String(h)));
+        const seen={}; d.rows.forEach((r,i)=>{ const num=String(r[ii]??'').trim(); if(!num) return; (seen[num]=seen[num]||[]).push({r,i}); });
+        Object.keys(seen).filter(n=>seen[n].length>1).slice(0,20).forEach(num=>{ const g=seen[num];
+          push('تكرار محتمل','high', T('رقم فاتورة مكرر في بيانات المبيعات/المشتريات','Duplicate invoice number in sales/purchase data'),
+            d.name+' · '+T('فاتورة ','invoice ')+num, ia>=0?Math.abs(parseFloat(String(g[0].r[ia]).replace(/,/g,''))||0):0,
+            T('الرقم '+num+' متكرر '+g.length+' مرات في '+d.name+' (صفوف '+g.map(x=>x.i+1).join('، ')+').', 'Number '+num+' repeated '+g.length+' times in '+d.name+'.'),
+            revDup, []); }); });
+    }
     // unbalanced + missing description + closing/opening duplication
     const closeOpen = [];
     Object.values(byEnt).forEach(es => {
