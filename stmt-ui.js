@@ -28,10 +28,14 @@
     return { acc, parents, cust: pick(/^(ال)?عملاء$/, /عملاء|مدينون|ذمم\s*مدين|receivable|customer/i, '1'), sup: pick(/^(ال)?موردون$/, /موردون|دائنون|ذمم\s*دائن|payable|supplier/i, '2') };
   }
   function ensurePrefix() { const c = coaInfo(); ST.coa = c; if (c) { if (!ST.pcSet && c.cust) ST.pc = c.cust; if (!ST.psSet && c.sup) ST.ps = c.sup; } }
-  const journalFile = d => ['التاريخ','كود الحساب','مدين','دائن'].every(h=>d.headers.includes(h)) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد'));
-  const reportSources = () => { const ds=H().S.ds || []; return window.__DFSRC ? ds.filter(d=>d.name==='daftra-api-journals') : ds.filter(journalFile); };
+  // z62: journal datasets in Arabic OR English headers (scenario-journals.csv: Date/Journal No./Debit/Credit...)
+  // are the same source for Audit/reports as a Daftra pull — never Daftra-named only.
+  const JH = { date:['التاريخ','Date','date','Journal Date'], no:['رقم القيد','Journal No.','Journal No','Journal Number','Entry No.','Entry No','journal_no'], ds:['بيان السطر','Line Description','Description','description'], es:['بيان القيد','Journal Description','Description','description'], code:['كود الحساب','Account Code','account_code','Code'], acct:['الحساب','اسم الحساب','Account Name','Account','account_name'], dr:['مدين','Debit','debit'], cr:['دائن','Credit','credit'], cc:['مركز التكلفة','Cost Center','cost_center','Analytic Account'], src:['رقم المصدر','Source No.','Source'] };
+  const jHas = (d,a) => a.some(h=>d.headers.includes(h));
+  const journalFile = d => jHas(d,JH.date) && jHas(d,JH.code) && jHas(d,JH.dr) && jHas(d,JH.cr) && (jHas(d,JH.no) || jHas(d,JH.es));
+  const reportSources = () => { const ds=H().S.ds || []; const df = window.__DFSRC ? ds.filter(d=>d.name==='daftra-api-journals') : []; return df.length ? df : ds.filter(journalFile); };
   const realDate = s => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const d=new Date(s+'T00:00:00Z'); return !isNaN(d.getTime()) && d.toISOString().slice(0,10)===s; };
-  function jds() { const ds0 = H().S.ds || []; if (window.__DFSRC) { const A = ds0.find(d => d.name === 'daftra-api-journals'); if (A) return A; return null; } return ds0.find(d => ['التاريخ', 'مدين', 'دائن'].every(h => d.headers.includes(h)) && (d.headers.includes('كود الحساب') || d.headers.includes('الحساب')) && (d.headers.includes('رقم القيد') || d.headers.includes('بيان القيد') || d.headers.includes('مركز التكلفة'))); }
+  function jds() { const ds0 = H().S.ds || []; if (window.__DFSRC) { const A = ds0.find(d => d.name === 'daftra-api-journals'); if (A) return A; } return ds0.find(journalFile) || ds0.find(d => jHas(d,JH.date) && jHas(d,JH.dr) && jHas(d,JH.cr) && (jHas(d,JH.code) || jHas(d,JH.acct)) && (jHas(d,JH.no) || jHas(d,JH.es) || jHas(d,JH.cc))); }
   const ARD = x => String(x == null ? '' : x).replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632)).replace(/[\u06F0-\u06F9]/g, c => String(c.charCodeAt(0) - 1776)).replace(/\u066B/g, '.').replace(/[\u066C\u060C]/g, ',');
   // amount -> integer halalas, once at import (100, "100", 99.99999999 all give 10000)
   const cents = x => { if (typeof x === 'number') return isFinite(x) ? Math.round(x * 100 + (x < 0 ? -1e-7 : 1e-7)) : 0; let t = ARD(x).trim(), neg = /^\(.*\)$/.test(t) || /-\s*$/.test(t); t = t.replace(/[^0-9.\-]/g, ''); const v = parseFloat(t); return isFinite(v) ? Math.round((neg && v > 0 ? -v : v) * 100 + (v < 0 ? -1e-7 : 1e-7)) : 0; };
@@ -125,8 +129,8 @@
         if (c && /^(asset_|liability_|equity|income|expense|current assets|fixed assets|current liabilities|non-current liabilities|cost of revenue|other income|depreciation|prepayments|bank and cash|receivable|payable|credit card|expenses|current year earnings)/i.test(t)) typeByCode[c] = t; }); });
     if(chart && (chart.bad||jCoId<0||jAccount<0||jCode<0)) META.chartIssue=true;
     const out = d.rows.map((r, i) => {
-      const date = dt(r[hx('التاريخ')]); const no = hx('رقم القيد') >= 0 ? String(r[hx('رقم القيد')] == null ? '' : r[hx('رقم القيد')]).trim() : '';
-      const vd=r[hx('مدين')], vc=r[hx('دائن')];
+      const date = dt(r[hf(JH.date)]); const iNo = hf(JH.no); const no = iNo >= 0 ? String(r[iNo] == null ? '' : r[iNo]).trim() : '';
+      const vd=r[hf(JH.dr)], vc=r[hf(JH.cr)];
       const exactDebitMicro = micro(vd), exactCreditMicro = micro(vc);
       const sourceDebit = Math.round(exactDebitMicro / 10000), sourceCredit = Math.round(exactCreditMicro / 10000);
       if(!validReportAmount(vd) || !validReportAmount(vc) || (exactDebitMicro>0 && exactCreditMicro>0)) META.badAmounts++;
@@ -136,7 +140,7 @@
       const ek = iId >= 0 && String(r[iId] || '').trim() ? 'id|' + String(r[iId]).trim() : no ? [iTy >= 0 ? String(r[iTy] || '').trim() : '', iBr >= 0 ? String(r[iBr] || '').trim() : '', String(date).slice(0, 4), no].join('|') : '';
       // Report-only journal identity, preserving the established bookkeeping keys elsewhere.
       const meta = j => j < 0 ? '' : String(r[j] ?? '').trim();
-      const reportId = meta(iId) || (d.name === 'daftra-api-journals' && /^\d+$/.test(meta(hx('رقم المصدر'))) ? meta(hx('رقم المصدر')) : '');
+      const reportId = meta(iId) || (d.name === 'daftra-api-journals' && /^\d+$/.test(meta(hf(JH.src))) ? meta(hf(JH.src)) : '');
       const reportKey = reportId || no ? JSON.stringify([d.name || d.file || '', meta(iCo), meta(iBr), date, meta(iTy), reportId ? 'id' : 'no', reportId || no]) : '';
       let verified=meta(iClass);
       if(chart && (sourceDebit||sourceCredit)) {
@@ -145,8 +149,8 @@
         else if(verified && verified.toLowerCase()!==mapped.verified.toLowerCase()) META.chartIssue=true;
         else verified=mapped.verified;
       }
-      let _code = hx('كود الحساب') >= 0 ? String(r[hx('كود الحساب')] || '').trim() : '', _acct = hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '').trim() : ''; if (!_code && _acct) { const _m = ARD(_acct).match(/^\s*([1-6]\d{0,7})\s*[-–—:]?\s+(.+)$/); if (_m) { _code = _m[1]; _acct = _m[2].trim() || _acct; } }
-      return { exactDebitMicro, exactCreditMicro, acctType: typeByCode[_code] || meta(iClaimedClass), reportCashClass:verified, reportClaimedClass:meta(iClaimedClass), reportCurrency:meta(iCur).toUpperCase(), sourceDebit, sourceCredit, reportKey, reportId, reportCompany: meta(iCo), reportBranch: meta(iBr), reportType: meta(iTy), id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), es: hx('بيان القيد') >= 0 ? String(r[hx('بيان القيد')] || '').trim() : '', code: _code, acct: _acct, drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '', ccpct: hx('نسبة مركز التكلفة') >= 0 ? String(r[hx('نسبة مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
+      const iCode = hf(JH.code), iAcct = hf(JH.acct); let _code = iCode >= 0 ? String(r[iCode] || '').trim() : '', _acct = iAcct >= 0 ? String(r[iAcct] || '').trim() : ''; if (!_code && _acct) { const _m = ARD(_acct).match(/^\s*([1-6]\d{0,7})\s*[-–—:]?\s+(.+)$/); if (_m) { _code = _m[1]; _acct = _m[2].trim() || _acct; } }
+      return { exactDebitMicro, exactCreditMicro, acctType: typeByCode[_code] || meta(iClaimedClass), reportCashClass:verified, reportClaimedClass:meta(iClaimedClass), reportCurrency:meta(iCur).toUpperCase(), sourceDebit, sourceCredit, reportKey, reportId, reportCompany: meta(iCo), reportBranch: meta(iBr), reportType: meta(iTy), id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hf(JH.src) >= 0 ? String(r[hf(JH.src)] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hf(JH.ds), hf(JH.es))] || '').trim(), es: hf(JH.es) >= 0 ? String(r[hf(JH.es)] || '').trim() : '', code: _code, acct: _acct, drc, crc, dr: drc / 100, cr: crc / 100, cc: hf(JH.cc) >= 0 ? String(r[hf(JH.cc)] || '').trim() : '', ccpct: hx('نسبة مركز التكلفة') >= 0 ? String(r[hx('نسبة مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
     }).filter(l => { if (!realDate(l.date)) { META.badDates++; return false; } return true; });
     out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; META.unclassified = out.filter(l => !/^[1-6]/.test(l.code || '')).length; return reclassCc(out);
   }

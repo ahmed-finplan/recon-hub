@@ -12,6 +12,7 @@
       localStorage.setItem(KEY, JSON.stringify(copy));
     } catch (e) { }
   };
+  if (ST.active && !ST.items.some(c => c.id === ST.active)) ST.active = ''; // z62: persisted active must exist in settings list
   const act = () => ST.items.find(c => c.id === ST.active) || null;
   const keyOf = c => c ? (sess[c.id] || c.key || '') : '';
   const progOf = c => (c && c.prog) || 'daftra';
@@ -231,6 +232,7 @@
   }
   function bind() {
     bindUnified();
+    document.querySelectorAll('[data-f="name"]').forEach(el => el.oninput = () => { const c = ST.items.find(x => x.id === el.dataset.id); if (!c) return; c.name = el.value; persist(); drawBar(); });
     document.querySelectorAll('[data-f]').forEach(el => el.onchange = () => {
       const c = ST.items.find(x => x.id === el.dataset.id); if (!c) return; const f = el.dataset.f;
       if (f === 'key') { sess[c.id] = el.value.trim(); if (c.remember) c.key = sess[c.id]; }
@@ -267,7 +269,9 @@
 
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   E.tabs.push(['settings', T('⚙ الإعدادات والمفاتيح', '⚙ Settings & keys')]); E.views.settings = view; E.binds.settings = bind;
-  const draw = () => drawBar(); if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', draw); else setTimeout(draw, 0);
+  const draw = () => drawBar();
+  if (window.__render && !window.__rhCoSync) { window.__rhCoSync = 1; const origR = window.__render; window.__render = function () { origR(); drawBar(); }; }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', draw); else setTimeout(draw, 0);
   if (false) E.menu.push(['settings', '⚙ الإعدادات', '⚙ Settings']);
   window.addEventListener('load', draw);
 })();

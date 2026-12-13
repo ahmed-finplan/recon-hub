@@ -198,7 +198,7 @@
   function auditPro(D, push, entryRef) {
     const L = (D && D.L) || [], ALL = [...((D && D.opnAll) || []), ...L].filter(l => l.date);
     if (!ALL.length) return;
-    const asOf = (D && D.to) || ALL.map(l => l.date).sort().slice(-1)[0];
+    const asOf = (D && (D.asOf || D.to)) || ALL.map(l => l.date).sort().slice(-1)[0];
     const day = s => { const t = Date.parse(String(s || '').slice(0, 10) + 'T00:00:00Z'); return isNaN(t) ? null : t / 86400000; };
     const age = s => { const a = day(s), b = day(asOf); return (a == null || b == null) ? null : Math.round(b - a); };
     const accts = {};
@@ -208,10 +208,14 @@
     const lastMove = o => o.lines.length ? o.lines[o.lines.length - 1].date : '';
     const lastSide = (o, side) => { const x = o.lines.filter(l => (side === 'dr' ? l.dr : l.cr) > 0.005); return x.length ? x[x.length - 1].date : ''; };
     // FIFO open items: oldest unmatched amount on the balance side
-    function fifo(o, side) { // side 'cr': credits opened, debits settle; 'dr': reverse
-      let settle = o.lines.reduce((t, l) => t + ((side === 'cr' ? l.dr : l.cr) || 0), 0); const open = [];
-      o.lines.forEach(l => { let a = (side === 'cr' ? l.cr : l.dr) || 0; if (a <= 0.005) return; const t = Math.min(a, settle); a -= t; settle -= t; if (a > 0.005) open.push({ d: l.date, a: r2(a), l }); });
-      return { open, excess: r2(settle) };
+    function fifo(o, side) { // side 'cr': credits opened, debits settle; 'dr': reverse. Chronological: a settlement only closes items opened on/before its date (z62: Dec payment must not hide Nov card charge)
+      const open = []; let excess = 0;
+      o.lines.forEach(l => { const openAmt = (side === 'cr' ? l.cr : l.dr) || 0, settleAmt = (side === 'cr' ? l.dr : l.cr) || 0;
+        let st = settleAmt + excess; excess = 0;
+        for (const it of open) { if (st <= 0.005) break; const t = Math.min(it.a, st); it.a = r2(it.a - t); st -= t; }
+        excess = r2(st);
+        if (openAmt > 0.005) { const t = Math.min(openAmt, excess); excess = r2(excess - t); if (openAmt - t > 0.005) open.push({ d: l.date, a: r2(openAmt - t), l }); } });
+      return { open: open.filter(x => x.a > 0.005), excess: r2(excess) };
     }
     const sevAge = (a, med, high) => a >= high ? 'high' : a >= med ? 'med' : null;
     const ageTxt = (from, a) => T('العمر ' + a + ' يوم (من ' + from + ' إلى نهاية الفترة ' + asOf + ')', 'Age ' + a + ' days (from ' + from + ' to period end ' + asOf + ')');
