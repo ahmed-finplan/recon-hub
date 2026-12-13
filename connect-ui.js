@@ -266,7 +266,7 @@
         + '<label>Zoho grant code<input id="zcode" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(cn.zCode || '') + '"></label>'
         + '<button class="btn" id="zexchange" type="button">' + T('🔁 تبديل كود Zoho والحصول على Access Token', '🔁 Exchange Zoho code for access token') + '</button>'
         + '<label>' + T('رابط الوسيط (حل CORS لتبديل Zoho، اختياري)', 'Proxy URL (CORS fix for Zoho exchange, optional)') + '<input id="cproxy" value="' + esc(ST.proxy) + '" dir="ltr" autocomplete="off" placeholder="https://recon-hub-odoo-proxy.<you>.workers.dev"></label>'
-        + '<div class="hint">' + T('من API Console: Self Client + grant code بنطاق ZohoBooks.fullaccess.READ. التبديل بيتم من متصفحك لZoho مباشرة، ولو CORS منع، عبر وسيطك. التوكن يتحفظ مخفيًا مع الشركة عند تفعيل التذكّر، وOrganization ID ما بيتمسحش بعد التحديث.', 'Self Client + grant code (ZohoBooks.fullaccess.READ). Exchange runs browser-to-Zoho, via your proxy if CORS blocks. Token stored masked with the company on Remember; Organization ID survives reload.') + '</div>'; }
+        + '<div class="hint">' + T('من API Console: Self Client + grant code بنطاق ZohoBooks.fullaccess.READ. الكود لمرة واحدة: لو رابط الوسيط مكتوب، التبديل بيتم عبر الوسيط بس (مش مباشر الأول)، ولو فاضي بيتم مباشرة مرة واحدة. التوكن يتحفظ مخفيًا مع الشركة عند تفعيل التذكّر، وOrganization ID ما بيتمسحش بعد التحديث.', 'Self Client + grant code (ZohoBooks.fullaccess.READ). The code is single-use: with a proxy URL filled, exchange goes via the proxy ONLY (never direct first); empty means one direct attempt. Token stored masked with the company on Remember; Organization ID survives reload.') + '</div>'; }
       if (ST.prog === 'generic') h += '<label>' + T('اسم هيدر المفتاح', 'Key header name') + '<input id="cheader" value="' + esc(ST.header || 'Authorization') + '" dir="ltr" autocomplete="off"></label><label>' + T('مسارات مخصصة (اختياري: journals=/...,clients=/...)', 'Custom paths (optional: journals=/...,clients=/...)') + '<input id="cpaths" value="' + esc(ST.paths) + '" dir="ltr" autocomplete="off"></label>';
     }
     if (!ST._key) ST._key = rememberedKey();
@@ -306,18 +306,26 @@
       const url = 'https://accounts.zoho.' + dc + '/oauth/v2/token';
       const body = new URLSearchParams(form).toString();
       let j = null;
-      try { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }); j = await r.json().catch(() => null); if (!r.ok || !j || !j.access_token) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status)); }
-      catch (e1) {
-        // z58: direct Zoho token exchange is CORS-blocked; ALWAYS fall back to the
-        // owner's Cloudflare proxy Zoho route (field value, else his known worker).
-        const proxyRaw = (ST.proxy || 'https://recon-hub-odoo-proxy.ahmed-elmoghazy056789.workers.dev').trim();
-        try { const proxy = /^https?:\/\//i.test(proxyRaw) ? proxyRaw : 'https://' + proxyRaw;
+      // z68: the grant code is SINGLE-USE. Never try direct first and then the
+      // proxy — the direct POST reaches Zoho and consumes the code even when
+      // CORS hides the response, so the proxy retry dies with invalid_code.
+      // Exactly ONE exchange attempt: proxy ONLY when a proxy URL is filled,
+      // otherwise direct ONLY. Same rule for any single-use code flow.
+      const proxyRaw = String(ST.proxy || '').trim();
+      try {
+        if (proxyRaw) {
+          const proxy = /^https?:\/\//i.test(proxyRaw) ? proxyRaw : 'https://' + proxyRaw;
           const r = await fetch(proxy, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ target: url, zoho: true, form }) });
           j = await r.json().catch(() => null);
           if (!r.ok || !j || !j.access_token) { const em = (j && (j.error || j.message)) || ('HTTP ' + r.status);
-            if (/target must be|read-only proxy|origin not allowed/i.test(em)) throw new Error(T('الوسيط لسه بنسخته القديمة ومفيهوش مسار Zoho: حدّث كود Cloudflare Worker من odoo-proxy/cloudflare-worker.js واعمل Deploy، وبعدين اضغط التبديل تاني. (', 'Proxy worker is outdated (no Zoho route): redeploy odoo-proxy/cloudflare-worker.js, then exchange again. (') + em + ')');
+            if (/target must be|read-only proxy|origin not allowed/i.test(em)) throw new Error(T('الوسيط لسه بنسخته القديمة ومفيهوش مسار Zoho: حدّث كود Cloudflare Worker من odoo-proxy/cloudflare-worker.js واعمل Deploy، وولّد grant code جديد (الكود لمرة واحدة) واضغط التبديل تاني. (', 'Proxy worker is outdated (no Zoho route): redeploy odoo-proxy/cloudflare-worker.js, generate a NEW grant code (single-use), then exchange again. (') + em + ')');
             throw new Error(em); }
-        } catch (e2) { H().toast(T('فشل تبديل Zoho مباشرة (CORS) وعبر الوسيط: ', 'Zoho exchange failed direct (CORS) and via proxy: ') + e2.message); return; } }
+        } else {
+          const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+          j = await r.json().catch(() => null);
+          if (!r.ok || !j || !j.access_token) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status));
+        }
+      } catch (e2) { H().toast(T('فشل تبديل Zoho' + (proxyRaw ? ' عبر الوسيط' : ' مباشرة') + ': ', 'Zoho exchange failed ' + (proxyRaw ? 'via proxy' : 'direct') + ': ') + e2.message + T(' — الكود لمرة واحدة، ولّد grant code جديد من API Console قبل إعادة المحاولة.', ' — the code is single-use; generate a new grant code in API Console before retrying.')); return; }
       ST._key = j.access_token;
       if (window.__RHCO && window.__RHCO.saveZoho) window.__RHCO.saveZoho({ org, zClientId: cid.trim(), zSecret: sec.trim(), zCode: '', zRefresh: j.refresh_token || cn.zRefresh || '', key: j.access_token });
       log(T('✅ Zoho: تم الحصول على Access Token (مخفي) وحفظه مع الشركة. اضغط اختبار الاتصال ثم جلب البيانات.', '✅ Zoho access token obtained (masked) and saved with the company. Press Test, then Pull.'));
