@@ -62,6 +62,11 @@
     // report and chart setup picked the 10-account ISR instead of the full TB (live trial).
     if (/(?:^|[-_])(?:isr|bsr)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(String(fname || ''))) return null;
     if (/القسم/.test(h0) && /القيمة/.test(h0) && /المستوى/.test(h0)) return null; // report-subset shape whatever the file name
+    // z65: bank statement by filename or shape (Date/Description/Debit/Credit/Balance,
+    // كشف بنك) — was «unknown type» toast + manual journal mapping prompt live,
+    // even though Audit reconciliation consumed it. No account code/journal no.
+    if (/bank[-_ ]?statement|كشف[-_ ]?(?:حساب[-_ ]?)?بنك|statement[-_ ]?bank/i.test(String(fname || ''))) return 'bank';
+    if (/(^|\|)(date|التاريخ)(\||$)/i.test(h0) && /(description|بيان|البيان|details|narration)/i.test(h0) && /(debit|مدين)/i.test(h0) && /(credit|دائن)/i.test(h0) && /(balance|الرصيد|رصيد)/i.test(h0) && !/(account code|كود الحساب|journal|رقم القيد)/i.test(h0)) return 'bank';
     if (/trial[-_ ]balance|ميزان[-_ ]مراجعة/i.test(String(fname || ''))) return 'tbg'; // pull TB headers carry من تاريخ/إلى تاريخ + مدين/دائن: the journal guard below misread them as journal lines, so classified reports said «load files first» with 19 files loaded (live z56)
     if (/كود الحساب/.test(h0) && /اسم الحساب/.test(h0) && (/مستوى|مستوي|نوع الحساب|الحساب الأب/.test(h0)) && !/مدين|دائن/.test(h0)) return 'coa'; // z61: full-chart daftra-chart (كود/اسم/نوع/الأب/مركز) has no مستوى column and was undetected, so chart+journals built nothing
     if (/(^|\|)(code|account code)(\||$)/i.test(h0) && /account name/i.test(h0) && /(^|\|)(type|account_type)(\||$)/i.test(h0)) return 'coa'; // Odoo chart export: Code | Account Name | Type
@@ -76,7 +81,7 @@
     if (genericTB(aoa)) return 'tbg';
     return null;
   }
-  const KIND_AR = { coa: 'دليل الحسابات', tb: 'ميزان المراجعة', clients: 'قائمة العملاء', suppliers: 'قائمة الموردين', stmt: 'كشف حساب العميل', cc: 'مراكز التكلفة (أستاذ المشاريع)', sales: 'مبيعات البنود', tbg: 'ميزان مراجعة (برنامج آخر)' };
+  const KIND_AR = { coa: 'دليل الحسابات', tb: 'ميزان المراجعة', clients: 'قائمة العملاء', suppliers: 'قائمة الموردين', stmt: 'كشف حساب العميل', cc: 'مراكز التكلفة (أستاذ المشاريع)', sales: 'مبيعات البنود', tbg: 'ميزان مراجعة (برنامج آخر)', bank: 'كشف حساب البنك' };
 
   // ---- 1. Chart of accounts
   function pqCoA(aoa) {

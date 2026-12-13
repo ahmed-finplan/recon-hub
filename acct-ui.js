@@ -7,7 +7,7 @@
   const esc = s => H().esc(s), fmt = n => H().fmt(n), tbl = (a, b, c) => H().tbl(a, b, c);
   const R2 = x => Math.round(x * 100) / 100 + 0;
   const ST = { files: [], sub: 'overview', step: {}, co: { name: '', period: '', vat: '' }, vat: { from: '', to: '', credit: 0, corr: 0, b7: null, b7v: null, b8: 0, b8v: 0, b9: 0, b9v: 0, b2: 0, b3: 0, b4: 0, b5: 0, b10: 0, b11: 0 }, zk: { days: 365, saudi: 100, addBack: 0, prov: 0, otherAdd: 0, otherDed: 0, priorLoss: 0 }, dep: {}, payman: {}, extra: {}, link: {}, unclass: {}, built: null, mq: null, bank: '' };
-  const KIND_OPTS = [['coa', A.KIND_AR.coa], ['tb', A.KIND_AR.tb], ['tbg', A.KIND_AR.tbg], ['clients', A.KIND_AR.clients], ['suppliers', A.KIND_AR.suppliers], ['stmt', A.KIND_AR.stmt], ['cc', A.KIND_AR.cc], ['sales', A.KIND_AR.sales], ['', '— تجاهل —']];
+  const KIND_OPTS = [['coa', A.KIND_AR.coa], ['tb', A.KIND_AR.tb], ['tbg', A.KIND_AR.tbg], ['clients', A.KIND_AR.clients], ['suppliers', A.KIND_AR.suppliers], ['stmt', A.KIND_AR.stmt], ['cc', A.KIND_AR.cc], ['sales', A.KIND_AR.sales], ['bank', A.KIND_AR.bank], ['', '— تجاهل —']];
 
   // ------------------------------------------------------------ loading
   async function readAoa(file) {
@@ -33,7 +33,8 @@
         const kind = A.detect(aoa, f.name);
         if (hadM && !kind) continue;
         ST.files = ST.files.filter(x => x.name !== f.name); ST.files.push({ name: f.name, aoa, kind: kind || '' });
-        if (!kind) { const _h = (aoa[0] || []).map(x => String(x || '').trim()); const _journal = ['التاريخ', 'مدين', 'دائن'].every(h => _h.includes(h)) && (_h.includes('كود الحساب') || _h.includes('الحساب')); if (!_journal) H().toast('لم أتعرف على نوع الملف ' + f.name + '. اختر نوعه يدويًا. الأعمدة المعتمدة للقيود: التاريخ، رقم القيد، كود الحساب، الحساب، مدين، دائن، مركز التكلفة.'); }
+        if (kind === 'bank') H().toast('تم التعرف على ' + f.name + ' ككشف حساب بنك — المطابقة في تقرير Audit.'); // z65: correct type/toast, no manual journal mapping
+        else if (!kind) { const _h = (aoa[0] || []).map(x => String(x || '').trim()); const _journal = ['التاريخ', 'مدين', 'دائن'].every(h => _h.includes(h)) && (_h.includes('كود الحساب') || _h.includes('الحساب')); if (!_journal) H().toast('لم أتعرف على نوع الملف ' + f.name + '. اختر نوعه يدويًا. الأعمدة المعتمدة للقيود: التاريخ، رقم القيد، كود الحساب، الحساب، مدين، دائن، مركز التكلفة.'); }
       } catch (e) { H().toast('تعذر قراءة ' + f.name + ': ' + e.message); }
     }
     build(); window.__render();
@@ -42,7 +43,7 @@
   function build() {
     // Self-heal stale persisted state (pre-z57 saves / mixed cached modules):
     // re-detect every pull file from filename+headers, ignoring saved kind.
-    try { const V = '20261213z64'; window.__RH_VER = V;
+    try { const V = '20261213z65'; window.__RH_VER = V;
       ST.files.forEach(f => { const d = A.detect(f.aoa, f.name);
         if (d) f.kind = d;
         else if (/(?:^|[-_])(?:isr|bsr|tax)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(f.name || '')) f.kind = '';

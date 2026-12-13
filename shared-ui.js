@@ -28,8 +28,8 @@
   // company + generation it started under. Switching bumps the generation,
   // so anything still in flight from the previous company is discarded
   // instead of landing in (or being saved under) the new company.
-  let gen = 0, queue = Promise.resolve();
-  function unload() { gen++; if (window.Acct && window.Acct.__clearCache) window.Acct.__clearCache(); if (window.__RH_TBL) window.__RH_TBL.clear(); if (window.__RHRESETPERIOD) window.__RHRESETPERIOD(); if (window.__CONNRESET) window.__CONNRESET(); loaded.length = 0;
+  let gen = 0, queue = Promise.resolve(), loadedOwner = null; // z65: owner stamp of files actually in memory — header derives from this
+  function unload() { gen++; loadedOwner = null; try { localStorage.removeItem('rh_loaded_owner'); } catch (e) { } if (window.Acct && window.Acct.__clearCache) window.Acct.__clearCache(); if (window.__RH_TBL) window.__RH_TBL.clear(); if (window.__RHRESETPERIOD) window.__RHRESETPERIOD(); if (window.__CONNRESET) window.__CONNRESET(); loaded.length = 0;
     const ST2 = window.__ACCT; if (ST2) { ST2.files = []; ST2.built = null; ST2.mq = null; ST2.step = {}; ST2.co = { name: '', period: '', vat: '' };
       ST2.vat = { from: '', to: '', credit: 0, corr: 0, b7: null, b7v: null, b8: 0, b8v: 0, b9: 0, b9v: 0, b2: 0, b3: 0, b4: 0, b5: 0, b10: 0, b11: 0 };
       ST2.zk = { days: 365, saudi: 100, addBack: 0, prov: 0, otherAdd: 0, otherDed: 0, priorLoss: 0 };
@@ -88,6 +88,7 @@
       const rec = { name: f.name, size: f.size, state: 'ok' }; loaded.push(rec); batch.push(f); recs.push(rec);
     }
     if (!batch.length) return;
+    loadedOwner = owner; try { localStorage.setItem('rh_loaded_owner', owner); } catch (e) { }
     /* One batch through each store: accounting build + render run once for
        all files instead of once per file (restore of 30 files rebuilt the
        reports 30 times). Each store already isolates per-file errors. */
@@ -111,7 +112,7 @@
   // Serialised: a restore/intake/pull for one company can never interleave
   // with the next company's restore.
   function intake(files, restoring) { const run = () => intakeNow(files, restoring); queue = queue.then(run, run); return queue; }
-  window.__INTAKE = { intake, loaded, sourceKey, unload, restore: () => restore(), company: cid, gen: () => gen, wipe, wipeCompany: id => wipe(id), clearSaved: wipe };
+  window.__INTAKE = { intake, loaded, sourceKey, unload, restore: () => { const run = () => restore(); queue = queue.then(run, run); return queue; }, company: cid, owner: () => loaded.length ? loadedOwner : null, gen: () => gen, wipe, wipeCompany: id => wipe(id), clearSaved: wipe };
   // every existing drop zone / file input in the app routes through the same store
   const route = (e, files) => { e.preventDefault(); e.stopImmediatePropagation(); intake([...files]); };
   document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('.drop,.dz'); if (z && z.id !== 'gdrop' && e.dataTransfer && e.dataTransfer.files.length) route(e, e.dataTransfer.files); }, true);

@@ -21,7 +21,7 @@
 
   { const st = document.createElement('style'); st.textContent = 'body.menu-open #co-bar{padding-inline-start:266px!important}@media(max-width:1099px){body.menu-open #co-bar{padding-inline-start:12px!important}}'; document.head.appendChild(st); }
   function applyToConnect() { const c = act(); if (window.__CONNSET) window.__CONNSET(c ? c.sub : '', c ? c.host : '', keyOf(c), c ? { prog: progOf(c), base: c.base || '', user: c.user || '', org: c.org || '', proxy: c.proxy || '', header: c.header || 'Authorization', paths: c.paths || '' } : null); }
-  window.__RHCO = { allow: () => { const c = act(); return !c || !!c.activated; }, active: () => act(), conn: () => { const c = act(); return c ? { id: c.id, prog: progOf(c), sub: c.sub, host: c.host, base: c.base || '', user: c.user || '', org: c.org || '', proxy: c.proxy || '', header: c.header || 'Authorization', paths: c.paths || '', key: keyOf(c), zClientId: c.zClientId || '', zSecret: c.zSecret || '', zCode: c.zCode || '', zRefresh: c.zRefresh || '', activated: !!c.activated } : null; }, saveZoho: patch => { const c = act(); if (!c) return; Object.assign(c, patch || {}); if (patch && patch.key !== undefined) { sess[c.id] = patch.key; if (c.remember) c.key = patch.key; delete c.key0; } persist(); applyToConnect(); }, list: () => ST.items.map(c => ({ id: c.id, name: c.name })), name: () => { const c = act(); return c ? (c.name || '') : ''; } };
+  window.__RHCO = { allow: () => { const c = act(); return !c || !!c.activated; }, active: () => act(), conn: () => { const c = act(); return c ? { id: c.id, prog: progOf(c), sub: c.sub, host: c.host, base: c.base || '', user: c.user || '', org: c.org || '', proxy: c.proxy || '', header: c.header || 'Authorization', paths: c.paths || '', key: keyOf(c), zClientId: c.zClientId || '', zSecret: c.zSecret || '', zCode: c.zCode || '', zRefresh: c.zRefresh || '', activated: !!c.activated } : null; }, saveZoho: patch => { const c = act(); if (!c) return; Object.assign(c, patch || {}); if (patch && patch.key !== undefined) { sess[c.id] = patch.key; if (c.remember) c.key = patch.key; delete c.key0; } persist(); applyToConnect(); }, list: () => ST.items.map(c => ({ id: c.id, name: c.name })), name: () => { const c = act(); return c ? (c.name || '') : ''; }, switchTo: id => switchTo(id) };
   applyToConnect();
 
   function switchTo(id) {
@@ -33,6 +33,11 @@
     const c = act(); H().toast(T('الشركة الآن: ' + (c ? c.name : 'بدون شركة') + '. ملفاتها المحفوظة فقط.', 'Company now: ' + (c ? c.name : 'none') + '. Only its saved files.'));
   }
   function drawBar() {
+    // z65: header derives from the same source as loaded data. Stale persisted
+    // active (Daftra) while files in memory belong to another company (Full
+    // Chart Test) adopts the data owner atomically instead of lying in header.
+    try { const ow = window.__INTAKE && window.__INTAKE.owner ? window.__INTAKE.owner() : null;
+      if (ow !== null && ow !== undefined && ow !== ST.active && (ow === '' || ST.items.some(c => c.id === ow))) { ST.active = ow; persist(); applyToConnect(); } } catch (e) { }
     let bar = document.getElementById('co-bar');
     if (!bar) { const h = document.querySelector('header'); if (!h) return; bar = document.createElement('div'); bar.id = 'co-bar'; bar.style.cssText = 'display:flex;gap:6px;align-items:center;padding:6px 12px;background:#eef2ff;border-bottom:1px solid #c7d2fe;flex-wrap:wrap'; h.insertAdjacentElement('afterend', bar); }
     const c = act();
