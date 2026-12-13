@@ -266,7 +266,9 @@
     const bsLines = (D.opnAll || []).concat(D.L);
     const ck = D.closeKeys || new Set(), jk = D.jkey || (l => l.reportKey || 'source-row:' + l.row);
     const incLines = (D.L || []).filter(l => !ck.has(jk(l))); // pre-closing operating lines only
-    const rev = g(/^4/, -1, incLines), exp = { o: D.incByAcct || D.byAcct, t: D.income ? D.income.exp : D.total }, as = g(/^1/, 1, bsLines), li = g(/^2/, -1, bsLines);
+    const rev = g(/^4/, -1, incLines), exp = { o: D.incByAcct || D.byAcct, t: D.income ? D.income.exp : D.total };
+    const gP = (pred, sgn, lines) => { const o = {}; let t = 0; (lines || D.L).forEach(l => { if (pred(l)) { const v = sgn * ((l.dr || 0) - (l.cr || 0)); const k = l.code + ' - ' + l.acct; o[k] = (o[k] || 0) + v; t += v; } }); return { o, t }; };
+    const as = gP(l => /^1/.test(l.code) || isAccDep(l), 1, bsLines), li = gP(l => /^2/.test(l.code) && !isAccDep(l), -1, bsLines);
     // Equity: cumulative, but the period closing entry's transfer to retained earnings is removed because
     // ni (pre-closing result) is added back by callers — otherwise the result would count twice.
     const eqLines = (D.opnAll || []).concat((D.L || []).filter(l => !(/^3/.test(l.code) && ck.has(jk(l)))));
@@ -276,10 +278,32 @@
     return { rev, exp, as, li, eq, asMv, liMv, eqMv, ni: rev.t - exp.t, ...opSplit(incLines) };
   }
   function mappedCc(D, l) { try { if (!window.__LINKMAP) return ''; const k = l.ek || (l.date + '|' + l.no); const ent = (D.L || []).filter(q => (q.ek || (q.date + '|' + q.no)) === k); return window.__LINKMAP.ccForEntry(ent) || ''; } catch (e) { return ''; } }
+  // Cost-center shares of one line: Daftra raw "name (pct%), name (pct%)" keeps its
+  // percentages; a stored pull without percentages splits equally and is flagged approx.
+  // A line tagged to several centers is NEVER its own fake center ("A + B").
+  function ccSplit(D, l, entLines) {
+    const raw = String(l.ccpct || '');
+    if (raw && raw.includes('%')) { const parts = []; const re = /([^,()]+?)\s*\(\s*(\d+(?:\.\d+)?)\s*%\)/g; let m;
+      while ((m = re.exec(raw))) { const nm = m[1].trim(); if (nm) parts.push([nm, +m[2] / 100]); }
+      const tot = parts.reduce((a, p) => a + p[1], 0);
+      if (parts.length && tot > 0) return parts.map(p => [p[0], p[1] / tot, false]); }
+    const cc = String(l.cc || '').trim();
+    if (cc) { const names = cc.split(' + ').map(x => x.trim()).filter(Boolean);
+      if (names.length > 1) return names.map(n => [n, 1 / names.length, true]);
+      if (names.length) return [[names[0], 1, false]]; }
+    let mapped = '';
+    try { if (window.__LINKMAP) mapped = window.__LINKMAP.ccForEntry(entLines || [l]) || ''; } catch (e) { }
+    if (!mapped && D) mapped = mappedCc(D, l);
+    if (mapped) return [[mapped, 1, false]];
+    return [[NOCC(), 1, false]];
+  }
+  const isAccDep = l => /مجمع\s*(ال)?(إهلاك|اهلاك)|accumulated\s+depreciation/i.test(String(l.acct || '')) && /^[12]/.test(String(l.code || ''));
   function projects(D) {
-    const P = {}; D.L.forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; const rev=/^4/.test(l.code), exp=isExp(l), cap=isCap(l); if(!rev && !exp && !cap) return;
-      const c = l.cc || mappedCc(D, l) || NOCC(), p = P[c] = P[c] || { rev: 0, cost: 0, cap: 0, items: [] }; const net=l.drc-l.crc;
-      if (rev) { p.rev -= net; p.items.push({ ds: l.ds || l.acct, v: C100(-net), date: l.date }); } else if (exp) p.cost += net; else p.cap += net;
+    const P = {}; const byEntP = {}; D.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEntP[k] = byEntP[k] || []).push(l); });
+    D.L.forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; const rev=/^4/.test(l.code), exp=isExp(l), cap=isCap(l); if(!rev && !exp && !cap) return;
+      const net=l.drc-l.crc;
+      ccSplit(D, l, byEntP[l.ek || (l.date + '|' + l.no)]).forEach(([c, share, approx]) => { const p = P[c] = P[c] || { rev: 0, cost: 0, cap: 0, items: [], approx: false }; if (approx) p.approx = true;
+        if (rev) { p.rev -= net * share; p.items.push({ ds: l.ds || l.acct, v: C100(-net * share), date: l.date }); } else if (exp) p.cost += net * share; else p.cap += net * share; });
     });
     // A project with qualifying posted activity is retained even if every bucket nets to zero.
     return Object.entries(P).map(([k,p])=>[k,{...p,rev:C100(p.rev),cost:C100(p.cost),cap:C100(p.cap)}]).sort((a,b)=>(b[1].rev+b[1].cost+Math.abs(b[1].cap))-(a[1].rev+a[1].cost+Math.abs(a[1].cap)));
@@ -308,10 +332,11 @@
     const isInv = o => /^1/.test(o.code) && /مخزون|بضاع|inventory|stock|merchandise/i.test(o.acct) && !/مجمع|مخصص|مصروف|تكلفة/i.test(o.acct);
     const isAR = o => /^1/.test(o.code) && (/^1204/.test(o.code) || /عملاء|عميل|ذمم مدينة|مدينون|receivable/i.test(o.acct)) && !isPartner(o) && !isCust(o);
     const isCash = o => /^1/.test(o.code) && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(o.acct) && !/عملاء|عميل|مدين|ذمم|أصول|اصول/i.test(o.acct);
-    const isFixed = o => /^1/.test(o.code) && !isCash(o) && !isAR(o) && !isInv(o) && (/^11/.test(o.code) || /^13/.test(o.code) || /سيار|معدات|أثاث|اثاث|مباني|أراضي|اراضي|أجهزة|اجهزة|حاسب|طابع|هاتف|تليفون|جوال|أصول ثابتة|اصول ثابتة|مجمع إهلاك|مجمع اهلاك|vehicle|equipment|furniture|building|land|computer|printer|phone/i.test(o.acct));
+    const isAccO = o => /مجمع\s*(ال)?(إهلاك|اهلاك)|accumulated\s+depreciation/i.test(o.acct) && /^[12]/.test(o.code);
+    const isFixed = o => isAccO(o) || (/^1/.test(o.code) && !isCash(o) && !isAR(o) && !isInv(o) && (/^11/.test(o.code) || /^13/.test(o.code) || /سيار|معدات|أثاث|اثاث|مباني|أراضي|اراضي|أجهزة|اجهزة|حاسب|طابع|هاتف|تليفون|جوال|أصول ثابتة|اصول ثابتة|مجمع إهلاك|مجمع اهلاك|vehicle|equipment|furniture|building|land|computer|printer|phone/i.test(o.acct)));
     const isCurrA = o => /^1/.test(o.code) && !isFixed(o) && (isCash(o) || isAR(o) || isInv(o) || isCust(o) || isPartner(o) || /^12/.test(o.code) || /مقدم|عهد|مدين|ذمم|prepaid|advance|custody/i.test(o.acct));
     const isLongL = o => /^2/.test(o.code) && (/طويل|قرض|قروض|تمويل|سندات|long|loan|financ/i.test(o.acct) || (/^22/.test(o.code) && !/^الالتزامات$|^التزامات$|^liabilities$/i.test(o.acct.trim()))) && !/مورد|ضريب|مستحق|supplier|vat|accrued/i.test(o.acct);
-    const isCurrL = o => /^2/.test(o.code) && !isLongL(o) && (/^21/.test(o.code) || /مورد|ضريب|مستحق|دائنون|ذمم دائنة|supplier|payable|vat|accrued|tax/i.test(o.acct));
+    const isCurrL = o => /^2/.test(o.code) && !isAccO(o) && !isLongL(o) && (/^21/.test(o.code) || /مورد|ضريب|مستحق|دائنون|ذمم دائنة|supplier|payable|vat|accrued|tax/i.test(o.acct));
     const sum = pred => r2(Object.values(bal).filter(pred).reduce((t, o) => t + o.v, 0));
     const currA = sum(isCurrA), fixedA = sum(isFixed), invBal = sum(isInv), arBal = sum(isAR), cashBal = sum(isCash);
     const currL = r2(-sum(isCurrL)), longL = r2(-sum(isLongL));
@@ -353,17 +378,28 @@
       const yExp = r2(yl.filter(isExp).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0));
       const upto = allL.filter(l => String(l.date) <= y + '-12-31' && !(/^[3456]/.test(l.code) && allCloseKeys.has(jkA(l)))); // BS cumulative; closing P&L+equity transfer excluded, cumNi added back
       const balY = re => r2(upto.filter(l => re.test(l.code)).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0));
-      const yAs = balY(/^1/), yLi = r2(-balY(/^2/)), yEq0 = r2(-balY(/^3/));
+      const accY = r2(upto.filter(isAccDep).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0));
+      const yAs = r2(balY(/^1/) + upto.filter(l => isAccDep(l) && !/^1/.test(l.code)).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0)), yLi = r2(-balY(/^2/) + upto.filter(l => isAccDep(l) && /^2/.test(l.code)).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0)), yEq0 = r2(-balY(/^3/));
       const cumNi = r2(upto.filter(l => /^4/.test(l.code)).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0) - upto.filter(isExp).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0));
       const monthsY = [...new Set(ylAll.map(l => String(l.date).slice(0, 7)))].sort();
       const lastD = ylAll.map(l => l.date).sort().pop() || '';
-      const ccY = {}; yl.forEach(l => { const isR = /^4/.test(l.code); if (!isR && !isExp(l)) return; const c = l.cc || NOCC(); const o = ccY[c] = ccY[c] || { name: c, rev: 0, cost: 0 }; if (isR) o.rev += (l.cr || 0) - (l.dr || 0); else o.cost += (l.dr || 0) - (l.cr || 0); });
+      const byEntY = {}; yl.forEach(l => { const k = jkA(l); (byEntY[k] = byEntY[k] || []).push(l); });
+      const ccY = {}; let ccApprox = false;
+      yl.forEach(l => { const isR = /^4/.test(l.code); if (!isR && !isExp(l)) return;
+        ccSplit(null, l, byEntY[jkA(l)]).forEach(([c, share, approx]) => { if (approx) ccApprox = true; const o = ccY[c] = ccY[c] || { name: c, rev: 0, cost: 0 };
+          if (isR) o.rev += ((l.cr || 0) - (l.dr || 0)) * share; else o.cost += ((l.dr || 0) - (l.cr || 0)) * share; }); });
+      const ccListY = Object.values(ccY).map(o => ({ name: o.name, rev: r2(o.rev), cost: r2(o.cost), profit: r2(o.rev - o.cost) })).sort((a, b) => b.profit - a.profit);
+      const unallocY = ccListY.find(o => o.name === NOCC()) || { rev: 0, cost: 0, profit: 0 };
+      const ccCheckY = { revTotal: r2(ccListY.reduce((a, o) => a + o.rev, 0)), costTotal: r2(ccListY.reduce((a, o) => a + o.cost, 0)),
+        unallocRev: unallocY.rev, unallocCost: unallocY.cost,
+        unallocRevPct: yRev > 0.01 ? r2(unallocY.rev / yRev * 100) : null, unallocCostPct: yExp > 0.01 ? r2(unallocY.cost / yExp * 100) : null,
+        approxSplit: ccApprox, tieRev: r2(ccListY.reduce((a, o) => a + o.rev, 0) - yRev), tieCost: r2(ccListY.reduce((a, o) => a + o.cost, 0) - yExp) };
       const yNi = r2(yRev - yExp), yEq = r2(yEq0 + cumNi), yOsp = opSplit(yl);
       years[y] = { y, rev: yRev, exp: yExp, ni: yNi, opProfit: yOsp.opProfit, otherNet: yOsp.otherNet, otherRev: yOsp.otherRev, otherExp: yOsp.otherExp, margin: pctOf(yNi, yRev), expRatio: pctOf(yExp, yRev),
         assets: yAs, liab: yLi, equity: yEq, liabAssets: yAs > 0 ? pctOf(yLi, yAs) : null,
         roa: yAs ? pctOf(yNi, yAs) : null, roe: yEq ? pctOf(yNi, yEq) : null,
         months: monthsY.length, lastDate: lastD, partial: lastD < y + '-12-01',
-        cc: Object.values(ccY).map(o => ({ name: o.name, rev: r2(o.rev), cost: r2(o.cost), profit: r2(o.rev - o.cost) })).sort((a, b) => b.profit - a.profit) };
+        cc: ccListY, ccCheck: ccCheckY, accDep: r2(-accY) };
     });
     // Year income fallback: journal pull may contain only cumulative/2026-dated summary P&L,
     // leaving an earlier year at 0 while its balance sheet exists. Use that year's trial
@@ -916,7 +952,7 @@
       '<p style="font-size:13px;line-height:1.9">' + T('لا توجد مشاريع أو مراكز تكلفة أو عقود محفوظة بعد. سجّل العقد بقيمته واربطه بالعميل ومركز التكلفة، وستظهر هنا قيمة العقد والفوترة والإيداعات والمصروف عليه والربح وهامش الربح.', 'No projects, cost centers or saved contracts yet. Save a contract with its value linked to client and cost center.') + '</p>' + addBtn);
     const dl = (v, title, lines, amt) => ddL(fmt(v), title, (lines || []).map(l => ({ d: l.date, no: l.no, en: [l.es, l.ds].filter(Boolean).join(' — ') || l.acct, cp: l.code + ' - ' + l.acct, amt: amt(l), dr: l.dr || 0, cr: l.cr || 0, reason: '' })), v);
     const pc = v => v === null || v === undefined ? '-' : isoNum(v.toFixed(1) + '%');
-    const row = r => [esc(r.project) + (r.cc && r.cc !== r.project ? '<div style="font-size:11px;color:#555">' + esc(r.cc) + '</div>' : ''),
+    const row = r => [esc(r.project) + (r.cc && r.cc !== r.project ? '<div style="font-size:11px;color:#555">' + esc(r.cc) + '</div>' : '') + (r.warn ? '<div style="font-size:11px;color:#b45309">⚠ ' + esc(r.warn) + '</div>' : ''),
       esc(r.client || '-'),
       r.contract === null ? '<span style="color:#b45309">' + T('غير مسجلة', 'Not recorded') + '</span> ' + addBtn : fmt(r.contract),
       dl(r.billed, r.project + ': ' + T('الفوترة / الإيراد (قيود الإيراد)', 'billed revenue entries'), r.revLines, l => (l.cr || 0) - (l.dr || 0)),

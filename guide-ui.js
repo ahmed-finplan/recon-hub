@@ -128,6 +128,7 @@
       [Y1, Y2].forEach(Y => { if (Y && Y.naReason) { X.push([T('تنبيه', 'Note'), Y.naReason]); h += '<p style="color:#b45309;line-height:1.8">⚠ ' + esc(Y.naReason) + '</p>'; } else if (Y && Y.src && /ميزان|قائمة دخل|Trial|Income statement/.test(Y.src)) { X.push([T('مصدر قائمة دخل ', 'Income source ') + Y.y, Y.src]); h += '<p class="muted" style="line-height:1.8">' + T('مصدر قائمة دخل ', 'Income source ') + Y.y + ': ' + esc(Y.src) + T(' لأن قيود الإيرادات/المصروفات بتاريخ السنة غير موجودة في السحب (القيود تراكمية أو بتاريخ سنة لاحقة).', ' because dated entries for that year are absent from the pull.') + '</p>'; } });
       h += cmpTbl(T('المركز المالي الختامي — مقارنة السنوات', 'Balance sheet closing — year comparison'), [
         [T('إجمالي الأصول', 'Total assets'), Y1 && Y1.assets, Y2.assets, 0, upDown(Y1 && Y1.assets, Y2.assets, true, T('الأصول', 'Assets'))],
+        [T('منها: مجمع الإهلاك (يُخصم من الأصول الثابتة، إيضاح ٧)', 'Of which: accumulated depreciation (deducted, note 7)'), Y1 && Y1.accDep, Y2.accDep, 0, T('الأصول الثابتة في صلب الميزانية بالصافي؛ التكلفة والمجمع في الإيضاحات (IAS 16).', 'PPE net on the face; cost and accumulated depreciation in notes (IAS 16).')],
         [T('إجمالي الالتزامات', 'Total liabilities'), Y1 && Y1.liab, Y2.liab, 0, upDown(Y1 && Y1.liab, Y2.liab, false, T('الالتزامات', 'Liabilities'))],
         [T('حقوق الملكية شاملة النتائج', 'Equity incl. results'), Y1 && Y1.equity, Y2.equity, 0, upDown(Y1 && Y1.equity, Y2.equity, true, T('حقوق الملكية', 'Equity'))],
         [T('الالتزامات / الأصول', 'Liabilities / assets'), Y1 && Y1.liabAssets, Y2.liabAssets, 1, T('نسبة تمويل الأصول بالديون؛ الأقل أأمن.', 'Share of assets funded by debt; lower is safer.')]
@@ -181,23 +182,39 @@
       [T('العائد على حقوق الملكية', 'Return on equity (ROE)'), Y1.roe, Y2.roe, 1, upDown(Y1.roe, Y2.roe, true, T('العائد على حقوق الملكية', 'ROE'))],
       [T('الالتزامات / الأصول', 'Liabilities / assets'), Y1.liabAssets, Y2.liabAssets, 1, upDown(Y1.liabAssets, Y2.liabAssets, false, T('المديونية', 'Leverage'))]
     ]);
-    // cost centers comparison: ALL centers (no top-15 cut), total under the table
+    // cost centers comparison: ALL centers incl. unallocated; absent prior year = — never fake 0.
+    // Completeness gate: unallocated revenue/cost share + implausible margin => recorded
+    // profit is NOT presented as real profit.
     const ccNames = [...new Set([].concat(Y1 ? Y1.cc.map(c => c.name) : [], Y2 ? Y2.cc.map(c => c.name) : [], (A.ccList || []).map(c => c.name)))];
-    if (ccNames.length) { const get = (o, n) => o ? (o.cc.find(c => c.name === n) || { rev: 0, cost: 0, profit: 0 }) : null;
-      const rows = ccNames.map(n => { const a = get(Y1, n), b = get(Y2, n) || (A.ccList || []).find(c => c.name === n) || { rev: 0, cost: 0, profit: 0 };
-        return [n, a, b]; }).sort((p, q) => q[2].profit - p[2].profit);
-      const ccHead = [T('مركز التكلفة', 'Cost center'), (Y1 ? yLab(Y1) : '—') + ' ' + T('ربح', 'profit'), yLab(Y2) + ' ' + T('ربح', 'profit'), T('الفرق', 'Difference'), T('إيراد ' + (Y2 ? Y2.y : ''), 'Revenue ' + (Y2 ? Y2.y : '')), T('تكلفة ' + (Y2 ? Y2.y : ''), 'Cost ' + (Y2 ? Y2.y : '')), T('التفسير', 'Interpretation')];
+    if (ccNames.length) { const get = (o, n) => o ? (o.cc.find(c => c.name === n) || null) : null;
+      const NOCCN = T('بدون مركز تكلفة', 'No cost center');
+      const chk2 = (Y2 && Y2.ccCheck) || null, chk1 = (Y1 && Y1.ccCheck) || null;
+      const incomplete = !!(chk2 && ((chk2.unallocCostPct !== null && chk2.unallocCostPct > 10) || (chk2.unallocRevPct !== null && chk2.unallocRevPct > 10)));
+      const rows = ccNames.map(n => { const a = get(Y1, n), b = get(Y2, n) || (A.ccList || []).find(c => c.name === n) || null;
+        return [n, a, b || { rev: 0, cost: 0, profit: 0 }, !!b]; }).sort((p, q) => (p[0] === NOCCN) - (q[0] === NOCCN) || q[2].profit - p[2].profit);
+      const ccHead = [T('مركز التكلفة', 'Cost center'), (Y1 ? yLab(Y1) : '—') + ' ' + T('ربح مسجل', 'recorded profit'), yLab(Y2) + ' ' + T('ربح مسجل', 'recorded profit'), T('الفرق', 'Difference'), T('إيراد ' + (Y2 ? Y2.y : ''), 'Revenue ' + (Y2 ? Y2.y : '')), T('تكلفة ' + (Y2 ? Y2.y : ''), 'Cost ' + (Y2 ? Y2.y : '')), T('التفسير', 'Interpretation')];
       X.push([T('مراكز التكلفة — ربحية ومقارنة', 'Cost centers — profitability and comparison')]); X.push(ccHead);
+      const warnTxt = chk2 ? T('فحص الاكتمال ' + Y2.y + ': إيراد بدون مركز ' + fmt(chk2.unallocRev) + (chk2.unallocRevPct !== null ? ' (' + chk2.unallocRevPct + '% من إيراد السنة)' : '') + '، وتكلفة بدون مركز ' + fmt(chk2.unallocCost) + (chk2.unallocCostPct !== null ? ' (' + chk2.unallocCostPct + '% من مصروفات السنة)' : '') + '. إجمالي المراكز + بدون مركز يطابق قائمة الدخل (فرق إيراد ' + fmt(chk2.tieRev) + '، فرق تكلفة ' + fmt(chk2.tieCost) + ').' + (incomplete ? ' ⚠ التوزيع ناقص: ربح كل مركز هنا «ربح مسجل على المركز» قبل التكاليف غير الموزعة، مش ربح حقيقي للمشروع، والهامش العالي علامة تكلفة ناقصة مش نجاح.' : '') + (chk2.approxSplit ? ' مراكز مشتركة في سحب قديم بلا نسب محفوظة وُزعت بالتساوي تقريبًا؛ اسحب القيود تاني عشان النسب الأصلية تدخل.' : ''), 'Completeness check: unallocated revenue/cost shown; center profit is recorded profit before unallocated costs, not real project profit.') : '';
+      if (warnTxt) X.push([T('تنبيه اكتمال', 'Completeness note'), warnTxt]);
       const mx = Math.max(...rows.map(q => Math.abs(q[2].profit)), 1);
-      const body = rows.map(r => { const c = r[1] ? chg(r[1].profit, r[2].profit) : ['—', '—'];
-        const interp = r[2].rev === 0 && r[2].cost > 0 ? T('تكلفة بدون إيراد مسجل: راجع الربط أو الفوترة.', 'Cost with no recorded revenue.') : r[2].profit < 0 ? T('خاسر في السنة الحالية.', 'Loss-making this year.') : T('رابح؛ هامشه ' + (r[2].rev ? Math.round(r[2].profit / r[2].rev * 1000) / 10 + '%' : '—') + '.', 'Profitable.');
-        X.push([r[0], r[1] ? r[1].profit : '—', r[2].profit, r[1] ? Math.round((r[2].profit - r[1].profit) * 100) / 100 : '—', r[2].rev, r[2].cost, interp]);
-        return ['<b>' + esc(r[0]) + '</b><div style="background:#eef1f6;border-radius:3px;margin-top:3px"><div style="height:7px;width:' + Math.max(1, Math.abs(r[2].profit) / mx * 100) + '%;background:' + (r[2].profit >= 0 ? '#0b6e4f' : '#c2185b') + ';border-radius:3px"></div></div>',
-          r[1] ? bd(fmt(r[1].profit)) : '—', bd(fmt(r[2].profit)), c[0], bd(fmt(r[2].rev)), bd(fmt(r[2].cost)), interp]; });
-      const ccTot = [rows.reduce((a, r) => a + (r[1] ? r[1].profit : 0), 0), rows.reduce((a, r) => a + r[2].profit, 0), rows.reduce((a, r) => a + r[2].rev, 0), rows.reduce((a, r) => a + r[2].cost, 0)];
-      X.push([T('إجمالي مراكز التكلفة المعروضة', 'Total of cost centers shown'), Y1 ? Math.round(ccTot[0] * 100) / 100 : '—', Math.round(ccTot[1] * 100) / 100, Y1 ? Math.round((ccTot[1] - ccTot[0]) * 100) / 100 : '—', Math.round(ccTot[2] * 100) / 100, Math.round(ccTot[3] * 100) / 100, '']);
-      body.push(['<b>' + T('إجمالي مراكز التكلفة المعروضة', 'Total of cost centers shown') + '</b>', Y1 ? '<b>' + bd(fmt(ccTot[0])) + '</b>' : '—', '<b>' + bd(fmt(ccTot[1])) + '</b>', Y1 ? '<b>' + bd(fmt(ccTot[1] - ccTot[0])) + '</b>' : '—', '<b>' + bd(fmt(ccTot[2])) + '</b>', '<b>' + bd(fmt(ccTot[3])) + '</b>', '']);
-      h += sec(T('مراكز التكلفة — ربحية ومقارنة', 'Cost centers — profitability and comparison'), tbl(ccHead, body));
+      const body = rows.map(r => { const c = r[1] && r[3] ? chg(r[1].profit, r[2].profit) : ['—', '—'];
+        const margin = r[2].rev > 0.01 ? r[2].profit / r[2].rev * 100 : null;
+        const interp = r[0] === NOCCN ? T('⚠ غير موزع: إيراد وتكلفة بلا مركز، وده اللي ناقص من ربحية المراكز فوق.', 'Unallocated: missing from center profitability above.')
+          : r[2].rev > 0.01 && r[2].cost <= 0.01 ? T('⚠ إيراد بلا تكلفة مسجلة على المركز: الهامش 100% وهمي، التكلفة غالبًا بدون مركز أو على مركز تاني. مش ربح حقيقي.', 'Revenue with no recorded center cost: 100% margin is not real profit.')
+          : margin !== null && margin >= 50 ? T('⚠ هامش مسجل ' + (Math.round(margin * 10) / 10) + '% غير معقول لمقاولات/توريد وتركيب: التكلفة المسجلة على المركز ناقصة غالبًا (باقيها بدون مركز). ما يتقدمش كربح حقيقي لحد ما التكلفة تتربط.', 'Implausible recorded margin: center cost is incomplete, not real profit.')
+          : r[2].rev === 0 && r[2].cost > 0 ? T('تكلفة بدون إيراد مسجل على المركز: راجع الربط أو الفوترة، أو الإيراد بدون مركز.', 'Cost with no recorded center revenue.')
+          : r[2].profit < 0 ? T('خسارة مسجلة على المركز في السنة الحالية' + (incomplete ? ' (قبل غير الموزع).' : '.'), 'Recorded loss this year.')
+          : T((incomplete ? 'ربح مسجل على المركز قبل غير الموزع؛ هامشه المسجل ' : 'رابح؛ هامشه ') + (margin !== null ? Math.round(margin * 10) / 10 + '%' : '—') + '.', 'Recorded profit before unallocated costs.');
+        X.push([r[0], r[1] ? r[1].profit : '—', r[3] ? r[2].profit : '—', r[1] && r[3] ? Math.round((r[2].profit - r[1].profit) * 100) / 100 : '—', r[3] ? r[2].rev : '—', r[3] ? r[2].cost : '—', interp]);
+        return ['<b>' + esc(r[0]) + '</b><div style="background:#eef1f6;border-radius:3px;margin-top:3px"><div style="height:7px;width:' + Math.max(1, Math.abs(r[2].profit) / mx * 100) + '%;background:' + (r[0] === NOCCN ? '#b45309' : r[2].profit >= 0 ? '#0b6e4f' : '#c2185b') + ';border-radius:3px"></div></div>',
+          r[1] ? bd(fmt(r[1].profit)) : '—', r[3] ? bd(fmt(r[2].profit)) : '—', c[0], r[3] ? bd(fmt(r[2].rev)) : '—', r[3] ? bd(fmt(r[2].cost)) : '—', interp]; });
+      const ccTot = [rows.reduce((a, r) => a + (r[1] ? r[1].profit : 0), 0), rows.reduce((a, r) => a + (r[3] ? r[2].profit : 0), 0), rows.reduce((a, r) => a + (r[3] ? r[2].rev : 0), 0), rows.reduce((a, r) => a + (r[3] ? r[2].cost : 0), 0)];
+      X.push([T('إجمالي المراكز + بدون مركز (= قائمة الدخل)', 'Centers + unallocated (= income statement)'), Y1 ? Math.round(ccTot[0] * 100) / 100 : '—', Math.round(ccTot[1] * 100) / 100, Y1 ? Math.round((ccTot[1] - ccTot[0]) * 100) / 100 : '—', Math.round(ccTot[2] * 100) / 100, Math.round(ccTot[3] * 100) / 100, warnTxt]);
+      body.push(['<b>' + T('إجمالي المراكز + بدون مركز (= قائمة الدخل)', 'Centers + unallocated (= income statement)') + '</b>', Y1 ? '<b>' + bd(fmt(ccTot[0])) + '</b>' : '—', '<b>' + bd(fmt(ccTot[1])) + '</b>', Y1 ? '<b>' + bd(fmt(ccTot[1] - ccTot[0])) + '</b>' : '—', '<b>' + bd(fmt(ccTot[2])) + '</b>', '<b>' + bd(fmt(ccTot[3])) + '</b>', '']);
+      h += sec(T('مراكز التكلفة — ربحية ومقارنة', 'Cost centers — profitability and comparison'),
+        (warnTxt ? '<p style="color:#b45309;line-height:1.9;font-size:13px">⚠ ' + esc(warnTxt) + '</p>' : '') +
+        (Y1 && chk1 ? '<p class="muted" style="line-height:1.9;font-size:12px">' + esc(T('سنة المقارنة ' + Y1.y + ': إيراد بدون مركز ' + fmt(chk1.unallocRev) + (chk1.unallocRevPct !== null ? ' (' + chk1.unallocRevPct + '%)' : '') + ' وتكلفة بدون مركز ' + fmt(chk1.unallocCost) + (chk1.unallocCostPct !== null ? ' (' + chk1.unallocCostPct + '%)' : '') + '؛ مركز مش موجود في ' + Y1.y + ' بيظهر «—» مش صفر.', 'Prior year unallocated shown; absent center = —, not zero.')) + '</p>' : '') +
+        tbl(ccHead, body));
     }
     if ((A.projects || []).length) { const pp = A.projects, ppc = v => v === null || v === undefined ? '—' : bd(v.toFixed(1) + '%');
       const ppHead = [T('المشروع / العقد', 'Project / contract'), T('العميل', 'Client'), T('قيمة العقد (بدون ضريبة)', 'Contract (ex-VAT)'), T('الفوترة / الإيراد', 'Billed / revenue'), T('الإيداعات / التحصيلات', 'Deposits / collections'), T('المصروف عليه', 'Spent'), T('الربح', 'Profit'), T('هامش الربح %', 'Margin %'), T('المتبقي من العقد', 'Remaining'), T('نسبة الإنجاز %', 'Progress %'), T('نسبة الصرف %', 'Spend %')];
@@ -207,7 +224,7 @@
       const ppTot = [sum(r => r.contract), sum(r => r.billed), sum(r => r.collected), sum(r => r.cost), sum(r => r.profit), sum(r => r.remaining)];
       const ppMargin = ppTot[1] ? Math.round(ppTot[4] / ppTot[1] * 1000) / 10 + '%' : '—';
       X.push([T('إجمالي المشاريع والعقود المعروضة', 'Total of projects shown'), '', ppTot[0], ppTot[1], ppTot[2], ppTot[3], ppTot[4], ppMargin, ppTot[5], '', '']);
-      const body = pp.map(r => ['<b>' + esc(r.project) + '</b>', esc(r.client || '—'), r.contract === null ? '<span style="color:#b45309">' + T('غير مسجلة', 'Not recorded') + '</span>' : bd(fmt(r.contract)), bd(fmt(r.billed)), r.collected === null ? '—' : bd(fmt(r.collected)), bd(fmt(r.cost)), bd(fmt(r.profit)), ppc(r.margin), r.remaining === null ? '—' : bd(fmt(r.remaining)), ppc(r.progress), ppc(r.spendPct)]);
+      const body = pp.map(r => ['<b>' + esc(r.project) + '</b>' + (r.warn ? '<div style="font-size:11px;color:#b45309">⚠ ' + esc(r.warn) + '</div>' : ''), esc(r.client || '—'), r.contract === null ? '<span style="color:#b45309">' + T('غير مسجلة', 'Not recorded') + '</span>' : bd(fmt(r.contract)), bd(fmt(r.billed)), r.collected === null ? '—' : bd(fmt(r.collected)), bd(fmt(r.cost)), bd(fmt(r.profit)), ppc(r.margin), r.remaining === null ? '—' : bd(fmt(r.remaining)), ppc(r.progress), ppc(r.spendPct)]);
       body.push(['<b>' + T('إجمالي المشاريع والعقود المعروضة', 'Total of projects shown') + '</b>', '', '<b>' + bd(fmt(ppTot[0])) + '</b>', '<b>' + bd(fmt(ppTot[1])) + '</b>', '<b>' + bd(fmt(ppTot[2])) + '</b>', '<b>' + bd(fmt(ppTot[3])) + '</b>', '<b>' + bd(fmt(ppTot[4])) + '</b>', '<b>' + bd(ppMargin) + '</b>', '<b>' + bd(fmt(ppTot[5])) + '</b>', '', '']);
       h += sec(T('ربحية المشاريع والعقود', 'Project and contract profitability'), tbl(ppHead, body)) +
         '<p style="font-size:12px;color:#555;line-height:1.9">' + T('نفس أرقام قسم ربحية المشاريع والعقود في التقرير الشامل: الربح = الفوترة − المصروف عليه، والهامش = الربح ÷ الفوترة، والمتبقي = قيمة العقد − الفوترة. قيمة العقد «غير مسجلة» تُضاف من صفحة العقود ولا تُخترع، ولا تدخل إجمالي قيمة العقود.', 'Same numbers as the comprehensive report project-profitability section: profit = billed − spent, margin = profit / billed, remaining = contract − billed. Unrecorded contract values are added on the contracts page, never invented, and are excluded from the contract total.') + '</p>'; }

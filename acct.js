@@ -98,8 +98,10 @@
   // inside their level-1 total, so every section sums to the statement total.
   const SHORT_LOAN_RE = /(?:الجزء\s+(?:ال)?متداول|current\s+portion)[^]{0,40}(?:قرض|قروض|تمويل|تسهيلات|loan|financ)|(?:قرض|قروض|تسهيلات|تمويل|loan|borrow|financ)[^]{0,30}(?:قصير|قصيرة|متداول|short|current)|(?:قصير|قصيرة|short)[^]{0,20}(?:قرض|قروض|تسهيلات|loan)/i;
   const LONG_LOAN_RE = /(?:قرض|قروض|تمويل|تسهيلات|loan|mortgage|borrow)[^]{0,30}(?:طويل|طويلة|long)|(?:طويل|طويلة|long)[^]{0,20}(?:قرض|قروض|تمويل|loan)/i;
+  const ACCDEP_RE = /مجمع\s*(ال)?(إهلاك|اهلاك)|accumulated\s+depreciation/i;
   function defaultL2(code, name) {
     const c = String(code || ''), nm = String(name || ''), d2 = c.slice(0, 2);
+    if (ACCDEP_RE.test(nm) && /^[12]/.test(c)) return 'الأصول الثابتة'; // contra-asset by substance, even coded 213xxx under liabilities
     if (!/^[1-9]/.test(c)) return null;
     if (c.length === 1) return L1[c];
     const known = { 11: 'الأصول الثابتة', 12: 'الأصول المتداولة', 21: 'الخصوم المتداولة', 22: 'الخصوم طويلة الأجل', 41: 'إيرادات المبيعات', 42: 'إيرادات أخرى', 51: 'تكلفة المبيعات', 52: 'مصروفات إدارية وعمومية', 53: 'مصروفات الإهلاك', 54: 'مصروفات أخرى', 55: 'مصروفات تشغيلية', 56: 'مصروفات بيعية وتسويقية' }[d2];
@@ -248,7 +250,7 @@
     const rows = merged.t.rows.filter(r => r.posting && r['Yes / No'] === 'Yes');
     // one classification source: fill/repair level 1+2 from the code (6xx-9xx = expenses) unless a
     // documented reclassification (reclass) says otherwise; unknown prefixes get the explicit other bucket
-    rows.forEach(r => { const c = String(r['كود الحساب'] || ''); if (!r.reclass && /^[1-9]/.test(c)) { const l1c = L1[c[0]]; if (r['المستوى الأول'] !== l1c) { r['المستوى الأول'] = l1c; r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } else if (!r['المستوى الثاني']) r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } });
+    rows.forEach(r => { const c = String(r['كود الحساب'] || ''); if (!r.reclass && /^[1-9]/.test(c)) { const l1c = ACCDEP_RE.test(String(r['اسم الحساب'] || '')) && /^[12]/.test(c) ? 'الأصول' : L1[c[0]]; if (r['المستوى الأول'] !== l1c) { r['المستوى الأول'] = l1c; r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } else if (!r['المستوى الثاني']) r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } });
     const byCode = {}; merged.t.rows.forEach(r => { if (!r.directParent) byCode[r['كود الحساب']] = r; });
     const sum = f => rows.filter(f).reduce((a, r) => a + r.net, 0);
     const st = pre => sum(r => r['كود الحساب'].startsWith(pre));

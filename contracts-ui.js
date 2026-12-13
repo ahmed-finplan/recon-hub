@@ -44,10 +44,17 @@
       if (closing || opening) excludedEk.add(k);
     });
     const L = D.L.filter(l => !excludedEk.has(l.ek || (l.date + '|' + l.no))), ccOf = l => D.effCc(l) ? D.effCc(l).split(' + ').filter(Boolean) : [];
-    const ccs = {}; L.forEach(l => ccOf(l).forEach(c => { ccs[c] = ccs[c] || { name: c, rev: 0, cost: 0 }; if (/^4/.test(l.code)) ccs[c].rev += l.cr - l.dr; else if (/^[56]/.test(l.code)) ccs[c].cost += l.dr - l.cr; }));
+    // shares: Daftra percentages when stored, else equal split (never full amount per center)
+    const ccShares = l => { const raw = String(l.ccpct || '');
+      if (raw.includes('%')) { const parts = []; const re = /([^,()]+?)\s*\(\s*(\d+(?:\.\d+)?)\s*%\)/g; let m;
+        while ((m = re.exec(raw))) if (m[1].trim()) parts.push([m[1].trim(), +m[2] / 100]);
+        const tot = parts.reduce((a, p) => a + p[1], 0); if (parts.length && tot > 0) return parts.map(p => [p[0], p[1] / tot]); }
+      const names = ccOf(l); return names.map(n => [n, 1 / names.length]); };
+    const shareOf = (l, name) => { const s = ccShares(l).find(p => p[0] === name); return s ? s[1] : 0; };
+    const ccs = {}; L.forEach(l => ccShares(l).forEach(([c, share]) => { ccs[c] = ccs[c] || { name: c, rev: 0, cost: 0 }; if (/^4/.test(l.code)) ccs[c].rev += (l.cr - l.dr) * share; else if (/^[56]/.test(l.code)) ccs[c].cost += (l.dr - l.cr) * share; }));
     Object.values(ccs).forEach(x => { x.rev = R2(x.rev); x.cost = R2(x.cost); });
     const custs = {}; D.rows.forEach(r => { custs[r.key] = r; });
-    return { D, L, ccs, custs, ccOf, excludedEntries: excludedEk.size };
+    return { D, L, ccs, custs, ccOf, ccShares, shareOf, excludedEntries: excludedEk.size };
   }
   function yearOf(d) { return String(d || '').slice(0, 4); }
   function actualFor(c, X) {
@@ -58,7 +65,7 @@
     // revenue: lines on the linked cost center + revenue lines with no cc in entries touching the linked client (sales invoice client-only)
     let ccRev = 0; const revLines = []; const byEk = {}; X.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEk[k] = byEk[k] || []).push(l); });
     X.L.forEach(l => { if (!/^4/.test(l.code)) return; const ccs = X.ccOf(l);
-      if (ccName && ccs.indexOf(ccName) >= 0) { ccRev += l.cr - l.dr; revLines.push(l); }
+      if (ccName && ccs.indexOf(ccName) >= 0) { ccRev += (l.cr - l.dr) * X.shareOf(l, ccName); revLines.push(l); }
       else if (!ccs.length && client) { const k = l.ek || (l.date + '|' + l.no); if ((byEk[k] || []).some(q => clientMatch({ client }, q.acct, q.code))) { ccRev += l.cr - l.dr; revLines.push(l); } } });
     // shared cost center (other customers also post to it): attribute only this client's own invoiced
     // revenue, not the whole center revenue. Cost stays the full center cost, flagged as unallocated.
@@ -80,6 +87,7 @@
     const X = data(); if (!X) return { rows: [], total: null };
     const mk = o => { o.billed = R2(o.billed || 0); o.cost = R2(o.cost || 0); o.collected = o.collected === null || o.collected === undefined ? null : R2(o.collected);
       o.profit = R2(o.billed - o.cost); o.margin = o.billed ? R2(o.profit / o.billed * 100) : null;
+      o.warn = o.billed > 0.01 && o.cost <= 0.01 ? 'إيراد بلا تكلفة مسجلة على المركز: الهامش وهمي ومش ربح حقيقي' : (o.margin !== null && o.margin >= 50 ? 'هامش مسجل غير معقول: التكلفة المسجلة ناقصة غالبًا وباقيها بدون مركز' : '');
       o.remaining = o.contract === null || o.contract === undefined ? null : R2(o.contract - o.billed);
       o.progress = o.contract ? R2(o.billed / o.contract * 100) : null;
       o.spendPct = o.contract ? R2(o.cost / o.contract * 100) : (o.billed ? R2(o.cost / o.billed * 100) : null);
