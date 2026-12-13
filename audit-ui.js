@@ -29,6 +29,7 @@
     ['مصروف مستحق قديم / استحقاق مفقود', 'مستحق عدى عليه شهور بدون سداد أو عكس، أو إيجار شهري ناقص شهر في النص.', 'سدد أو اعكس المستحق لو لم يعد التزامًا، وسجل استحقاق الشهر الناقص بقيد تقديري.'],
     ['مصروف مقدم لم يُحمّل', 'تأمين أو إيجار مقدم رصيده ثابت شهور بدون تحميل على المصروف.', 'حمّل الجزء المنقضي من المدة على المصروف، والمنتهي كله يتحمل مرة واحدة.'],
     ['بطاقة ائتمان / قروض وتسهيلات', 'كارت بدون سداد ومطابقة، أو قرض شغال بدون قيد فوائد/تكلفة تمويل.', 'طابق كشف البنك، سجل الفوائد والرسوم، ثم السداد.'],
+    ['مطابقة كشف البنك', 'مصاريف بنكية متكررة كل شهر بنفس القيمة، وكلها ظاهرة في كشف البنك المرفوع.', 'المطابقة للكشف صحيحة ومش تكرار؛ راجع بس الحركات غير المطابقة بين الكشف والدفاتر.'],
     ['دفعة مكررة محتملة / قيود عطلات', 'دفعتان لنفس المورد بنفس المبلغ في أيام متقاربة، أو قيد كبير بتاريخ جمعة.', 'طابق كشف البنك والمورد واسترد المكرر، وراجع عينة من مستندات قيود العطلات.'],
     ['رصيد سالب / مبلغ صغير', 'بنك رصيده عكس طبيعته، أو سطور بمبالغ أصغر من دقة العرض.', 'راجع إشارة الرصيد والقيود العكسية، والمبالغ الصغيرة راجع مصدرها وتقريبها.']
   ];
@@ -571,6 +572,72 @@
       T('الأعمار محسوبة حتى ' + ((D && D.to) ? 'نهاية الفترة المختارة ' : 'أحدث تاريخ قيد محمّل ') + asOf + '. الأرصدة المفتوحة في التاريخ ده هي موضوع ملاحظات نهاية الفترة.', 'Ages computed to ' + asOf + '.'),
       T('لو الفترة لسه مفتوحة، حدّث القيود لنهايتها وأعد المراجعة قبل الاعتماد.', 'Refresh journals to period end before relying.'));
   }
+
+  // ---- z63 bank-statement reconciliation (Ahmed): bank charges recur legitimately;
+  // matched to an uploaded statement they are correct, not duplicates. ----
+  const isBankChargeAcct = n => /مصاريف بنكية|مصروفات بنكية|عمولات بنكية|رسوم بنكية|bank (charges|fees|commission)/i.test(String(n||''));
+  const isBankAcct = n => /بنك|مصرف|bank/i.test(String(n||'')) && !isBankChargeAcct(n) && !/قرض|تسهيلات|loan|facility/i.test(String(n||''));
+  function bankRecon(D) {
+    const dsAll = ((window.__H && window.__H.S && window.__H.S.ds) || []).filter(d => d && d.headers && d.rows);
+    const num = v => { if (typeof v === 'number') return v; const t = String(v == null ? '' : v).replace(/[,\s]/g, '').replace(/[()]/g, m => m === '(' ? '-' : ''); const n = parseFloat(t); return isNaN(n) ? 0 : n; };
+    const pdate = v => { const t = String(v == null ? '' : v).trim(); let m = t.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/); if (m) return m[1] + '-' + m[2].padStart(2,'0') + '-' + m[3].padStart(2,'0');
+      m = t.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{4})/); if (m) return m[3] + '-' + m[2].padStart(2,'0') + '-' + m[1].padStart(2,'0'); return ''; };
+    const col = (d, re) => d.headers.findIndex(h => re.test(String(h).trim()));
+    let best = null;
+    dsAll.forEach(d => {
+      const iDate = col(d, /^(التاريخ|date|transaction date|تاريخ العملية|تاريخ الحركة)$/i), iDesc = col(d, /^(البيان|الوصف|description|details|narration|بيان الحركة)$/i);
+      const iDr = col(d, /^(مدين|سحب|debit|withdrawal|مسحوبات)$/i), iCr = col(d, /^(دائن|إيداع|ايداع|credit|deposit|إيداعات)$/i);
+      const iAmt = col(d, /^(المبلغ|amount|قيمة الحركة)$/i), iBal = col(d, /^(الرصيد|balance|الرصيد بعد الحركة|running balance)$/i);
+      const isJournal = col(d, /^(كود الحساب|account code|code)$/i) >= 0 || col(d, /^(رقم القيد|journal no\.?|entry no\.?)$/i) >= 0;
+      const nameBank = /bank|statement|كشف.*بنك|بنك|راجحي|أهلي|الاهلي|إنماء|الإنماء|riyad|الرياض/i.test(d.name || '');
+      if (isJournal || iDate < 0 || (iDr < 0 && iCr < 0 && iAmt < 0)) return;
+      if (!nameBank && iBal < 0) return; // statement needs bank name or balance column
+      const lines = d.rows.map((r, i) => { const date = pdate(r[iDate]); if (!date) return null;
+        let amt = 0; if (iDr >= 0 || iCr >= 0) amt = r2(num(iCr >= 0 ? r[iCr] : 0) - num(iDr >= 0 ? r[iDr] : 0)); else amt = r2(num(r[iAmt]));
+        if (!amt) return null; return { i, date, desc: iDesc >= 0 ? String(r[iDesc] || '') : '', amt, bal: iBal >= 0 ? num(r[iBal]) : null }; }).filter(Boolean);
+      if (lines.length && (!best || (nameBank && !best.nameBank) || lines.length > best.lines.length)) best = { name: d.name, nameBank, lines };
+    });
+    if (!best) { // PDF fallback: rows already text-extracted; scan date + amounts
+      const pdfDs = dsAll.find(d => /\.pdf$/i.test(d.name || '') || /bank|كشف.*بنك/i.test(d.name || ''));
+      if (pdfDs) { const lines = [];
+        pdfDs.rows.forEach((r, i) => { const cells = (Array.isArray(r) ? r : [r]).map(x => String(x == null ? '' : x));
+          const date = cells.map(pdate).find(Boolean); if (!date) return;
+          const nums = cells.map(c => /^-?[\d,]+\.\d{2}$/.test(c.trim()) ? num(c) : null).filter(x => x !== null);
+          if (nums.length) lines.push({ i, date, desc: cells.join(' '), amt: r2(nums[0]), bal: nums.length > 1 ? nums[nums.length - 1] : null }); });
+        if (lines.length) best = { name: pdfDs.name, nameBank: true, lines, pdf: true };
+        else return { found: false, parseError: pdfDs.name };
+      }
+    }
+    if (!best) return { found: false };
+    const L = (D && D.L) || [], ALL = [...((D && D.opnAll) || []), ...L];
+    const book = L.filter(l => isBankAcct(l.acct)).map(l => ({ l, date: l.date, amt: r2(net(l)), desc: String(l.ds || l.es || l.acct || '') })).filter(x => x.amt && x.date);
+    const dayN = d => { const t = Date.parse(String(d || '') + 'T00:00:00Z'); return isNaN(t) ? null : t / 86400000; };
+    const toks = t => new Set(String(t || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').split(/\s+/).filter(w => w.length > 2));
+    const usedB = new Set(), usedK = new Set(), matches = [];
+    const cand = [];
+    best.lines.forEach((s, si) => book.forEach((b, bi) => { if (Math.abs(s.amt - b.amt) > 0.01) return;
+      const dd = Math.abs((dayN(s.date) || 0) - (dayN(b.date) || 0)); if (dd > 5) return;
+      const st = toks(s.desc), bt = toks(b.desc + ' ' + (b.l.acct || '')); let ov = 0; st.forEach(w => { if (bt.has(w)) ov++; });
+      cand.push({ si, bi, dd, score: ov * 10 - dd }); }));
+    cand.sort((a, b) => b.score - a.score || a.dd - b.dd).forEach(c => { if (usedB.has(c.si) || usedK.has(c.bi)) return; usedB.add(c.si); usedK.add(c.bi); matches.push(c); });
+    const entKey = l => l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('r' + l.row)));
+    const matchedBookLines = new Set(matches.map(c => book[c.bi].l));
+    const chargeEntries = {}, matchedChargeEntries = new Set(), unmatchedChargeEntries = [];
+    const byEnt = {}; L.forEach(l => { (byEnt[entKey(l)] = byEnt[entKey(l)] || []).push(l); });
+    const usedStmtCharge = new Set(matches.map(c => c.si));
+    Object.entries(byEnt).forEach(([k, es]) => { if (!es.some(l => isBankChargeAcct(l.acct))) return; chargeEntries[k] = es;
+      const bankLegMatched = es.some(l => matchedBookLines.has(l));
+      const chargeAmt = es.filter(l => isBankChargeAcct(l.acct)).reduce((t, l) => t + Math.max(0, net(l)), 0);
+      let stmtCharge = false;
+      if (!bankLegMatched) { const si = best.lines.findIndex((s, i) => !usedStmtCharge.has(i) && Math.abs(Math.abs(s.amt) - chargeAmt) <= 0.01 && Math.abs((dayN(s.date) || 0) - (dayN(es[0].date) || 0)) <= 5 && /مصاريف|رسوم|عمولة|charge|fee|commission/i.test(s.desc));
+        if (si >= 0) { stmtCharge = true; usedStmtCharge.add(si); } }
+      if (bankLegMatched || stmtCharge) matchedChargeEntries.add(k); else unmatchedChargeEntries.push(es); });
+    const stmtBalance = (() => { const withBal = best.lines.filter(x => x.bal !== null && x.bal !== undefined); return withBal.length ? r2(withBal[withBal.length - 1].bal) : r2(best.lines.reduce((t, x) => t + x.amt, 0)); })();
+    return { found: true, name: best.name, lines: best.lines, book, matches,
+      unmatchedStmt: best.lines.filter((s, si) => !usedB.has(si)), unmatchedBook: book.filter((b, bi) => !usedK.has(bi)),
+      matchedChargeEntries, unmatchedChargeEntries, chargeEntries,
+      stmtBalance, bookBalance: r2(ALL.filter(l => isBankAcct(l.acct)).reduce((t, l) => t + net(l), 0)) };
+  }
   function auditNotes(D) {
     const L = (D && D.L) || [], out = [];
     const entryRef = l => ({ no: String(l.no || ('سطر ' + l.row)), date: l.date || '', year: String(l.date || '').slice(0, 4), key: l.reportKey || l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('سطر ' + l.row))) });
@@ -581,11 +648,43 @@
     const byEnt = {}; L.forEach(l => { const k = l.ek || l.no || ('r' + l.row); (byEnt[k] = byEnt[k] || []).push(l); });
     const entLab = es => T('قيد ', 'Entry ') + (es[0].no || ('سطر ' + es[0].row)) + ' | ' + es[0].date;
     const entNos = (...groups) => groups.flatMap(es => es.map(entryRef));
+    const BR = bankRecon(D); // z63
+    const entKey0 = es => es[0].ek || (String(es[0].date || '').slice(0, 4) + '|' + (es[0].no || ('r' + es[0].row)));
+    const isChargeEnt = es => es.some(l => isBankChargeAcct(l.acct));
+    const chargeMatched = es => BR.found && BR.matchedChargeEntries.has(entKey0(es));
+    const normDesc = es => es.map(l => String(l.ds || l.es || '')).join(' ').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (BR.parseError) push('مطابقة كشف البنك', 'low', T('تعذر قراءة كشف البنك المرفوع', 'Bank statement could not be read'), BR.parseError, 0,
+      T('الملف PDF/كشف بنك لكن لم تُستخرج منه حركات بتاريخ ومبلغ. غالبًا PDF صورة ممسوحة بدون نص.', 'No dated amount lines extracted; likely a scanned PDF.'),
+      T('ارفع كشف البنك Excel أو CSV، أو PDF نصي من البنك، عشان تتم المطابقة وتتشال ملاحظات تكرار المصاريف البنكية المطابقة.', 'Upload Excel/CSV or text PDF statement.'));
+    if (BR.found) { const diff = r2(BR.stmtBalance - BR.bookBalance);
+      push('مطابقة كشف البنك', (BR.unmatchedStmt.length || BR.unmatchedBook.length) ? 'med' : 'low',
+        T('مطابقة كشف البنك: ' + BR.matches.length + ' حركة مطابقة من ' + BR.lines.length, 'Bank reconciliation: ' + BR.matches.length + ' of ' + BR.lines.length + ' matched'), BR.name, Math.abs(diff),
+        T('رصيد الكشف ' + fmt(BR.stmtBalance) + '، رصيد البنك في الدفاتر ' + fmt(BR.bookBalance) + '، الفرق ' + fmt(diff) + '. مطابقة ' + BR.matches.length + ' حركة، في الكشف فقط ' + BR.unmatchedStmt.length + ' (' + fmt(BR.unmatchedStmt.reduce((t, x) => t + x.amt, 0)) + ')، في الدفاتر فقط ' + BR.unmatchedBook.length + ' (' + fmt(BR.unmatchedBook.reduce((t, x) => t + x.amt, 0)) + '). المصاريف البنكية المطابقة للكشف صحيحة ولا تُعد تكرارًا.', 'Statement vs book balance and matched/unmatched counts. Matched bank charges are not duplicates.'),
+        T('سجّل حركات الكشف غير المسجلة في الدفاتر، وتابع حركات الدفاتر غير الظاهرة في الكشف (شيكات/تحويلات بالطريق أو أخطاء).', 'Record unrecorded statement lines; follow up book-only lines.'));
+      if (BR.unmatchedStmt.length) push('مطابقة كشف البنك', 'med', T('حركات في كشف البنك غير مسجلة في الدفاتر: ' + BR.unmatchedStmt.length, 'Statement lines not in books'),
+        BR.unmatchedStmt.slice(0, 6).map(x => x.date + ' | ' + fmt(x.amt) + ' | ' + String(x.desc).slice(0, 50)).join('، '), BR.unmatchedStmt.reduce((t, x) => t + Math.abs(x.amt), 0),
+        T('حركات ظهرت في الكشف ومفيش قيد بنك مقابل لها بنفس المبلغ والتاريخ القريب. غالبًا مصاريف/فوائد بنكية أو تحويلات لم تُسجل.', 'Statement lines with no matching book bank entry.'),
+        T('سجّل كل حركة بقيدها الصحيح (مصاريف بنكية/إيراد/تحويل) بتاريخ الكشف.', 'Record each line with correct entry.'));
+      if (BR.unmatchedBook.length) push('مطابقة كشف البنك', 'med', T('حركات بنك في الدفاتر غير ظاهرة في الكشف: ' + BR.unmatchedBook.length, 'Book bank lines not in statement'),
+        BR.unmatchedBook.slice(0, 6).map(x => x.date + ' | قيد ' + (x.l.no || '') + ' | ' + fmt(x.amt)).join('، '), BR.unmatchedBook.reduce((t, x) => t + Math.abs(x.amt), 0),
+        T('قيود بنك مسجلة ومفيش حركة كشف مقابلة. ممكن شيك/تحويل بالطريق، أو قيد مكرر/غلط، أو كشف فترة مختلفة.', 'Book bank entries with no statement line.'),
+        T('تأكد إنها بالطريق وظهرت في كشف الفترة اللي بعدها، وإلا اعكس المكرر/الغلط.', 'Confirm in-transit or reverse duplicate/error.'),
+        BR.unmatchedBook.slice(0, 10).map(x => entryRef(x.l)));
+      if (BR.unmatchedChargeEntries.length) push('مطابقة كشف البنك', 'med', T('مصاريف بنكية غير مطابقة لكشف البنك: ' + BR.unmatchedChargeEntries.length + ' قيد', 'Bank charges unmatched to statement'),
+        BR.unmatchedChargeEntries.slice(0, 6).map(es => entLab(es)).join('، '), BR.unmatchedChargeEntries.reduce((t, es) => t + es.filter(l => isBankChargeAcct(l.acct)).reduce((a, l) => a + Math.max(0, net(l)), 0), 0),
+        T('قيود مصاريف بنكية مفيش حركة كشف تقابلها بالمبلغ والتاريخ. دي اللي تستحق المراجعة، مش المصاريف المطابقة.', 'Bank-charge entries with no matching statement line.'),
+        T('راجع كشف البنك: لو الرسوم مش موجودة في الكشف اعكس القيد، ولو موجودة بتاريخ/مبلغ مختلف صحح القيد.', 'Reverse if not in statement; correct date/amount if different.'),
+        entNos(...BR.unmatchedChargeEntries.slice(0, 10)));
+    }
     // duplicates: identical whole entries on same date (recurring monthly amounts on other dates are NOT flagged)
     const sig = es => es.map(l => [l.code, Math.round((l.dr || 0) * 100), Math.round((l.cr || 0) * 100), String(l.cc || '').trim()].join(':')).sort().join(','); // cost center is part of identity: same amounts on different projects are not duplicates
     const sigG = {}; Object.keys(byEnt).forEach(k => { const es = byEnt[k]; const key = es[0].date + '|' + sig(es); (sigG[key] = sigG[key] || []).push(es); });
     const dupSmall = []; const dupEntKeys = new Set(); Object.values(sigG).filter(g=>g.length>1).forEach(g=>g.forEach(es=>dupEntKeys.add(String(es[0].date)+'|'+String(es[0].no))));
     Object.values(sigG).filter(g => g.length > 1).forEach(g => {
+      if (g.every(isChargeEnt)) { // z63: recurring bank charges are legitimate
+        if (g.every(chargeMatched)) return; // matched to statement = correct, not duplicate
+        if (new Set(g.map(normDesc)).size > 1) return; // same date+amount but different description: not duplicate evidence
+      }
       const amt = g[0].reduce((t, l) => t + (l.dr || 0), 0), srcs = [...new Set(g.flatMap(es => es.map(l => l.src)).filter(Boolean))];
       const sameSrc = srcs.length === 1 && g.every(es => es.some(l => l.src === srcs[0]));
       if (!sameSrc && amt < 1000) { dupSmall.push({ g, amt }); return; }
@@ -899,5 +998,5 @@
     });
     document.querySelectorAll('.audit-man-del').forEach(b => b.onclick = () => { saveManual(manual().filter(n => n.id !== b.dataset.id)); window.__render(); });
   };
-  window.__AUDIT = { notes: () => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditNotes(D) : []; }, summary, examples: EXAMPLES, manual, addManual, html: t => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditReport(D, t || '') : ''; } };
+  window.__AUDIT = { bankRecon: () => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? bankRecon(D) : { found: false }; }, notes: () => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditNotes(D) : []; }, summary, examples: EXAMPLES, manual, addManual, html: t => { const D = window.__EXPDATA && window.__EXPDATA(); return D ? auditReport(D, t || '') : ''; } };
 })();
