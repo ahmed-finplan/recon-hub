@@ -67,7 +67,7 @@
       const rows = disp(e), pages = Math.max(1, Math.ceil(rows.length / e.pageSize));
       e.page = Math.min(Math.max(0, e.page), pages - 1);
       const slice = e.all ? rows : rows.slice(e.page * e.pageSize, (e.page + 1) * e.pageSize);
-      const tb = table.querySelector('tbody'); if (tb) tb.innerHTML = tbl.rowsHtml(e.headers, slice, e.ctx);
+      const tb = table.querySelector('tbody'); if (tb) tb.innerHTML = tbl.rowsHtml(e.headers, slice, e.filter ? Object.assign({}, e.ctx, { rowCls: r => ((e.ctx.rowCls ? e.ctx.rowCls(r) : '') + ' rh-hit').trim() }) : e.ctx);
       const bar = document.querySelector('[data-rh-pager="' + table.dataset.rhTbl + '"]');
       if (bar) {
         const info = bar.querySelector('[data-rh-pginfo]');

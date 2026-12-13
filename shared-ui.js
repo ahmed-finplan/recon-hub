@@ -184,7 +184,7 @@
   function applyView(t, st) {
     const rows = st.rows, q = st.q;
     let matched = 0; const matchIdx = [];
-    for (let i = 0; i < rows.length; i++) { const ok = !q || st.texts[i].includes(q); if (ok) { matched++; matchIdx.push(i); } if (ok) delete rows[i].dataset.rhsearch; else rows[i].dataset.rhsearch = '1'; }
+    for (let i = 0; i < rows.length; i++) { const ok = !q || st.texts[i].includes(q); if (ok) { matched++; matchIdx.push(i); } if (ok) delete rows[i].dataset.rhsearch; else rows[i].dataset.rhsearch = '1'; rows[i].classList.toggle('rh-hit', !!q && ok); }
     const pages = Math.max(1, Math.ceil(matched / PAGE));
     st.page = Math.min(Math.max(0, st.page), pages - 1);
     const inPage = new Set(st.all ? matchIdx : matchIdx.slice(st.page * PAGE, (st.page + 1) * PAGE));

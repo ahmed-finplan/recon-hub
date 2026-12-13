@@ -177,3 +177,5 @@ table.audit-tbl thead th:first-child{background:#14285a;z-index:3}
 @media print{table.audit-tbl{min-width:0}table.audit-tbl th:first-child,table.audit-tbl td:first-child{position:static;box-shadow:none}}
 
 .page-title{font-size:20px;font-weight:800;color:#fff;margin:4px 0 2px}.page-title:empty{display:none}
+
+tr.rh-hit td{background:#dbeafe!important;font-weight:700}tr.rh-hit{box-shadow:inset 5px 0 #1d4ed8}.lg.rhHit{color:#1d4ed8}tr.stZero td{opacity:.55}.noteB{display:inline-block;padding:1px 7px;border-radius:9px;font-size:12px;font-weight:700}.noteR{background:#fee2e2;color:#991b1b}.noteO{background:#fef3c7;color:#92400e}.noteZ{background:#eceff1;color:#607d8b}.supLink{cursor:pointer;color:#1d4ed8;text-decoration:underline}
