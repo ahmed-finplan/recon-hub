@@ -24,6 +24,10 @@
     ['إقفال / افتتاحي مكرر', 'قيد إقفال ورصيد افتتاحي بنفس المبلغ في اليوم اللي بعده.', 'تأكد إن الافتتاحي مش مكرر فوق الإقفال؛ الحركة الحقيقية لازم تنفصل عن الترحيل.'],
     ['عميل مكرر', 'نفس العميل متكون مرتين بأكواد مختلفة تحت نفس الأب، فالرصيد متقسم بينهم.', 'افتح «فين بالظبط» في الملحوظة الحقيقية، شوف قيود كل كود، وادمج المكرر في الأصلي واقفله.'],
     ['دليل الحسابات', 'حساب عميل محطوط تحت مجموعة الموردين، أو نفس الكود مستخدم باسمين مختلفين.', 'انقل الحساب للمجموعة الصحيحة، واعمل قيد تصحيح بالرصيد لو الحساب عليه حركة.'],
+    ['مصروف مستحق قديم / استحقاق مفقود', 'مستحق عدى عليه شهور بدون سداد أو عكس، أو إيجار شهري ناقص شهر في النص.', 'سدد أو اعكس المستحق لو لم يعد التزامًا، وسجل استحقاق الشهر الناقص بقيد تقديري.'],
+    ['مصروف مقدم لم يُحمّل', 'تأمين أو إيجار مقدم رصيده ثابت شهور بدون تحميل على المصروف.', 'حمّل الجزء المنقضي من المدة على المصروف، والمنتهي كله يتحمل مرة واحدة.'],
+    ['بطاقة ائتمان / قروض وتسهيلات', 'كارت بدون سداد ومطابقة، أو قرض شغال بدون قيد فوائد/تكلفة تمويل.', 'طابق كشف البنك، سجل الفوائد والرسوم، ثم السداد.'],
+    ['دفعة مكررة محتملة / قيود عطلات', 'دفعتان لنفس المورد بنفس المبلغ في أيام متقاربة، أو قيد كبير بتاريخ جمعة.', 'طابق كشف البنك والمورد واسترد المكرر، وراجع عينة من مستندات قيود العطلات.'],
     ['رصيد سالب / مبلغ صغير', 'بنك رصيده عكس طبيعته، أو سطور بمبالغ أصغر من دقة العرض.', 'راجع إشارة الرصيد والقيود العكسية، والمبالغ الصغيرة راجع مصدرها وتقريبها.']
   ];
   const MKEY = 'rh_audit_manual_v1'; const coKey = b => { const id = (window.__RHCO && window.__RHCO.active() && window.__RHCO.active().id) || ''; return id ? b + ':' + id : b; };
@@ -58,6 +62,7 @@
     if (/جاري\s+(الشريك|الشركاء)|رأس\s*المال|راس\s*المال|أرباح\s+(مبقاة|محتجزة|مرحلة)|احتياطي|capital|retained/i.test(n)) return ['3', 'حقوق ملكية (جاري الشريك ممكن 33/34 أو 1212)', 'عالية'];
     if (/عملاء|عميل|ذمم مدينة|مدينون|receivable|customer/i.test(n) && !/مورد/.test(n)) return ['1', 'أصول — عملاء', 'عالية'];
     if (/مورد|supplier|vendor/i.test(n)) return ['2', 'التزامات — موردون', 'عالية'];
+    if (/قرض|قروض|تسهيلات|بطاقة\s*ائتمان|كارت\s*ائتمان|credit\s*card|loan|facility/i.test(n) && !/مصروف|فوائد|فائدة/.test(n)) return ['2', 'التزامات — قروض/تسهيلات/بطاقة ائتمان (كلمة بنكي لا تجعلها أصلًا)', 'عالية'];
     if (/مصروف|مصاريف|عمولات?|رسوم/.test(n) && /بنكي|بنك|bank/i.test(n)) return ['5', 'مصروفات بنكية (ليست أصلًا رغم كلمة بنك)', 'عالية'];
     if (/رواتب|أجور|اجور|مصروف|مصاريف|إيجار|ايجار/.test(n) && /مستحق|accrued/i.test(n)) return null; // ambiguous: accrued liability (2) or expense (5) by substance, never a high wrong-group flag from the name alone
     if (/مقدم|prepaid/i.test(n)) return ['1', 'أصول — مصروفات مدفوعة مقدمًا', 'عالية'];
@@ -172,6 +177,171 @@
       T('من ' + src + ' ولا حركة لها في القيود المحملة', 'No movement in loaded journal'), T('راجعها: اقفل غير المستخدم أو سيبه لو مخطط له.', 'Close unused accounts or keep if planned.'));
     return { src, count: list.length };
   }
+  // ---- chartered-accountant level review rules (z59) ----
+  // Per-account ageing with evidence entries, age in days, severity and a proposed
+  // adjusting entry. Thresholds are deliberately conservative: legitimate prepaid
+  // within its period, supplier/customer within terms, contra-asset depreciation
+  // and same-name-different-parent accounts are never flagged here.
+  function auditPro(D, push, entryRef) {
+    const L = (D && D.L) || [], ALL = [...((D && D.opnAll) || []), ...L].filter(l => l.date);
+    if (!ALL.length) return;
+    const asOf = (D && D.to) || ALL.map(l => l.date).sort().slice(-1)[0];
+    const day = s => { const t = Date.parse(String(s || '').slice(0, 10) + 'T00:00:00Z'); return isNaN(t) ? null : t / 86400000; };
+    const age = s => { const a = day(s), b = day(asOf); return (a == null || b == null) ? null : Math.round(b - a); };
+    const accts = {};
+    ALL.forEach(l => { const k = String(l.code || '') + ' - ' + (l.acct || ''); const o = accts[k] = accts[k] || { k, code: String(l.code || ''), acct: l.acct || '', bal: 0, lines: [] }; o.bal += net(l); o.lines.push(l); });
+    Object.values(accts).forEach(o => o.lines.sort((a, b) => String(a.date).localeCompare(String(b.date))));
+    const refs = (o, n) => o.lines.slice(-(n || 8)).map(entryRef);
+    const lastMove = o => o.lines.length ? o.lines[o.lines.length - 1].date : '';
+    const lastSide = (o, side) => { const x = o.lines.filter(l => (side === 'dr' ? l.dr : l.cr) > 0.005); return x.length ? x[x.length - 1].date : ''; };
+    // FIFO open items: oldest unmatched amount on the balance side
+    function fifo(o, side) { // side 'cr': credits opened, debits settle; 'dr': reverse
+      let settle = o.lines.reduce((t, l) => t + ((side === 'cr' ? l.dr : l.cr) || 0), 0); const open = [];
+      o.lines.forEach(l => { let a = (side === 'cr' ? l.cr : l.dr) || 0; if (a <= 0.005) return; const t = Math.min(a, settle); a -= t; settle -= t; if (a > 0.005) open.push({ d: l.date, a: r2(a), l }); });
+      return { open, excess: r2(settle) };
+    }
+    const sevAge = (a, med, high) => a >= high ? 'high' : a >= med ? 'med' : null;
+    const ageTxt = (from, a) => T('العمر ' + a + ' يوم (من ' + from + ' إلى نهاية الفترة ' + asOf + ')', 'Age ' + a + ' days (from ' + from + ' to period end ' + asOf + ')');
+    const isSup = o => /^2211/.test(o.code) || (/مورد|supplier|vendor/i.test(o.acct) && !/مصروف/.test(o.acct));
+    const isCli = o => /^12041/.test(o.code) || (/عملاء|عميل|customer|receivable/i.test(o.acct) && !/مورد/.test(o.acct));
+    const isPrepaid = o => /مقدم|prepaid|مدفوع\s*مقدما/i.test(o.acct) && !/مورد|عميل/.test(o.acct);
+    const isAccrued = o => (/مستحق|accrued/i.test(o.acct) && /^2/.test(o.code) && !/ضريب|vat/i.test(o.acct));
+    const isCustody = o => /عهدة|عهد(?![\u0600-\u06FF])|custody/i.test(o.acct);
+    const isAdvance = o => /سلف|مقدمات\s*(موظفين|عاملين)|دفعات\s*مقدمة\s*(للموردين|موردين)|employee advance/i.test(o.acct);
+    const isVat = o => /ضريب|vat/i.test(o.acct);
+    const isCard = o => /بطاقة\s*ائتمان|كارت\s*ائتمان|credit\s*card/i.test(o.acct);
+    const isLoan = o => /قرض|قروض|تسهيلات|تمويل|مرابحة|loan|facility/i.test(o.acct) && /^2/.test(o.code);
+    const isInv = o => /مخزون|inventory/i.test(o.acct);
+    const isCash = o => /صندوق|خزينة|نقدية|cash/i.test(o.acct) && !/بنك/.test(o.acct);
+    const isAccDep = o => /مجمع\s*إهلاك|إهلاك\s*متراكم|accumulated\s*depre/i.test(o.acct);
+    const isFixed = o => /أصول ثابتة|معدات|أثاث|سيارات|آلات|مباني|أراضي|fixed asset|equipment/i.test(o.acct) && !/مصروف|إهلاك|صيانة|إيجار/.test(o.acct) && /^1/.test(o.code);
+
+    Object.values(accts).forEach(o => {
+      const bal = r2(o.bal), lm = lastMove(o), lmAge = age(lm);
+      // 1) accrued expenses aged / untreated
+      if (isAccrued(o) && bal < -0.005) { const f = fifo(o, 'cr'), old = f.open[0], a = old ? age(old.d) : lmAge;
+        const sev = a != null ? sevAge(a, 61, 181) : null;
+        if (sev) push('مصروف مستحق قديم', sev, T('مصروف مستحق لم يُعالج من فترة طويلة', 'Accrued expense untreated for a long period'), o.k, -bal,
+          ageTxt(old ? old.d : lm, a) + T('، رصيد مستحق ', ', accrued balance ') + fmt(-bal) + T(' بدون سداد/عكس يغطيه. المستحق اللي عدى عليه أكتر من شهرين بدون معالجة غالبًا اتسدد من حساب تاني أو لم يعد التزامًا، فبيضخم الالتزامات والمصروفات.', ' with no covering payment/reversal.'),
+          T('راجع المستند: لو اتسدد اعكس القيد (من ح/ ' + o.acct + ' ' + fmt(-bal) + ' إلى ح/ البنك/المصروف)، ولو لم يعد التزامًا اعكسه على المصروف (من ح/ ' + o.acct + ' إلى ح/ المصروف الأصلي)، ولو لسه مستحق وثّق تاريخ السداد المتوقع.', 'Pay, reverse against the original expense, or document expected payment date.'), refs(o)); }
+      // 2) prepaid not amortised / expired
+      if (isPrepaid(o) && bal > 0.005) { const lastCr = lastSide(o, 'cr'), ref = lastCr || o.lines[0].date, a = age(ref);
+        const sev = a != null ? sevAge(a, 61, 366) : null;
+        if (sev && (a >= 366 || !lastCr || age(lastCr) >= 61)) push('مصروف مقدم لم يُحمّل', a >= 366 ? 'high' : 'med',
+          T(a >= 366 ? 'مصروف مقدم منتهي وما زال في الدفاتر' : 'مصروف مقدم لم يُحمّل على الفترة', 'Prepaid expense not amortised / expired'), o.k, bal,
+          ageTxt(ref, a) + T('، رصيد مقدم ', ', prepaid balance ') + fmt(bal) + (lastCr ? T(' وآخر تحميل بتاريخ ' + lastCr, ', last amortisation ' + lastCr) : T(' ولم يُحمّل أي جزء منه على المصروف', ' with no amortisation recorded')) + T('. المقدم اللي ما بيتحركش بيخفي مصروف الفترة ويضخم الأصول.', '.'),
+          T('حمّل الجزء المستهلك: من ح/ المصروف (إيجار/تأمين/اشتراك) إلى ح/ ' + o.acct + ' بقيمة الجزء المنقضي من المدة، ولو انتهت المدة كلها حمّل الرصيد كله ' + fmt(bal) + '.', 'Amortise the expired portion: Dr expense / Cr prepaid.'), refs(o)); }
+      // 3) supplier aged beyond terms + old debit supplier
+      if (isSup(o)) { const f = fifo(o, 'cr'), old = f.open[0];
+        if (bal < -0.005 && old) { const a = age(old.d), sev = a != null ? sevAge(a, 91, 181) : null;
+          if (sev) push('مورد متأخر', sev, T('مورد عدى عليه أكثر من 90 يوم بدون سداد', 'Supplier unpaid beyond 90 days'), o.k, f.open.reduce((t, x) => t + x.a, 0),
+            ageTxt(old.d, a) + T('، أقدم مبلغ مفتوح ', ', oldest open amount ') + fmt(old.a) + T(' من قيد ', ' from entry ') + (old.l.no || '') + T('، وإجمالي المستحق ', ', total payable ') + fmt(-bal) + T('. التأخير الطويل خطر على التوريد وممكن يكون فاتورة مكررة أو نزاع غير موثق.', '.'),
+            T('طابق كشف حساب المورد، وجدول السداد أو وثّق النزاع؛ لو الفاتورة مكررة اعكسها (من ح/ المورد إلى ح/ المصروف/المخزون).', 'Reconcile supplier statement; schedule payment or document dispute.'), f.open.slice(0, 8).map(x => entryRef(x.l))); }
+        if (bal > 0.005) { const fd = fifo(o, 'dr'), od = fd.open[0], a = od ? age(od.d) : null, sev = a != null ? sevAge(a, 91, 181) : null;
+          if (sev) push('مورد مدين قديم', sev, T('دفعة مقدمة لمورد لم تُقفل بفاتورة', 'Supplier advance not cleared by invoice'), o.k, bal,
+            ageTxt(od.d, a) + T('، رصيد مدين ', ', debit balance ') + fmt(bal) + T(' يعني دفعنا قبل الاستلام ولسه مفيش فاتورة تقفله. ممكن بضاعة لم تصل أو دفعة مكررة.', ' paid before delivery with no invoice to clear it.'),
+            T('اطلب الفاتورة/إثبات الاستلام واقفلها (من ح/ مخزون/مصروف إلى ح/ المورد)، أو استرد الدفعة لو لم يتم التوريد.', 'Obtain invoice/goods receipt or recover the advance.'), fd.open.slice(0, 8).map(x => entryRef(x.l))); } }
+      // 4) customer receivables aged
+      if (isCli(o) && bal > 0.005) { const f = fifo(o, 'dr'), old = f.open[0], a = old ? age(old.d) : null, sev = a != null ? sevAge(a, 91, 181) : null;
+        if (sev) push('عميل متأخر', sev, T('عميل متأخر أكثر من 90 يوم', 'Customer overdue beyond 90 days'), o.k, f.open.reduce((t, x) => t + x.a, 0),
+          ageTxt(old.d, a) + T('، أقدم مبلغ مفتوح ', ', oldest open amount ') + fmt(old.a) + T(' من قيد ', ' from entry ') + (old.l.no || '') + T('، وإجمالي المستحق على العميل ', ', total receivable ') + fmt(bal) + T('. التأخير الطويل يستدعي مخصص ديون مشكوك فيها.', '.'),
+          T('تابع التحصيل وطابق كشف العميل، واعمل مخصص عند الحاجة: من ح/ مصروف ديون مشكوك فيها إلى ح/ مخصص ديون مشكوك فيها.', 'Chase collection; provide for doubtful debts if needed.'), f.open.slice(0, 8).map(x => entryRef(x.l))); }
+      // 5) stale custody / advances
+      if ((isCustody(o) || isAdvance(o)) && bal > 0.005) { const lastCr = lastSide(o, 'cr'), ref = lastCr || o.lines[0].date, a = age(ref), sev = a != null ? sevAge(a, 61, 181) : null;
+        if (sev) push(isCustody(o) ? 'عهدة' : 'سلف ومقدمات قديمة', sev, T(isCustody(o) ? 'عهدة بدون تسوية من فترة طويلة' : 'سلفة/مقدمة قديمة بدون تسوية', 'Stale custody/advance'), o.k, bal,
+          ageTxt(ref, a) + T('، رصيد ', ', balance ') + fmt(bal) + (lastCr ? T(' وآخر تسوية ' + lastCr, ', last settlement ' + lastCr) : T(' ولا توجد أي تسوية مسجلة', ' with no settlement recorded')) + '.',
+          T('اطلب كشف التسوية والمستندات، وسوِّها: من ح/ المصروف/البنك إلى ح/ ' + o.acct + '، أو خصمها من الراتب/المستحقات لو لم تُسوَّ.', 'Request settlement statement and clear it.'), refs(o)); }
+      // 6) VAT unsettled old
+      if (isVat(o) && Math.abs(bal) > 0.005 && /مستحق|مستردة|payable|receivable/i.test(o.acct)) { const a = lmAge, sev = a != null ? sevAge(a, 101, 181) : null;
+        if (sev) push('ضريبة قيمة مضافة', sev, T(bal < 0 ? 'ضريبة مستحقة قديمة لم تُسدد' : 'ضريبة مستردة قديمة لم تُسوَّ', 'Old unsettled VAT balance'), o.k, bal,
+          ageTxt(lm, a) + T('، رصيد ', ', balance ') + fmt(Math.abs(bal)) + T(' وآخر حركة ' + lm + '. ربع ضريبي كامل عدى بدون تسوية/سداد، فالإقرار أو السداد غالبًا ناقص.', ', last movement ' + lm + '.'),
+          T(bal < 0 ? 'راجع إقرار الربع وسدد: من ح/ ضريبة مستحقة إلى ح/ البنك، مع غرامات التأخير إن وجدت.' : 'طابق الإقرارات واطلب الاسترداد أو رحّله للربع التالي بقيد تسوية موثق.', 'Reconcile VAT returns and settle.'), refs(o)); }
+      // 7) credit card / facility unreconciled
+      if (isCard(o) && bal < -0.005) { const lastDr = lastSide(o, 'dr'), ref = lastDr || o.lines[0].date, a = age(ref), sev = a != null ? sevAge(a, 46, 91) : null;
+        if (sev) push('بطاقة ائتمان / تسهيلات', sev, T('بطاقة ائتمان بدون سداد/مطابقة', 'Credit card unpaid/unreconciled'), o.k, -bal,
+          ageTxt(ref, a) + T('، رصيد مستحق ', ', balance due ') + fmt(-bal) + T(' وآخر سداد ' + (lastDr || 'لا يوجد') + '. الكارت لازم يتطابق مع كشف البنك شهريًا وإلا الفوائد والرسوم بتضيع.', ', last payment ' + (lastDr || 'none') + '.'),
+          T('طابق كشف البنك، وسجل الفوائد/الرسوم (من ح/ مصاريف بنكية إلى ح/ البطاقة) ثم السداد (من ح/ البطاقة إلى ح/ البنك).', 'Reconcile card statement; record charges then payment.'), refs(o)); }
+      // 8) inventory stale (negative handled by balance rule)
+      if (isInv(o) && bal > 0.005 && lmAge != null && lmAge >= 181)
+        push('مخزون راكد', lmAge >= 366 ? 'high' : 'med', T('مخزون بدون حركة من فترة طويلة', 'Inventory with no movement for a long period'), o.k, bal,
+          ageTxt(lm, lmAge) + T('، رصيد مخزون ', ', inventory balance ') + fmt(bal) + T(' وآخر حركة ' + lm + '. الركود الطويل يعني بضاعة تالفة/منتهية أو جرد غير محدث، وقيمتها ممكن تكون مبالغ فيها.', ', last movement ' + lm + '.'),
+          T('اعمل جرد فعلي وقارن بالدفاتر، واعمل مخصص هبوط قيمة عند الحاجة: من ح/ مصروف هبوط مخزون إلى ح/ مخصص هبوط مخزون.', 'Physical count; provide for obsolescence if needed.'), refs(o));
+      // 9) dormant large cash
+      if (isCash(o) && bal > 10000 && lmAge != null && lmAge >= 91)
+        push('نقدية راكدة', 'low', T('نقدية كبيرة بدون حركة', 'Large dormant cash balance'), o.k, bal,
+          ageTxt(lm, lmAge) + T('، رصيد نقدية ', ', cash balance ') + fmt(bal) + T(' وآخر حركة ' + lm + '. نقدية كبيرة راكدة خطر رقابي وممكن تكون غير موجودة فعليًا.', ', last movement ' + lm + '.'),
+          T('اعمل جرد مفاجئ للخزينة وطابق بالدفاتر، وحوّل الفائض للبنك.', 'Surprise cash count; bank the surplus.'), refs(o));
+      // 10) partner current old debit (age detail beyond generic note)
+      if (/جاري\s*(الشريك|الشركاء)/.test(o.acct) && bal > 1000 && lmAge != null && lmAge >= 181)
+        push('جاري شريك', 'high', T('جاري شريك مدين قديم بدون حركة', 'Old partner debit with no movement'), o.k, bal,
+          ageTxt(lm, lmAge) + T('، الشريك مدين بـ', ', partner owes ') + fmt(bal) + T(' وآخر حركة ' + lm + '. سحوبات قديمة بدون سداد بتأكل رأس المال.', ', last movement ' + lm + '.'),
+          T('اتفق على سداد مجدول أو إعادة تصنيف موثقة كقرض/توزيعات، ووثّق قرار الشركاء.', 'Agree scheduled repayment or documented reclassification.'), refs(o));
+    });
+    // 11) missing recurring accrual (rent/salaries/utilities pattern with a gap month)
+    const recurRe = /إيجار|رواتب|أجور|كهرباء|مياه|اتصالات|هاتف|إنترنت|انترنت|تأمين|rent|salaries|wages|electric|water|telecom|insurance/i;
+    const monthAdd = (m, n) => { const y = +m.slice(0, 4), mo = +m.slice(5, 7) - 1 + n; return (y + Math.floor(mo / 12)) + '-' + String((mo % 12) + 1).padStart(2, '0'); };
+    Object.values(accts).filter(o => /^[56]/.test(o.code) && recurRe.test(o.acct) && !/مستحق|مقدم/.test(o.acct)).forEach(o => {
+      const byM = {}; o.lines.forEach(l => { const m = String(l.date).slice(0, 7); byM[m] = (byM[m] || 0) + net(l); });
+      const months = Object.keys(byM).filter(m => byM[m] > 0.005).sort(); if (months.length < 3) return;
+      const vals = months.map(m => byM[m]).sort((a, b) => a - b), med = vals[Math.floor(vals.length / 2)];
+      const gaps = []; for (let m = months[0]; m <= months[months.length - 1]; m = monthAdd(m, 1)) if (!byM[m] || byM[m] <= 0.005) gaps.push(m);
+      const asM = String(asOf).slice(0, 7);
+      if (months.length >= 4 && months[months.length - 1] < asM && monthAdd(months[months.length - 1], 1) <= asM) gaps.push(monthAdd(months[months.length - 1], 1) + T(' (أحدث شهر)', ' (latest month)'));
+      if (gaps.length) push('استحقاق مفقود', 'med', T('مصروف متكرر ناقص شهر — استحقاق محتمل غير مسجل', 'Recurring expense missing a month — possible unrecorded accrual'), o.k, med * gaps.length,
+        T('المصروف بيتسجل شهريًا (' + months.length + ' شهر، وسيط الشهر ' + fmt(med) + ') لكن مفيش قيد في: ' + gaps.join('، ') + '. غالبًا المصروف حصل ولم يُستحق، فربح الشهر مبالغ فيه.', 'Monthly expense with gap month(s): ' + gaps.join(', ') + '.'),
+        T('سجل الاستحقاق التقديري: من ح/ ' + o.acct + ' ' + fmt(med) + ' إلى ح/ مصروفات مستحقة ' + fmt(med) + ' لكل شهر ناقص، واعكسه عند السداد الفعلي.', 'Record estimated accrual per missing month.'), refs(o, 6));
+    });
+    // 12) loan/facility interest not recorded
+    const loanBal = Object.values(accts).filter(o => isLoan(o) && o.bal < -0.005);
+    const finCost = L.filter(l => /فوائد|فائدة|تكلفة تمويل|مصاريف تمويل|عمولات تسهيلات|interest|finance cost/i.test(l.acct || '')).reduce((t, l) => t + Math.max(0, net(l)), 0);
+    const spanDays = ALL.length ? age(ALL.map(l => l.date).sort()[0]) : 0;
+    if (loanBal.length && finCost <= 0.005 && spanDays >= 90) loanBal.forEach(o =>
+      push('قروض / تسهيلات', 'med', T('قرض/تسهيلات بدون تكلفة تمويل مسجلة', 'Loan/facility with no finance cost recorded'), o.k, -o.bal,
+        T('رصيد القرض/التسهيلات ', 'Loan balance ') + fmt(-o.bal) + T(' والفترة ', ', period ') + spanDays + T(' يوم بدون أي قيد فوائد/تكلفة تمويل. الفائدة المستحقة غالبًا غير مسجلة فالربح والالتزامات ناقصين.', ' days with no interest entry.'),
+        T('اطلب كشف البنك وسجل الفائدة المستحقة: من ح/ تكلفة تمويل إلى ح/ فوائد مستحقة/القرض، وطابق رصيد القرض مع البنك.', 'Obtain bank statement; accrue interest and reconcile.'), refs(o)));
+    // 13) depreciation: accumulated > cost; expense without accumulated movement (and reverse); gap month
+    const fixCost = Object.values(accts).filter(isFixed).reduce((t, o) => t + Math.max(0, o.bal), 0);
+    const accDep = Object.values(accts).filter(isAccDep), accBal = accDep.reduce((t, o) => t + Math.max(0, -o.bal), 0);
+    if (fixCost > 0.005 && accBal > fixCost + 0.01) push('أصل / إهلاك', 'high', T('مجمع الإهلاك أكبر من تكلفة الأصول', 'Accumulated depreciation exceeds asset cost'),
+      accDep.map(o => o.k).join('، '), accBal - fixCost,
+      T('مجمع الإهلاك ', 'Accumulated depreciation ') + fmt(accBal) + T(' أكبر من تكلفة الأصول الثابتة ', ' exceeds fixed asset cost ') + fmt(fixCost) + T(' بفرق ', ' by ') + fmt(accBal - fixCost) + T('. مستحيل محاسبيًا: إهلاك زائد أو أصل مستبعد لم يُستبعد مجمعه.', '.'),
+      T('راجع سجل الأصول: اعكس الإهلاك الزائد (من ح/ مجمع الإهلاك إلى ح/ مصروف الإهلاك) أو استبعد مجمع الأصل المباع.', 'Reverse excess depreciation or derecognise disposed asset.'), accDep.flatMap(o => refs(o, 4)));
+    const depExp = L.filter(l => /مصروف.*إهلاك|إهلاك.*مصروف|depreciation expense/i.test(l.acct || ''));
+    const depExpTot = depExp.reduce((t, l) => t + net(l), 0);
+    const accMove = L.filter(l => isAccDep({ acct: l.acct })).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0);
+    if (depExpTot > 0.005 && Math.abs(accMove) <= 0.005) push('أصل / إهلاك', 'med', T('مصروف إهلاك بدون حركة في مجمع الإهلاك', 'Depreciation expense with no accumulated movement'),
+      depExp[0].code + ' - ' + depExp[0].acct, depExpTot,
+      T('مصروف الإهلاك في الفترة ', 'Depreciation expense ') + fmt(depExpTot) + T(' لكن مجمع الإهلاك لم يتحرك. الطرف الدائن راح فين؟ غالبًا اتسجل على حساب غلط.', ' but accumulated depreciation did not move.'),
+      T('صحح الطرف الدائن: من ح/ مصروف الإهلاك إلى ح/ مجمع الإهلاك، واعكس القيد الغلط.', 'Correct credit side to accumulated depreciation.'), depExp.slice(0, 8).map(entryRef));
+    if (accMove > 0.005 && depExpTot <= 0.005 && fixCost > 0.005) push('أصل / إهلاك', 'low', T('مجمع الإهلاك زاد بدون مصروف إهلاك', 'Accumulated depreciation increased with no expense'),
+      accDep.map(o => o.k).join('، '), accMove,
+      T('مجمع الإهلاك زاد ', 'Accumulated increased ') + fmt(accMove) + T(' في الفترة بدون مصروف إهلاك مقابل. ممكن يكون رصيد افتتاحي/تصحيح مشروع أو مصروف اتسجل في حساب تاني.', ' with no matching expense.'),
+      T('تأكد إنه افتتاحي/تصحيح موثق، وإلا سجل: من ح/ مصروف الإهلاك إلى ح/ مجمع الإهلاك.', 'Verify it is opening/correction, else record expense.'), accDep.flatMap(o => refs(o, 4)));
+    const depMonths = [...new Set(depExp.map(l => String(l.date).slice(0, 7)))].sort();
+    if (depMonths.length >= 3) { const gaps = []; const have = new Set(depMonths);
+      for (let m = depMonths[0]; m <= depMonths[depMonths.length - 1]; m = monthAdd(m, 1)) if (!have.has(m)) gaps.push(m);
+      if (gaps.length) push('أصل / إهلاك', 'med', T('إهلاك ناقص شهر', 'Depreciation missing a month'), depExp[0].code + ' - ' + depExp[0].acct, depExpTot / depMonths.length * gaps.length,
+        T('الإهلاك بيتسجل شهريًا (' + depMonths.length + ' شهر) لكن ناقص: ' + gaps.join('، ') + '. ربح الشهر الناقص مبالغ فيه.', 'Monthly depreciation missing: ' + gaps.join(', ') + '.'),
+        T('سجل إهلاك الشهر الناقص: من ح/ مصروف الإهلاك إلى ح/ مجمع الإهلاك بقيمة الشهر المعتادة.', 'Record missing month depreciation.'), depExp.slice(0, 6).map(entryRef)); }
+    // 14) duplicate payments to same supplier (same amount within 3 days, different entries)
+    const pays = {};
+    L.filter(l => (l.dr || 0) >= 1000 && isSup({ code: String(l.code || ''), acct: l.acct || '' })).forEach(l => { const k = l.code + '|' + Math.round(l.dr * 100); (pays[k] = pays[k] || []).push(l); });
+    Object.values(pays).forEach(g => { g.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      for (let i = 1; i < g.length; i++) { const d1 = day(g[i - 1].date), d2 = day(g[i].date);
+        if (d1 != null && d2 != null && d2 - d1 <= 3 && String(g[i].no) !== String(g[i - 1].no)) {
+          push('دفعة مكررة محتملة', 'med', T('دفعتان لنفس المورد بنفس المبلغ في أيام متقاربة', 'Two payments to same supplier, same amount, days apart'),
+            g[i].code + ' - ' + g[i].acct, g[i].dr,
+            T('دفعة ', 'Payment ') + fmt(g[i].dr) + T(' بتاريخ ' + g[i - 1].date + ' (قيد ' + (g[i - 1].no || '') + ') وتاني بتاريخ ' + g[i].date + ' (قيد ' + (g[i].no || '') + '). ممكن تكون دفعة مكررة بالغلط.', ' repeated within days.'),
+            T('طابق كشف البنك والمورد؛ لو مكررة استردها أو اعكسها (من ح/ المورد إلى ح/ البنك) ووثّق.', 'Reconcile bank/supplier; recover if duplicated.'), [entryRef(g[i - 1]), entryRef(g[i])]); break; } } });
+    // 15) Friday postings (Saudi weekend) — grouped, low, large only
+    const byEnt = {}; L.forEach(l => { const k = l.ek || l.no || ('r' + l.row); (byEnt[k] = byEnt[k] || []).push(l); });
+    const fri = Object.values(byEnt).filter(es => { const d = new Date(String(es[0].date).slice(0, 10) + 'T00:00:00Z'); return !isNaN(d) && d.getUTCDay() === 5 && es.reduce((t, l) => t + (l.dr || 0), 0) >= 10000; });
+    if (fri.length) push('قيود عطلات', 'low', T('قيود كبيرة بتاريخ يوم جمعة: ' + fri.length + ' قيد', 'Large Friday-dated entries'),
+      fri.slice(0, 5).map(es => T('قيد ', 'Entry ') + (es[0].no || '') + ' | ' + es[0].date).join('، ') + (fri.length > 5 ? ' +' + (fri.length - 5) : ''),
+      fri.reduce((t, es) => t + es.reduce((a, l) => a + (l.dr || 0), 0), 0),
+      T('قيود بمبالغ كبيرة مؤرخة بيوم الجمعة (عطلة). ممكن تكون ترحيل متأخر مشروع، لكن التاريخ غير المعتاد يستحق عينة مراجعة.', 'Large entries dated Friday (weekend).'),
+      T('راجع عينة من المستندات وتأكد إن تاريخ القيد هو تاريخ العملية فعلًا.', 'Sample-check source documents and dates.'), fri.slice(0, 10).map(es => entryRef(es[0])));
+  }
   function auditNotes(D) {
     const L = (D && D.L) || [], out = [];
     const entryRef = l => ({ no: String(l.no || ('سطر ' + l.row)), date: l.date || '', year: String(l.date || '').slice(0, 4), key: l.reportKey || l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('سطر ' + l.row))) });
@@ -221,7 +391,7 @@
     Object.keys(uncl).forEach(k => push('حساب غير مصنف', 'med', T('حساب غير مصنف من الكود', 'Unclassified account code'), k, uncl[k],
       T('الكود لا يبدأ بـ1-6', 'Code does not start 1-6'), T('صحح كود الحساب في الدليل.', 'Fix account code in chart.')));
     // depreciation / asset findings from exp-ui engine
-    try { (window.__DEPCHK(D).items || []).forEach(x => push('أصل / إهلاك', x.lvl === 'bad' ? 'high' : 'med', x.t, x.d, x.a, x.n, T('راجع الأصل وقيد الإهلاك المقترح في قسم الإهلاك.', 'Review asset and proposed depreciation entry.'))); } catch (e) { }
+    try { (window.__DEPCHK(D).items || []).filter(x => !/أكبر من تكلفة|exceeds asset cost/.test(x.t || '')).forEach(x => push('أصل / إهلاك', x.lvl === 'bad' ? 'high' : 'med', x.t, x.d, x.a, x.n, T('راجع الأصل وقيد الإهلاك المقترح في قسم الإهلاك.', 'Review asset and proposed depreciation entry.'))); } catch (e) { }
     // partner debit balances + unclassified جاري (whole word only; التجارية never matches)
     Object.values(D.partners || {}).forEach(p => { if (p.close < -1000) push('جاري شريك', 'med', T('جاري شريك رصيده مدين', 'Partner current account debit balance'),
       p.code + ' - ' + p.name, p.close, T('الشريك مدين للشركة بـ' + fmt(-p.close) + ' (رأس مال غير مسدد أو سحوبات فوق إيداعاته)', 'Partner owes the company'),
@@ -229,20 +399,7 @@
     const jari = {}; L.forEach(l => { if (/(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])/.test(l.acct || '') && !/شريك|شركاء/.test(l.acct || '') && !/^(2211|12041|1204|221)/.test(String(l.code || ''))) jari[l.code + ' - ' + l.acct] = 1; });
     Object.keys(jari).forEach(k => push('جاري شريك', 'low', T('حساب فيه «جاري» ولم يُصنف شريكًا', 'Jari account not classified as partner'), k, 0,
       T('كلمة جاري كاملة بدون شريك', 'Whole word jari without partner'), T('راجع دليل الحسابات: هل هو جاري شريك فعلًا؟', 'Check chart of accounts.')));
-    // custody / prepaid / accrued / overdue from follow-up engine
-    try { const F = window.__FU && window.__FU.data(); if (F) {
-      const fuG = {}; (F.rows || []).filter(x => x.bad).forEach(x => (fuG[x.type] = fuG[x.type] || []).push(x));
-      Object.keys(fuG).forEach(t => { const g = fuG[t].slice().sort((a, b) => Math.abs(b.bal) - Math.abs(a.bal));
-        push(t, 'med', t + ': ' + g.length + T(' حساب يحتاج متابعة', ' accounts to follow up'),
-          g.slice(0, 5).map(x => x.acct + ' (' + fmt(Math.abs(x.bal)) + ')').join('، ') + (g.length > 5 ? ' +' + (g.length - 5) : ''),
-          g.reduce((a, x) => a + Math.abs(x.bal), 0), g[0].nt, T('سوِّ العهدة / حمّل المقدم / راجع المستحق، الأكبر أولًا.', 'Settle largest first.')); });
-      [['مورد متأخر', F.sup, T('جدول السداد أو اتفق مع المورد، الأكبر أولًا.', 'Schedule payment, largest first.')],
-       ['عميل متأخر', F.cli, T('تابع التحصيل وراجع المخصص، الأكبر أولًا.', 'Chase collection, largest first.')]].forEach(([t, arr, act]) => {
-        const g = (arr || []).filter(x => x.odA > 0.005).sort((a, b) => b.odA - a.odA); if (!g.length) return;
-        push(t, 'med', t + ': ' + g.length + T(' حساب', ' accounts'),
-          g.slice(0, 5).map(x => x.k + ' (' + fmt(x.odA) + ')').join('، ') + (g.length > 5 ? ' +' + (g.length - 5) : ''),
-          g.reduce((a, x) => a + x.odA, 0), g[0].nt, act); });
-    } } catch (e) { }
+    try { auditPro(D, push, entryRef); } catch (e) { }
     // VAT ratio per entry (Saudi 15%; inclusive-price ratio 15/115 also accepted)
     const vatBad = [];
     Object.values(byEnt).forEach(es => {
