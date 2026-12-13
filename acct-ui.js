@@ -40,6 +40,15 @@
   }
   const KB = ['مدين (SAR)', 'دائن (SAR)'];
   function build() {
+    // Self-heal stale persisted state (pre-z57 saves / mixed cached modules):
+    // re-detect every pull file from filename+headers, ignoring saved kind.
+    try { const V = '20261213z57'; window.__RH_VER = V;
+      ST.files.forEach(f => { const d = A.detect(f.aoa, f.name);
+        if (d) f.kind = d;
+        else if (/(?:^|[-_])(?:isr|bsr|tax)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(f.name || '')) f.kind = '';
+        else if (/^(?:daftra|odoo|qoyod|zoho|wafeq|crm|generic)-/i.test(f.name || '') && ['tb','tbg','coa'].includes(f.kind)) f.kind = d || ''; });
+      if (localStorage.getItem('rh_state_v') !== V) { localStorage.setItem('rh_state_v', V); if (A.__clearCache) A.__clearCache(); }
+    } catch (e) { }
     A.BAD.n = 0; A.BAD.ex = []; Core.toNum.AMB.n = 0; Core.toNum.AMB.ex = [];
     const by = k => ST.files.filter(f => f.kind === k); const B = { pipes: [], err: [] };
     const run = (label, fn) => { try { return fn(); } catch (e) { B.err.push(label + ': ' + e.message); return null; } };

@@ -62,6 +62,7 @@
     // report and chart setup picked the 10-account ISR instead of the full TB (live trial).
     if (/(?:^|[-_])(?:isr|bsr)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(String(fname || ''))) return null;
     if (/القسم/.test(h0) && /القيمة/.test(h0) && /المستوى/.test(h0)) return null; // report-subset shape whatever the file name
+    if (/trial[-_ ]balance|ميزان[-_ ]مراجعة/i.test(String(fname || ''))) return 'tbg'; // pull TB headers carry من تاريخ/إلى تاريخ + مدين/دائن: the journal guard below misread them as journal lines, so classified reports said «load files first» with 19 files loaded (live z56)
     if (/كود الحساب/.test(h0) && /مستوى|مستوي/.test(h0)) return 'coa';
     if (/(^|\|)(code|account code)(\||$)/i.test(h0) && /account name/i.test(h0) && /(^|\|)(type|account_type)(\||$)/i.test(h0)) return 'coa'; // Odoo chart export: Code | Account Name | Type
     if (/الأرصدة/.test(h0) && /الكود/.test(h0)) return 'tb';
@@ -71,7 +72,7 @@
     if (/نوع العميل|تفاصيل العميل/.test(h0)) return 'clients';
     if (/الرقم الضريبي/.test(h0) && /تعريف التسجيل/.test(h0)) return 'suppliers';
     if (/الأرصدة|مدين \(SAR\)/.test(flat) && /الكود/.test(flat)) return 'tb';
-    if (/مدين|debit/i.test(h0) && /دائن|credit/i.test(h0) && (/تاريخ|date/i.test(h0) || /رقم القيد|بيان القيد|journal|move|entry|partner|label|matching|البيان|العميل\/المورد/i.test(h0))) return null; // journal LINES (Odoo Journal Item: Date|Number|Account|Partner|Label|Debit|Credit) are never a chart/trial balance
+    if (/مدين|debit/i.test(h0) && /دائن|credit/i.test(h0) && ((/(^|\|)(التاريخ|date)(\||$)/i.test(h0)) || /رقم القيد|بيان القيد|journal|move|entry|partner|label|matching|البيان|العميل\/المورد/i.test(h0))) return null; // journal LINES (Odoo Journal Item: Date|Number|Account|Partner|Label|Debit|Credit) are never a chart/trial balance
     if (genericTB(aoa)) return 'tbg';
     return null;
   }
@@ -855,7 +856,7 @@
         // purchase, cash, customer or supplier counterpart: by substance this nets the
         // period's output against input. Reading the receivable debits as carried input and
         // only Operations as settled showed payable 4,350 instead of net receivable 750.
-        const netting = !blockKind && L.length >= 2 && L.every(l => isVat(l) || isSettleAcct(l)) && (outDr > 0.005 || inCr > 0.005) && (genL.length > 0 || stL.length > 0 || descSettle || (outDr > 0.005 && inCr > 0.005)) && e.revDr < 0.005 && e.revCr < 0.005 && e.purchDr < 0.005 && e.purchCr < 0.005;
+        const netting = !blockKind && L.length >= 2 && L.every(l => isVat(l) || isSettleAcct(l)) && (outDr > 0.005 || inCr > 0.005) && (genL.length > 0 || stL.length > 0 || descSettle || (outDr > 0.005 && inCr > 0.005) || (inDr > 0.005 && inCr > 0.005) || (outDr > 0.005 && stCr > 0.005)) // Dr VAT-receivable/Cr VAT-input per center has no narration live: all-VAT balanced reclass is settlement netting by substance && e.revDr < 0.005 && e.revCr < 0.005 && e.purchDr < 0.005 && e.purchCr < 0.005;
         if (netting) { e.retSales = false; e.retPurch = false; }
         const clearing = netting || (!blockKind && !e.retSales && !e.retPurch && outDr > 0.005 && inCr > 0.005 && e.revDr < 0.005 && e.purchCr < 0.005);
         const cashPartnerCr = sum(L.filter(l => (isCashL(l) || /جاري|شريك|partner/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.cr);

@@ -254,7 +254,14 @@
     } else {
       h += '<label>' + (ST.prog === 'odoo' ? T('رابط Odoo (رابط الدخول)', 'Odoo URL (login link)') : T('عنوان الـ API الأساسي (Base URL)', 'API base URL')) + '<input id="cbase" value="' + esc(ST.base || P0.base || '') + '" dir="ltr" autocomplete="off" placeholder="' + (ST.prog === 'odoo' ? 'https://mycompany.odoo.com' : 'https://...') + '"></label>';
       if (ST.prog === 'odoo') h += '<div class="hint">' + T('رابط Odoo + قاعدة البيانات (تُستنتج من رابط .odoo.com لو فاضية) + اسم الدخول + API key من داخل Odoo (صورتك ← تفضيلاتي ← أمان الحساب ← مفتاح API جديد)، في متصفحك بس ومش في الشات. سحب قراءة فقط للقيود والفواتير ودليل الحسابات. Odoo Online لازم خطة Custom للـ API الخارجي، واختبار الاتصال هيقولك لو الخطة ما تسمحش.', 'Odoo URL + database (derived from an .odoo.com URL if empty) + login + API key created inside Odoo (avatar, My Profile, Account Security, New API Key), in your browser only, never in chat. Read-only pull of journals, invoices and chart of accounts. Odoo Online needs the Custom plan for the external API; the connection test will say so if the plan blocks it.') + '</div><label>' + T('اسم الدخول (Odoo login)', 'Login (Odoo login)') + '<input id="cuser" value="' + esc(ST.user) + '" dir="ltr" autocomplete="off"></label><label>' + T('قاعدة البيانات (Database)', 'Database') + '<input id="corg" value="' + esc(ST.org) + '" dir="ltr" autocomplete="off"></label><label>' + T('رابط وسيط Odoo (حل CORS، اختياري)', 'Odoo proxy URL (CORS fix, optional)') + '<input id="cproxy" value="' + esc(ST.proxy) + '" dir="ltr" autocomplete="off" placeholder="https://recon-odoo-proxy.<you>.workers.dev"></label><div class="hint">' + T('لو المباشر فشل CORS الأداة تستخدم الوسيط تلقائيًا. الوسيط بتاعك أنت (Cloudflare Workers مجاني، كوده في odoo-proxy/cloudflare-worker.js)، قراءة فقط ومش بيخزن المفتاح. ما تحطش بروكسي عام مجهول.', 'If direct fails with CORS the tool uses your proxy automatically. Your own free Cloudflare Worker (code in odoo-proxy/cloudflare-worker.js), read-only, never stores the key. Never use an unknown public proxy.') + '</div>';
-      if (ST.prog === 'zoho') h += '<label>Organization ID<input id="corg" value="' + esc(ST.org) + '" dir="ltr" autocomplete="off"></label><div class="hint">' + T('Zoho يحتاج OAuth: الصق Access Token صالحًا في خانة المفتاح (ينتهي عادة بعد ساعة)، وتأكد أن نطاق zohoapis يطابق مركز بيانات حسابك (السعودية .sa).', 'Zoho needs OAuth: paste a valid access token as the key (usually expires in an hour); the zohoapis domain must match your data centre (Saudi .sa).') + '</div>';
+      if (ST.prog === 'zoho') { const cn = (window.__RHCO && window.__RHCO.conn && window.__RHCO.conn()) || {};
+        if (!ST.org && cn.org) ST.org = cn.org;
+        h += '<label>Organization ID<input id="corg" value="' + esc(ST.org) + '" dir="ltr" autocomplete="off"></label>'
+        + '<label>Zoho Client ID<input id="zcid" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(cn.zClientId || '') + '"></label>'
+        + '<label>Zoho Client Secret<input id="zsec" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(cn.zSecret || '') + '"></label>'
+        + '<label>Zoho grant code<input id="zcode" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(cn.zCode || '') + '"></label>'
+        + '<button class="btn" id="zexchange" type="button">' + T('🔁 تبديل كود Zoho والحصول على Access Token', '🔁 Exchange Zoho code for access token') + '</button>'
+        + '<div class="hint">' + T('من API Console: Self Client + grant code بنطاق ZohoBooks.fullaccess.READ. التبديل بيتم من متصفحك لZoho مباشرة، ولو CORS منع، عبر وسيطك. التوكن يتحفظ مخفيًا مع الشركة عند تفعيل التذكّر، وOrganization ID ما بيتمسحش بعد التحديث.', 'Self Client + grant code (ZohoBooks.fullaccess.READ). Exchange runs browser-to-Zoho, via your proxy if CORS blocks. Token stored masked with the company on Remember; Organization ID survives reload.') + '</div>'; }
       if (ST.prog === 'generic') h += '<label>' + T('اسم هيدر المفتاح', 'Key header name') + '<input id="cheader" value="' + esc(ST.header || 'Authorization') + '" dir="ltr" autocomplete="off"></label><label>' + T('مسارات مخصصة (اختياري: journals=/...,clients=/...)', 'Custom paths (optional: journals=/...,clients=/...)') + '<input id="cpaths" value="' + esc(ST.paths) + '" dir="ltr" autocomplete="off"></label>';
     }
     if (!ST._key) ST._key = rememberedKey();
@@ -281,6 +288,31 @@
     if (g('csub')) g('csub').oninput = e => { ST.sub = e.target.value; }; if (g('chost')) g('chost').onchange = e => { ST.host = e.target.value; };
     [['cbase','base'],['cuser','user'],['corg','org'],['cproxy','proxy'],['cheader','header'],['cpaths','paths']].forEach(x => { const el = g(x[0]); if (el) el.oninput = e => { ST[x[1]] = e.target.value; }; });
     const ct = g('ctest'); if (ct) ct.onclick = testConn;
+    if (g('corg')) g('corg').addEventListener('change', e => { ST.org = e.target.value.trim(); if (ST.prog === 'zoho' && window.__RHCO && window.__RHCO.saveZoho) window.__RHCO.saveZoho({ org: ST.org }); });
+    const zx = g('zexchange'); if (zx) zx.onclick = async () => {
+      const cid = (g('zcid') || {}).value || '', sec = (g('zsec') || {}).value || '', code = (g('zcode') || {}).value || '';
+      const org = ((g('corg') || {}).value || ST.org || '').trim(); ST.org = org;
+      const cn = (window.__RHCO && window.__RHCO.conn && window.__RHCO.conn()) || {};
+      const form = code.trim() ? { grant_type: 'authorization_code', client_id: cid.trim(), client_secret: sec.trim(), code: code.trim() }
+        : cn.zRefresh ? { grant_type: 'refresh_token', client_id: cid.trim(), client_secret: sec.trim(), refresh_token: cn.zRefresh } : null;
+      if (!cid.trim() || !sec.trim() || !form) { H().toast(T('اكتب Client ID وClient Secret وgrant code (أو refresh token محفوظ).', 'Enter Client ID, Client Secret and grant code (or a saved refresh token).')); return; }
+      if (window.__RHCO && window.__RHCO.saveZoho) window.__RHCO.saveZoho({ org, zClientId: cid.trim(), zSecret: sec.trim(), zCode: code.trim() });
+      const dc = ((ST.base || '').match(/zohoapis\.(\w+)/) || [])[1] || 'sa';
+      const url = 'https://accounts.zoho.' + dc + '/oauth/v2/token';
+      const body = new URLSearchParams(form).toString();
+      let j = null;
+      try { const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body }); j = await r.json().catch(() => null); if (!r.ok || !j || !j.access_token) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status)); }
+      catch (e1) {
+        if (!ST.proxy) { H().toast(T('فشل تبديل Zoho: ', 'Zoho exchange failed: ') + e1.message); return; }
+        try { const proxy = /^https?:\/\//i.test(ST.proxy) ? ST.proxy : 'https://' + ST.proxy;
+          const r = await fetch(proxy, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: url, zoho: true, form }) });
+          j = await r.json().catch(() => null); if (!r.ok || !j || !j.access_token) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status));
+        } catch (e2) { H().toast(T('فشل تبديل Zoho مباشرة وعبر الوسيط: ', 'Zoho exchange failed direct and via proxy: ') + e2.message); return; } }
+      ST._key = j.access_token;
+      if (window.__RHCO && window.__RHCO.saveZoho) window.__RHCO.saveZoho({ org, zClientId: cid.trim(), zSecret: sec.trim(), zCode: '', zRefresh: j.refresh_token || cn.zRefresh || '', key: j.access_token });
+      log(T('✅ Zoho: تم الحصول على Access Token (مخفي) وحفظه مع الشركة. اضغط اختبار الاتصال ثم جلب البيانات.', '✅ Zoho access token obtained (masked) and saved with the company. Press Test, then Pull.'));
+      window.__render();
+    };
     document.querySelectorAll('[data-t]').forEach(c => c.onchange = () => { ST.sel[c.dataset.t] = c.checked ? 1 : 0; }); document.querySelectorAll('[data-tby]').forEach(c => c.onchange = () => { const y = +c.dataset.tby; ST.tbYears = c.checked ? [...new Set(ST.tbYears.concat([y]))].sort() : ST.tbYears.filter(x => x !== y); });
     g('cgo').onclick = pull; const cd = g('cdiag'); if (cd) cd.onclick = () => navigator.clipboard.writeText(JSON.stringify(ST.diag, null, 1)).then(() => H().toast(T('تم النسخ', 'Copied'))); const cp = g('ccopy'); if (cp) cp.onclick = () => navigator.clipboard.writeText(script()).then(() => H().toast(T('تم النسخ', 'Copied')));
   }

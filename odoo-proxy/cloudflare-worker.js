@@ -13,7 +13,12 @@ export default { async fetch(req){
   if(req.method!=='POST') return json({error:'POST only'},405,origin);
   let body; try{body=await req.json();}catch(e){return json({error:'bad json'},400,origin);}
   let target; try{target=new URL(body.target);}catch(e){return json({error:'bad target'},400,origin);}
-  if(target.protocol!=='https:'||target.pathname!=='/jsonrpc'||target.username||target.password) return json({error:'target must be https://<odoo-host>/jsonrpc'},400,origin);
+  if(body.zoho){ // Zoho OAuth token exchange only: accounts.zoho.<dc>/oauth/v2/token, form passed through, secrets never stored/logged
+    if(target.protocol!=='https:'||!/^accounts\.zoho\.[a-z.]+$/.test(target.hostname)||target.pathname!=='/oauth/v2/token') return json({error:'zoho target must be https://accounts.zoho.<dc>/oauth/v2/token'},400,origin);
+    const form=new URLSearchParams(body.form||{}).toString(); if(!form) return json({error:'missing form'},400,origin);
+    const r=await fetch(target.toString(),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form,redirect:'error'});
+    return json(await r.json().catch(()=>({error:'bad zoho response'})),r.status,origin); }
+  if(target.protocol!=='https:'||target.username||target.password||(target.pathname!=='/jsonrpc'&&!body.daftra)) return json({error:'target must be https://<odoo-host>/jsonrpc'},400,origin);
   if(body.daftra){ // Daftra read-only: GET only, daftra host only, key in header only, never stored/logged
     if(!/\.daftra\.com$/.test(target.hostname)||!/^\/(api2|v2)\//.test(target.pathname)) return json({error:'daftra target must be https://<sub>.daftra.com/api2/...'},400,origin);
     const key=String(body.apikey||''); if(!key) return json({error:'missing apikey'},400,origin);
