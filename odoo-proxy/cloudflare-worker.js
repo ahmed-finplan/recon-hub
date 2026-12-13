@@ -1,37 +1,54 @@
-// Recon Hub CORS proxy (Odoo + Daftra) — deploy on YOUR free Cloudflare Workers account.
+// Recon Hub CORS proxy (Odoo + Daftra + Zoho token exchange) — deploy on YOUR free Cloudflare Workers account.
 // Read-only: Odoo authenticate + search_read/read/search/search_count/fields_get;
-// Daftra GET only on https://<sub>.daftra.com/api2|v2 paths, apikey header passed through.
-// The API key passes through in the request body only; nothing is stored or logged here.
+// Daftra GET only on https://<sub>.daftra.com/api2|v2 paths, apikey header passed through;
+// Zoho OAuth token exchange only on https://accounts.zoho.<dc>/oauth/v2/token.
+// Secrets pass through in the request body only; nothing is stored or logged here.
+// z67: every response (including upstream failures) carries CORS headers — an
+// unhandled upstream throw used to return a Cloudflare error page without CORS,
+// which the browser reports only as "Failed to fetch".
 const ORIGINS = new Set(['https://ahmed-finplan.github.io','http://localhost:8000','http://127.0.0.1:8000']);
 const READ_METHODS = new Set(['search_read','read','search','search_count','fields_get']);
-function cors(origin){return {'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type','Vary':'Origin','Cache-Control':'no-store'};}
-function json(obj,status,origin){return new Response(JSON.stringify(obj),{status,headers:{'Content-Type':'application/json',...cors(origin)}});}
+function cors(origin, req){
+  const asked = (req && req.headers.get('Access-Control-Request-Headers')) || '';
+  const allow = new Set(['content-type','authorization','apikey','accept','x-requested-with']);
+  asked.split(',').forEach(h => { const t = h.trim().toLowerCase(); if (t) allow.add(t); });
+  return {'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Methods':'GET,POST,OPTIONS',
+    'Access-Control-Allow-Headers':[...allow].join(', '),'Access-Control-Max-Age':'86400',
+    'Vary':'Origin, Access-Control-Request-Headers','Cache-Control':'no-store'};
+}
+function json(obj,status,origin,req){return new Response(JSON.stringify(obj),{status,headers:{'Content-Type':'application/json',...cors(origin,req)}});}
+async function upstream(url, init, origin, req){
+  let r;
+  try { r = await fetch(url, init); }
+  catch(e){ return json({error:'proxy upstream failed: '+(e && e.message || e)},502,origin,req); }
+  const text = await r.text().catch(()=>'');
+  return new Response(text || '{}',{status:r.status,headers:{'Content-Type':'application/json',...cors(origin,req)}});
+}
 export default { async fetch(req){
-  const origin=req.headers.get('Origin')||'';
-  if(!ORIGINS.has(origin)) return json({error:'origin not allowed'},403,origin||'null');
-  if(req.method==='OPTIONS') return new Response(null,{status:204,headers:cors(origin)});
-  if(req.method!=='POST') return json({error:'POST only'},405,origin);
-  let body; try{body=await req.json();}catch(e){return json({error:'bad json'},400,origin);}
-  let target; try{target=new URL(body.target);}catch(e){return json({error:'bad target'},400,origin);}
-  if(body.zoho){ // Zoho OAuth token exchange only: accounts.zoho.<dc>/oauth/v2/token, form passed through, secrets never stored/logged
-    if(target.protocol!=='https:'||!/^accounts\.zoho\.[a-z.]+$/.test(target.hostname)||target.pathname!=='/oauth/v2/token') return json({error:'zoho target must be https://accounts.zoho.<dc>/oauth/v2/token'},400,origin);
-    const form=new URLSearchParams(body.form||{}).toString(); if(!form) return json({error:'missing form'},400,origin);
-    const r=await fetch(target.toString(),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form,redirect:'error'});
-    return json(await r.json().catch(()=>({error:'bad zoho response'})),r.status,origin); }
-  if(target.protocol!=='https:'||target.username||target.password||(target.pathname!=='/jsonrpc'&&!body.daftra)) return json({error:'target must be https://<odoo-host>/jsonrpc'},400,origin);
-  if(body.daftra){ // Daftra read-only: GET only, daftra host only, key in header only, never stored/logged
-    if(!/\.daftra\.com$/.test(target.hostname)||!/^\/(api2|v2)\//.test(target.pathname)) return json({error:'daftra target must be https://<sub>.daftra.com/api2/...'},400,origin);
-    const key=String(body.apikey||''); if(!key) return json({error:'missing apikey'},400,origin);
-    const r=await fetch(target.toString(),{method:'GET',headers:{apikey:key,Accept:'application/json'},redirect:'error'});
-    const text=await r.text();
-    return new Response(text,{status:r.status,headers:{'Content-Type':'application/json',...cors(origin)}});
+  const origin = req.headers.get('Origin') || '';
+  try {
+    if(!ORIGINS.has(origin)) return json({error:'origin not allowed'},403,origin||'null',req);
+    if(req.method==='OPTIONS') return new Response(null,{status:204,headers:cors(origin,req)});
+    if(req.method!=='POST') return json({error:'POST only'},405,origin,req);
+    let body; try{body=await req.json();}catch(e){return json({error:'bad json'},400,origin,req);}
+    let target; try{target=new URL(body.target);}catch(e){return json({error:'bad target'},400,origin,req);}
+    if(body.zoho){ // Zoho OAuth token exchange only; form passed through, secrets never stored/logged
+      if(target.protocol!=='https:'||!/^accounts\.zoho\.[a-z.]+$/.test(target.hostname)||target.pathname!=='/oauth/v2/token') return json({error:'zoho target must be https://accounts.zoho.<dc>/oauth/v2/token'},400,origin,req);
+      const form=new URLSearchParams(body.form||{}).toString(); if(!form) return json({error:'missing form'},400,origin,req);
+      return upstream(target.toString(),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:form,redirect:'follow'},origin,req); }
+    if(target.protocol!=='https:'||target.username||target.password||(target.pathname!=='/jsonrpc'&&!body.daftra)) return json({error:'target must be https://<odoo-host>/jsonrpc'},400,origin,req);
+    if(body.daftra){ // Daftra read-only: GET only, daftra host only, key in header only
+      if(!/\.daftra\.com$/.test(target.hostname)||!/^\/(api2|v2)\//.test(target.pathname)) return json({error:'daftra target must be https://<sub>.daftra.com/api2/...'},400,origin,req);
+      const key=String(body.apikey||''); if(!key) return json({error:'missing apikey'},400,origin,req);
+      return upstream(target.toString(),{method:'GET',headers:{apikey:key,Accept:'application/json'},redirect:'error'},origin,req);
+    }
+    const p=body.payload&&body.payload.params;
+    if(!p||!Array.isArray(p.args)) return json({error:'bad payload'},400,origin,req);
+    const okAuth=p.service==='common'&&p.method==='authenticate';
+    const okRead=p.service==='object'&&p.method==='execute_kw'&&READ_METHODS.has(p.args[4]);
+    if(!okAuth&&!okRead) return json({error:'read-only proxy: method not allowed'},403,origin,req);
+    return upstream(target.toString(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body.payload),redirect:'error'},origin,req);
+  } catch(e){
+    return json({error:'proxy error: '+(e && e.message || e)},502,ORIGINS.has(origin)?origin:'null',req);
   }
-  const p=body.payload&&body.payload.params;
-  if(!p||!Array.isArray(p.args)) return json({error:'bad payload'},400,origin);
-  const okAuth=p.service==='common'&&p.method==='authenticate';
-  const okRead=p.service==='object'&&p.method==='execute_kw'&&READ_METHODS.has(p.args[4]);
-  if(!okAuth&&!okRead) return json({error:'read-only proxy: method not allowed'},403,origin);
-  const r=await fetch(target.toString(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body.payload),redirect:'error'});
-  const text=await r.text();
-  return new Response(text,{status:r.status,headers:{'Content-Type':'application/json',...cors(origin)}});
 }};

@@ -61,7 +61,7 @@
     if (ST._proxyOnly && ST.proxy) return proxyFetch(url, hdr);
     try { return await fetch(url, hdr); } catch (e) { if (!ST.proxy) throw e; const r = await proxyFetch(url, hdr); ST._proxyOnly = true; log(T('الاتصال المباشر بدفترة فشل (CORS/شبكة)، أكمل عبر وسيطك قراءة فقط.', 'Direct Daftra call failed (CORS/network); continuing via your read-only proxy.')); return r; } }
   async function proxyFetch(url, hdr) { const proxy = String(ST.proxy || '').trim();
-    return fetch(/^https?:\/\//i.test(proxy) ? proxy : 'https://' + proxy, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: url, daftra: true, apikey: (hdr && hdr.headers && hdr.headers.apikey) || '' }) }); }
+    return fetch(/^https?:\/\//i.test(proxy) ? proxy : 'https://' + proxy, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ target: url, daftra: true, apikey: (hdr && hdr.headers && hdr.headers.apikey) || '' }) }); }
   async function pullTB(base, key, year) { // year: trial balance for that year (opening=before, movement=period, closing=after); no year = cumulative to today
     const H0 = { headers: { apikey: key, Accept: 'application/json' } }, today = new Date().toISOString().slice(0, 10);
     const dFrom = year ? year + '-01-01' : '2000-01-01', dTo = year ? (String(year) === today.slice(0, 4) ? today : year + '-12-31') : today;
@@ -184,7 +184,7 @@
     const base = 'https://' + sub + '.' + ST.host + '/api2'; let okAny = false;
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const viaDaftraProxy = async (url, hdr) => { const proxy = String(ST.proxy || '').trim(); if (!proxy) throw new Error('net');
-      const r = await fetch(/^https?:\/\//i.test(proxy) ? proxy : 'https://' + proxy, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: url, daftra: true, apikey: (hdr && hdr.headers && hdr.headers.apikey) || key }) });
+      const r = await fetch(/^https?:\/\//i.test(proxy) ? proxy : 'https://' + proxy, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ target: url, daftra: true, apikey: (hdr && hdr.headers && hdr.headers.apikey) || key }) });
       if (!r.ok && r.status >= 500) throw new Error('proxy HTTP ' + r.status); ST._viaProxy = true; return r; };
     const gfetch = async (url, hdr, tries) => { tries = tries || 5; let last = null;
       if (ST._proxyOnly && ST.proxy) return viaDaftraProxy(url, hdr);
@@ -312,7 +312,7 @@
         // owner's Cloudflare proxy Zoho route (field value, else his known worker).
         const proxyRaw = (ST.proxy || 'https://recon-hub-odoo-proxy.ahmed-elmoghazy056789.workers.dev').trim();
         try { const proxy = /^https?:\/\//i.test(proxyRaw) ? proxyRaw : 'https://' + proxyRaw;
-          const r = await fetch(proxy, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: url, zoho: true, form }) });
+          const r = await fetch(proxy, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ target: url, zoho: true, form }) });
           j = await r.json().catch(() => null);
           if (!r.ok || !j || !j.access_token) { const em = (j && (j.error || j.message)) || ('HTTP ' + r.status);
             if (/target must be|read-only proxy|origin not allowed/i.test(em)) throw new Error(T('الوسيط لسه بنسخته القديمة ومفيهوش مسار Zoho: حدّث كود Cloudflare Worker من odoo-proxy/cloudflare-worker.js واعمل Deploy، وبعدين اضغط التبديل تاني. (', 'Proxy worker is outdated (no Zoho route): redeploy odoo-proxy/cloudflare-worker.js, then exchange again. (') + em + ')');

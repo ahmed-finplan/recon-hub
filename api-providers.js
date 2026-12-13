@@ -211,7 +211,7 @@
       const j = await r.json(); if (j.error) throw new Error(odooErr(String((j.error.data && j.error.data.message) || j.error.message || 'Odoo error').slice(0, 200))); return j.result; };
     const viaProxy = async () => { const proxy = proxyNorm(cfg); if (!proxy) throw new Error(ODOO_CORS_MSG);
       if (!/^https:\/\//i.test(proxy)) throw new Error('رابط وسيط Odoo لازم يبدأ بـ https://');
-      let r; try { r = await doFetch(proxy, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: base + '/jsonrpc', payload }) }); }
+      let r; try { r = await doFetch(proxy, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ target: base + '/jsonrpc', payload }) }); }
       catch (e) { throw new Error('الوسيط ما ردش (' + String(e.message || e).slice(0, 80) + '). تأكد إن رابط الوسيط صح ومنشور.'); }
       const out = await parse(r); cfg._proxyOnly = true; cfg._viaProxy = true; return out; };
     if (cfg._proxyOnly && cfg.proxy) return viaProxy();
