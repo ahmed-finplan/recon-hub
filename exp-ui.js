@@ -5,13 +5,16 @@
   const COL = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#17becf', '#bcbd22', '#0b6e4f', '#c2185b', '#7f7f7f'];
   const F = { from: '', to: '' }; try { const pd = localStorage.getItem('rh_period_default'); const y = new Date().getFullYear(); if (pd === 'year') { F.from = y + '-01-01'; F.to = y + '-12-31'; } else if (pd === 'lastyear') { F.from = (y - 1) + '-01-01'; F.to = (y - 1) + '-12-31'; } } catch (e) { }
   let TWO = true; // every report shows both prepared-by names
-  const isExp = l => /^[56]/.test(l.code) || (!/^[1-4]/.test(l.code) && /مصروف|مصاريف|تكلفة|expense|cost/i.test(l.acct));
+  const natOf = l => String((l && l.acctType) || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const isRevL = l => /^(income|income_other|other_income)$/.test(natOf(l)) ? true : /^(expense|expenses|expense_direct_cost|cost_of_revenue|expense_depreciation|depreciation)$/.test(natOf(l)) ? false : /^4/.test(l.code); // Odoo nature beats Daftra code prefix
+  const grpL = l => { const t = natOf(l); if (/^(asset_|current_assets|fixed_assets|non_current_assets|bank_and_cash|receivable|prepayments)/.test(t)) return '1'; if (/^(liability_|current_liabilities|non_current_liabilities|payable|credit_card)/.test(t)) return '2'; if (/^(equity|equity_unaffected|current_year_earnings)$/.test(t)) return '3'; if (isRevL(l)) return '4'; if (/^(expense|expenses|expense_direct_cost|cost_of_revenue|expense_depreciation|depreciation)$/.test(t)) return '5'; return String(l.code || '')[0] || ''; };
+  const isExp = l => /^(expense|expenses|expense_direct_cost|cost_of_revenue|expense_depreciation|depreciation)$/.test(natOf(l)) ? true : /^(income|income_other|other_income)$/.test(natOf(l)) ? false : /^[56]/.test(l.code) || (!/^[1-4]/.test(l.code) && /مصروف|مصاريف|تكلفة|expense|cost/i.test(l.acct));
   // Operating vs other: operating revenue 41x, operating expenses 5xx. Other = 42x-49x revenue,
   // 6xx expenses, or accounts named أخرى/تمويل/فوائد/بيع أصول. Net = operating result + other net.
-  const isOtherRev = l => /^4/.test(l.code) && (/^4[2-9]/.test(l.code) || /أخرى|اخرى|تمويل|فوائد|بيع أصول|بيع اصول|other|finance|interest/i.test(l.acct || ''));
+  const isOtherRev = l => isRevL(l) && (/^4[2-9]/.test(l.code) || /أخرى|اخرى|تمويل|فوائد|بيع أصول|بيع اصول|other|finance|interest/i.test(l.acct || ''));
   const isOtherExp = l => isExp(l) && (/^6/.test(l.code) || /أخرى|اخرى|تمويل|فوائد|بيع أصول|بيع اصول|other|finance|interest/i.test(l.acct || ''));
   const opSplit = lines => { let oR=0,oE=0,xR=0,xE=0; (lines||[]).forEach(l=>{ const dr=(l.dr!==undefined?l.dr:(l.drc||0)/100), cr=(l.cr!==undefined?l.cr:(l.crc||0)/100);
-    if (/^4/.test(l.code)) { if (isOtherRev(l)) xR+=cr-dr; else oR+=cr-dr; }
+    if (isRevL(l)) { if (isOtherRev(l)) xR+=cr-dr; else oR+=cr-dr; }
     else if (isExp(l)) { if (isOtherExp(l)) xE+=dr-cr; else oE+=dr-cr; } });
     const r2=v=>Math.round(v*100)/100; return { opRev:r2(oR), opExp:r2(oE), opProfit:r2(oR-oE), otherRev:r2(xR), otherExp:r2(xE), otherNet:r2(xR-xE) }; };
   // capital purchase: net debit on an asset account (1xxx) that carries a cost center, excluding cash/bank/custody/partner/receivable/VAT/inventory-type accounts
@@ -34,8 +37,8 @@
     const explicit = /(قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية\s+السنة|الحسابات)|إغلاق\s+(?:السنة|نهاية\s+السنة)|ترحيل\s+(?:الأرباح|الارباح|الخسائر)|closing\s+entry|year[- ]end\s+closing)/i.test(txt) || /^\s*(?:قيد\s+)?(?:ال)?(?:إقفال|اقفال)(?:\s|$|[-:])/.test(name);
     const eqLines = es.filter(l => /^3/.test(l.code) || /أرباح\s+(?:مبقاة|محتجزة|مرحلة)|retained\s+earnings/i.test(l.acct || ''));
     const eqAmt = eqLines.reduce((t, l) => t + Math.abs(val(l)), 0);
-    const pl = es.filter(l => /^4/.test(l.code) || isExp(l));
-    const hasRev = pl.some(l => /^4/.test(l.code)), hasExp = pl.some(l => isExp(l));
+    const pl = es.filter(l => isRevL(l) || isExp(l));
+    const hasRev = pl.some(l => isRevL(l)), hasExp = pl.some(l => isExp(l));
     const opCounter = es.filter(l => /^[12]/.test(l.code) && Math.abs(val(l)) > 50);
     const ac = {}; pl.forEach(x => { ac[x.code] = (ac[x.code] || 0) + val(x); });
     const cs = Object.keys(ac).filter(c => Math.abs(ac[c]) >= 10000);
@@ -47,7 +50,7 @@
     if (!hasRev && !hasExp) reasons.push('مفيش حسابات دخل بيقفلها');
     if (!cs.length || zeroed < 0.9) reasons.push('مش بيصفّر حسابات الدخل');
     if (!explicit && cs.length < 3) reasons.push('مش مذكور إقفال ومش نمط تصفير كامل');
-    const oppositeSide = pl.every(l => /^4/.test(l.code) ? val(l) >= -50 : val(l) <= 50); // closing debits revenue / credits expenses
+    const oppositeSide = pl.every(l => isRevL(l) ? val(l) >= -50 : val(l) <= 50); // closing debits revenue / credits expenses
     const close = yearEnd && eqAmt > 50 && (hasRev || hasExp) && !opCounter.length && cs.length >= 1 && oppositeSide && (explicit ? true : (zeroed >= 0.9 && cs.length >= 3 && hasRev && hasExp));
     return { close, explicit, yearEnd, date, zeroed, accounts: cs.length,
       reason: close ? 'إقفال نهاية سنة مؤكد: تاريخ ' + date + '، يصفّر الإيرادات والمصروفات ويرحّل لحقوق الملكية/الأرباح المرحلة، وبدون طرف تشغيلي'
@@ -78,7 +81,7 @@
     let L = L0.filter(l => inP(l.date)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.row - b.row);
     // Candidate year-end closing entries (pattern only, never confirmed here). Booked P&L stays exactly as recorded; an adjusted preview is shown beside it.
     const closing = [];
-    { const isPL = l => /^4/.test(l.code) || isExp(l), cn = {}, inPeriodEntries=new Map();
+    { const isPL = l => isRevL(l) || isExp(l), cn = {}, inPeriodEntries=new Map();
       for(const l of L){const k=jkey(l);if(!inPeriodEntries.has(k))inPeriodEntries.set(k,[]);inPeriodEntries.get(k).push(l);}
       L.forEach(l => { if (isPL(l)) { const y=String(l.date).slice(0,4); cn[y]=cn[y]||{}; cn[y][l.code]=(cn[y][l.code]||0)+(l.drc||0)-(l.crc||0); } });
       inPeriodEntries.forEach((es,k) => { const d0=String(es[0].date||''); const y=/ -01-01$/.test(' '+d0)?String(+d0.slice(0,4)-1):d0.slice(0,4); const v = closingVerdict(es, cn[y]||{}); if (!v.close) return;
@@ -105,7 +108,7 @@
       const closeNameRe = /^\s*(?:قيد\s+)?(?:ال)?(?:إقفال|اقفال)(?:\s|$|[-:])|^\s*(?:closing(?:\s+entry)?|year[- ]end\s+closing)\s*$/i;
       const closeTxtRe = /(قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية\s+السنة|الحسابات)|إغلاق\s+(?:السنة|نهاية\s+السنة)|ترحيل\s+(?:الأرباح|الارباح|الخسائر)|closing\s+entry|year[- ]end\s+closing)/i;
       const adjTxtRe = /(عكسي|تسوية|إلغاء|الغاء|\breversal\b|\bcancel(?:lation|led)?\b)/i;
-      const plTotAll = {}; L.forEach(l => { if (/^4/.test(l.code) || isExp(l)) { const y=String(l.date).slice(0,4); plTotAll[y]=plTotAll[y]||{}; plTotAll[y][l.code]=(plTotAll[y][l.code]||0)+(l.drc||0)-(l.crc||0); } });
+      const plTotAll = {}; L.forEach(l => { if (isRevL(l) || isExp(l)) { const y=String(l.date).slice(0,4); plTotAll[y]=plTotAll[y]||{}; plTotAll[y][l.code]=(plTotAll[y][l.code]||0)+(l.drc||0)-(l.crc||0); } });
       Object.keys(byEnt).forEach(k => { const es = byEnt[k];
         const entryName = es.map(l => String(l.es || '')).join(' ');
         const allTxt = es.map(l => String(l.es || '') + ' ' + String(l.ds || '')).join(' ');
@@ -135,12 +138,12 @@
       Object.keys(entKind).forEach(k => { if (entKind[k][0] === 'close') ck.add(k); });
       D.closeKeys = ck;
       let ar = 0, ae = 0, br = 0; const incA = {};
-      L.forEach(l => { if (/^4/.test(l.code)) br += (l.crc || 0) - (l.drc || 0);
+      L.forEach(l => { if (isRevL(l)) br += (l.crc || 0) - (l.drc || 0);
         if (ck.has(jkey(l))) return;
-        if (/^4/.test(l.code)) ar += (l.crc || 0) - (l.drc || 0);
+        if (isRevL(l)) ar += (l.crc || 0) - (l.drc || 0);
         else if (isExp(l)) { const v = (l.drc || 0) - (l.crc || 0); ae += v; const a = l.code + ' - ' + l.acct; incA[a] = (incA[a] || 0) + v; } });
       D.incByAcct = {}; Object.keys(incA).forEach(k => D.incByAcct[k] = C100(incA[k]));
-      const cent = [...ck].map(k => { const es = L.filter(l => jkey(l) === k); if (!es.length) return null; const c0 = closing.find(c => c.key === k); return { key: k, no: es[0].no || '', date: es[0].date, explicit: true, reason: (entKind[k] && entKind[k][2]) || (c0 && c0.reason) || '', gross: c0 ? c0.gross : C100(es.filter(l=>/^4/.test(l.code)||isExp(l)).reduce((t,x)=>t+(x.drc||0)+(x.crc||0),0)/2) }; }).filter(Boolean);
+      const cent = [...ck].map(k => { const es = L.filter(l => jkey(l) === k); if (!es.length) return null; const c0 = closing.find(c => c.key === k); return { key: k, no: es[0].no || '', date: es[0].date, explicit: true, reason: (entKind[k] && entKind[k][2]) || (c0 && c0.reason) || '', gross: c0 ? c0.gross : C100(es.filter(l=>isRevL(l)||isExp(l)).reduce((t,x)=>t+(x.drc||0)+(x.crc||0),0)/2) }; }).filter(Boolean);
       const osp = opSplit(L.filter(l => !ck.has(jkey(l))));
       D.income = { ...osp, rev: C100(ar), exp: C100(ae), ni: C100(ar - ae), bookedRev: C100(br), bookedExp: C100(tot), bookedNi: C100(br - tot),
         closeRev: C100(br - ar), closeExp: C100(tot - ae), entries: cent };
@@ -266,15 +269,15 @@
     const bsLines = (D.opnAll || []).concat(D.L);
     const ck = D.closeKeys || new Set(), jk = D.jkey || (l => l.reportKey || 'source-row:' + l.row);
     const incLines = (D.L || []).filter(l => !ck.has(jk(l))); // pre-closing operating lines only
-    const rev = g(/^4/, -1, incLines), exp = { o: D.incByAcct || D.byAcct, t: D.income ? D.income.exp : D.total };
     const gP = (pred, sgn, lines) => { const o = {}; let t = 0; (lines || D.L).forEach(l => { if (pred(l)) { const v = sgn * ((l.dr || 0) - (l.cr || 0)); const k = l.code + ' - ' + l.acct; o[k] = (o[k] || 0) + v; t += v; } }); return { o, t }; };
-    const as = gP(l => /^1/.test(l.code) || isAccDep(l), 1, bsLines), li = gP(l => /^2/.test(l.code) && !isAccDep(l), -1, bsLines);
+    const rev = gP(isRevL, -1, incLines), exp = { o: D.incByAcct || D.byAcct, t: D.income ? D.income.exp : D.total };
+    const as = gP(l => grpL(l) === '1' || isAccDep(l), 1, bsLines), li = gP(l => grpL(l) === '2' && !isAccDep(l), -1, bsLines);
     // Equity: cumulative, but the period closing entry's transfer to retained earnings is removed because
     // ni (pre-closing result) is added back by callers — otherwise the result would count twice.
-    const eqLines = (D.opnAll || []).concat((D.L || []).filter(l => !(/^3/.test(l.code) && ck.has(jk(l)))));
-    const eq = g(/^3/, -1, eqLines);
+    const eqLines = (D.opnAll || []).concat((D.L || []).filter(l => !(grpL(l) === '3' && ck.has(jk(l)))));
+    const eq = gP(l => grpL(l) === '3', -1, eqLines);
     // as/li/eq totals are cumulative balances to period end (opening + movement); *Mv is the in-period movement only
-    const asMv = g(/^1/, 1).t, liMv = g(/^2/, -1).t, eqMv = g(/^3/, -1, (D.L || []).filter(l => !ck.has(jk(l)))).t;
+    const asMv = gP(l => grpL(l) === '1', 1).t, liMv = gP(l => grpL(l) === '2', -1).t, eqMv = gP(l => grpL(l) === '3', -1, (D.L || []).filter(l => !ck.has(jk(l)))).t;
     return { rev, exp, as, li, eq, asMv, liMv, eqMv, ni: rev.t - exp.t, ...opSplit(incLines) };
   }
   function mappedCc(D, l) { try { if (!window.__LINKMAP) return ''; const k = l.ek || (l.date + '|' + l.no); const ent = (D.L || []).filter(q => (q.ek || (q.date + '|' + q.no)) === k); return window.__LINKMAP.ccForEntry(ent) || ''; } catch (e) { return ''; } }
@@ -300,7 +303,7 @@
   const isAccDep = l => /مجمع\s*(ال)?(إهلاك|اهلاك)|accumulated\s+depreciation/i.test(String(l.acct || '')) && /^[12]/.test(String(l.code || ''));
   function projects(D) {
     const P = {}; const byEntP = {}; D.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEntP[k] = byEntP[k] || []).push(l); });
-    D.L.forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; const rev=/^4/.test(l.code), exp=isExp(l), cap=isCap(l); if(!rev && !exp && !cap) return;
+    D.L.forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; const rev=isRevL(l), exp=isExp(l), cap=isCap(l); if(!rev && !exp && !cap) return;
       const net=l.drc-l.crc;
       ccSplit(D, l, byEntP[l.ek || (l.date + '|' + l.no)]).forEach(([c, share, approx]) => { const p = P[c] = P[c] || { rev: 0, cost: 0, cap: 0, items: [], approx: false }; if (approx) p.approx = true;
         if (rev) { p.rev -= net * share; p.items.push({ ds: l.ds || l.acct, v: C100(-net * share), date: l.date }); } else if (exp) p.cost += net * share; else p.cap += net * share; });
@@ -348,7 +351,7 @@
     let cogs = 0, hasCogs = false; (D.L || []).forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; if (isExp(l) && /تكلفة المبيعات|تكلفة البضاعة|تكلفة بضاعة|COGS|cost of (sales|goods)/i.test(l.acct)) { cogs += (l.dr || 0) - (l.cr || 0); hasCogs = true; } }); cogs = r2(cogs);
     const invTurn = hasCogs && invBal > 0 ? r2(cogs / invBal) : null;
     // monthly trend from period lines
-    const mon = {}; (D.L || []).forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; const m = String(l.date || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(m)) return; const o = mon[m] = mon[m] || { m, rev: 0, exp: 0 }; if (/^4/.test(l.code)) o.rev += (l.cr || 0) - (l.dr || 0); if (isExp(l)) o.exp += (l.dr || 0) - (l.cr || 0); });
+    const mon = {}; (D.L || []).forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; const m = String(l.date || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(m)) return; const o = mon[m] = mon[m] || { m, rev: 0, exp: 0 }; if (isRevL(l)) o.rev += (l.cr || 0) - (l.dr || 0); if (isExp(l)) o.exp += (l.dr || 0) - (l.cr || 0); });
     const months = Object.values(mon).sort((a, b) => a.m < b.m ? -1 : 1).map(o => ({ m: o.m, rev: r2(o.rev), exp: r2(o.exp), ni: r2(o.rev - o.exp) }));
     const PR = projects(D).filter(x => x[0] !== NOCC()).map(x => ({ name: x[0], rev: r2(x[1].rev), cost: r2(x[1].cost), cap: r2(x[1].cap), profit: r2(x[1].rev - x[1].cost) }));
     const ccTop = PR.slice().sort((a, b) => b.profit - a.profit)[0] || null, ccBot = PR.slice().sort((a, b) => a.profit - b.profit)[0] || null;
@@ -365,7 +368,7 @@
     // and their equity transfer excluded from year-end equity (cumNi added back) to avoid double counting.
     const jkA = l => l.reportKey || 'source-row:' + l.row;
     const closeKeysYear = yl => { const byE = {}; yl.forEach(l => { (byE[jkA(l)] = byE[jkA(l)] || []).push(l); });
-      const isPL = l => /^4/.test(l.code) || isExp(l), cn = {};
+      const isPL = l => isRevL(l) || isExp(l), cn = {};
       yl.forEach(l => { if (isPL(l)) cn[l.code] = (cn[l.code] || 0) + ((l.dr || 0) - (l.cr || 0)) * 100; });
       const out = new Set();
       Object.keys(byE).forEach(k => { if (closingVerdict(byE[k], cn).close) out.add(k); });
@@ -374,18 +377,18 @@
     yList.forEach(y => {
       const ylAll = allL.filter(l => String(l.date).slice(0, 4) === y);
       const yl = ylAll.filter(l => !allCloseKeys.has(jkA(l))); // pre-closing income lines
-      const yRev = r2(yl.filter(l => /^4/.test(l.code)).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0));
+      const yRev = r2(yl.filter(l => isRevL(l)).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0));
       const yExp = r2(yl.filter(isExp).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0));
       const upto = allL.filter(l => String(l.date) <= y + '-12-31' && !(/^[3456]/.test(l.code) && allCloseKeys.has(jkA(l)))); // BS cumulative; closing P&L+equity transfer excluded, cumNi added back
       const balY = re => r2(upto.filter(l => re.test(l.code)).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0));
       const accY = r2(upto.filter(isAccDep).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0));
       const yAs = r2(balY(/^1/) + upto.filter(l => isAccDep(l) && !/^1/.test(l.code)).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0)), yLi = r2(-balY(/^2/) + upto.filter(l => isAccDep(l) && /^2/.test(l.code)).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0)), yEq0 = r2(-balY(/^3/));
-      const cumNi = r2(upto.filter(l => /^4/.test(l.code)).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0) - upto.filter(isExp).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0));
+      const cumNi = r2(upto.filter(l => isRevL(l)).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0) - upto.filter(isExp).reduce((t, l) => t + (l.dr || 0) - (l.cr || 0), 0));
       const monthsY = [...new Set(ylAll.map(l => String(l.date).slice(0, 7)))].sort();
       const lastD = ylAll.map(l => l.date).sort().pop() || '';
       const byEntY = {}; yl.forEach(l => { const k = jkA(l); (byEntY[k] = byEntY[k] || []).push(l); });
       const ccY = {}; let ccApprox = false;
-      yl.forEach(l => { const isR = /^4/.test(l.code); if (!isR && !isExp(l)) return;
+      yl.forEach(l => { const isR = isRevL(l); if (!isR && !isExp(l)) return;
         ccSplit(null, l, byEntY[jkA(l)]).forEach(([c, share, approx]) => { if (approx) ccApprox = true; const o = ccY[c] = ccY[c] || { name: c, rev: 0, cost: 0 };
           if (isR) o.rev += ((l.cr || 0) - (l.dr || 0)) * share; else o.cost += ((l.dr || 0) - (l.cr || 0)) * share; }); });
       const ccListY = Object.values(ccY).map(o => ({ name: o.name, rev: r2(o.rev), cost: r2(o.cost), profit: r2(o.rev - o.cost) })).sort((a, b) => b.profit - a.profit);
@@ -420,7 +423,7 @@
         const raw = (d.rows || []).map(r => ({ code: normC(r[iC]), mdr: iMDr >= 0 ? num(r[iMDr]) : num(r[iDr]), mcr: iMCr >= 0 ? num(r[iMCr]) : (iCr >= 0 ? num(r[iCr]) : 0) })).filter(r => r.code);
         const codes = raw.map(r => r.code), leaves = raw.filter(r => !codes.some(c => c !== r.code && c.startsWith(r.code)));
         const agg = pred => leaves.filter(pred).reduce((a, r) => ({ dr: a.dr + r.mdr, cr: a.cr + r.mcr }), { dr: 0, cr: 0 });
-        const R = agg(r => /^4/.test(r.code)), X = agg(r => /^[56]/.test(r.code));
+        const R = agg(r => isRevL(r)), X = agg(r => /^[56]/.test(r.code));
         // closed year: movement net ~0 but gross large (closing is opposite side) -> pre-closing gross side
         const revA = Math.abs(R.cr - R.dr) < 0.5 && R.cr > 0.5 ? R.cr : R.cr - R.dr;
         const expA = Math.abs(X.dr - X.cr) < 0.5 && X.dr > 0.5 ? X.dr : X.dr - X.cr;
@@ -434,7 +437,7 @@
         if (iC < 0 || (iV < 0 && iDr < 0)) return;
         const raw = (d.rows || []).map(r => { const code = normC(r[iC]); let v = iV >= 0 ? num(r[iV]) : 0; if (!v && (iDr >= 0 || iCr >= 0)) v = /^[234]/.test(code) ? num(r[iCr]) - num(r[iDr]) : num(r[iDr]) - num(r[iCr]); return { code, v }; }).filter(r => r.code);
         const codes = raw.map(r => r.code), leaves = raw.filter(r => !codes.some(c => c !== r.code && c.startsWith(r.code)));
-        const revA = leaves.filter(r => /^4/.test(r.code)).reduce((a, r) => a + r.v, 0);
+        const revA = leaves.filter(r => isRevL(r)).reduce((a, r) => a + r.v, 0);
         const expA = leaves.filter(r => /^[56]/.test(r.code)).reduce((a, r) => a + r.v, 0);
         if (Math.abs(revA) > 0.5 || Math.abs(expA) > 0.5) alt[yr] = { rev: r2(revA), exp: r2(expA), src: T('قائمة دخل ' + yr + ' من البرنامج', 'Income statement ' + yr + ' from program') };
       });
@@ -442,7 +445,7 @@
       yList.sort();
       yList.forEach(yr => {
         const Y = years[yr]; if (!Y) return;
-        const hasPL = allL.some(l => String(l.date).slice(0, 4) === yr && (/^4/.test(l.code) || isExp(l)));
+        const hasPL = allL.some(l => String(l.date).slice(0, 4) === yr && (isRevL(l) || isExp(l)));
         if (Math.abs(Y.rev || 0) < 0.005 && Math.abs(Y.exp || 0) < 0.005) {
           if (alt[yr]) { Y.rev = alt[yr].rev; Y.exp = alt[yr].exp; Y.ni = r2(Y.rev - Y.exp); Y.opProfit = Y.ni; Y.otherNet = 0; Y.otherRev = 0; Y.otherExp = 0; Y.margin = pctOf(Y.ni, Y.rev); Y.expRatio = pctOf(Y.exp, Y.rev); Y.src = alt[yr].src; Y.partial = false; Y.months = 12; Y.roa = Y.assets ? pctOf(Y.ni, Y.assets) : null; Y.roe = Y.equity ? pctOf(Y.ni, Y.equity) : null; }
           else if (!hasPL && (Math.abs(Y.assets || 0) > 0.5 || yList.some(o => o !== yr && Math.abs(years[o].rev || 0) > 0.5))) { Y.rev = null; Y.exp = null; Y.ni = null; Y.margin = null; Y.expRatio = null; Y.roa = null; Y.roe = null; Y.naReason = T('غير متاح: لا توجد قيود إيرادات/مصروفات بتاريخ ' + yr + ' في البيانات المحمّلة، ولا ميزان/قائمة دخل ' + yr + ' بديلة. اسحب ميزان ' + yr + ' من البرنامج.', 'n/a: no ' + yr + ' revenue/expense entries loaded and no ' + yr + ' trial balance/income statement. Pull the ' + yr + ' trial balance.'); }
@@ -850,7 +853,7 @@
     const s=String(raw || '').trim().toLowerCase();
     return (/^(?:asset|assets|current asset|fixed asset|non-current asset|cash|cash equivalents|bank|أصل|أصول|نقدية|بنك|نقد وما في حكمه)$/.test(s) ? 'asset' : /^(?:liability|liabilities|current liability|non-current liability|التزام|التزامات|خصوم)$/.test(s) ? 'liability' : /^(?:equity|capital|حقوق الملكية|ملكية|رأس المال)$/.test(s) ? 'equity' : /^(?:income|revenue|revenues|sales|إيراد|إيرادات|ايراد|ايرادات)$/.test(s) ? 'revenue' : /^(?:expense|expenses|cost|cost of sales|cost of goods sold|مصروف|مصروفات|تكلفة|تكاليف)$/.test(s) ? 'expense' : '');
   };
-  const reportCodeClass = l => ({'1':'asset','2':'liability','3':'equity','4':'revenue','5':'expense','6':'expense'}[l.code?.[0]] || (isExp(l) ? 'expense' : ''));
+  const reportCodeClass = l => ({'1':'asset','2':'liability','3':'equity','4':'revenue','5':'expense','6':'expense'}[grpL(l)] || (isExp(l) ? 'expense' : ''));
   function clearingCreditNotice(D) {
     const groups = new Map();
     for(const l of D.L){const k=D.jkey(l);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(l);}
@@ -918,7 +921,7 @@
   }
   function resultSourceRows(D) {
     const ledgers = new Map(); let rev=0, exp=0;
-    for(const l of D.L){if(D.closeKeys&&D.closeKeys.has(D.jkey(l)))continue;const revenue=/^4/.test(l.code); if(!revenue && !isExp(l)) continue;
+    for(const l of D.L){if(D.closeKeys&&D.closeKeys.has(D.jkey(l)))continue;const revenue=isRevL(l); if(!revenue && !isExp(l)) continue;
       const k=D.jkey(l), net=l.drc-l.crc;
       if(!ledgers.has(k))ledgers.set(k,{date:l.date,no:l.no||T('بلا رقم','No entry no.'),rev:0,exp:0,count:0});
       const e=ledgers.get(k);e.count++;
@@ -1642,7 +1645,7 @@
   // ---- mini balance sheet for one activity (cost center and/or keyword), built from the loaded journal lines
   const ACT = { cc: '', kw: '', pp: '', inc: '' };
   const nrm = s => String(s || '').toLowerCase().replace(/[\u064B-\u0652ـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
-  const roleOf = l => { const a = l.acct || ''; return isAcc(l) ? 'مجمع إهلاك' : /مدير|manager/i.test(a) && !/^[4-6]/.test(l.code) ? 'مدير' : isCust(l) ? 'عهدة' : isPartner(l) ? 'شريك' : (/^1/.test(l.code) && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(a)) ? 'نقد/بنك' : /^4/.test(l.code) ? 'إيراد' : isExp(l) ? 'مصروف' : /^1/.test(l.code) ? 'أصل' : /^2/.test(l.code) ? 'التزام' : /^3/.test(l.code) ? 'ملكية' : 'أخرى'; };
+  const roleOf = l => { const a = l.acct || ''; return isAcc(l) ? 'مجمع إهلاك' : /مدير|manager/i.test(a) && !/^[4-6]/.test(l.code) ? 'مدير' : isCust(l) ? 'عهدة' : isPartner(l) ? 'شريك' : (/^1/.test(l.code) && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(a)) ? 'نقد/بنك' : isRevL(l) ? 'إيراد' : isExp(l) ? 'مصروف' : /^1/.test(l.code) ? 'أصل' : /^2/.test(l.code) ? 'التزام' : /^3/.test(l.code) ? 'ملكية' : 'أخرى'; };
   function actData(D) {
     const L = D.L || [], kws = String(ACT.kw || '').split(/[,،;؛]/).map(nrm).filter(Boolean), kw = kws.join(','), ccl = String(ACT.cc || '').split('|').filter(Boolean), hit = l => (ccl.length && ccl.includes(l.cc)) || (kws.length && kws.some(k => nrm((l.cc || '') + ' ' + l.acct + ' ' + (l.ds || '')).includes(k)));
     const by = {}; L.forEach(l => { const k = l.ek || l.no || ('r' + l.row); (by[k] = by[k] || []).push(l); });
@@ -2505,7 +2508,7 @@
         const L = e.lines;
         if (isDraft(e)) { draftEntries++; draftLines += L.length; return; }
         const hasVat = L.some(isVatA), hasAuth = L.some(isAuth), hasInter = L.some(isInter);
-        const hasRev = L.some(l => /^4/.test(l.code));
+        const hasRev = L.some(l => isRevL(l));
         const hasParty = L.some(l => /^2211/.test(l.code) || /^1204/.test(l.code) || /مورد|عميل|عملاء|supplier|customer/i.test(nm(l)));
         const purchBase = L.filter(l => /^[56]/.test(l.code) && !isFine(l) && !isIncomeExp(l) && !isZakatExp(l));
         const fine = sum(L.filter(isFine), l => l.dr - l.cr);

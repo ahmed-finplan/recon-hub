@@ -117,7 +117,7 @@
     return (rows || []).map(raw => {
       const r = flat(raw);
       const base = { 'الكود': pk(r, /(^|\.)(code|number|sku)$/i) || pk(r, /(^|\.)id$/i), 'الاسم': pk(r, /(^|\.)(name|display_name|business_name|contact_name|item_name)$/i) };
-      if (id === 'coa') return Object.assign({ 'كود الحساب': base['الكود'], 'اسم الحساب': base['الاسم'], 'نوع الحساب': /credit|دائن|liabilit|equity|income|revenue/i.test(String(pk(r, /(^|\.)(type|nature|account_type|classification)$/i))) ? 'دائن' : 'مدين', 'مستوى الحساب': 'حساب فرعي', 'مركز التكلفة': '' }, r);
+      if (id === 'coa') { const tv = String(pk(r, /(^|\.)(account_type|type|nature|classification)$/i) || ''); return Object.assign({ 'كود الحساب': base['الكود'], 'اسم الحساب': base['الاسم'], 'نوع الحساب': tv, 'طبيعة الحساب': /credit|دائن|liabilit|equity|income|revenue/i.test(tv) ? 'دائن' : 'مدين', 'مستوى الحساب': 'حساب فرعي', 'مركز التكلفة': '' }, r); } // nature preserved: Odoo 400xxx cost / 500xxx sales / 604000 equity
       if (id === 'invoices') return Object.assign({ 'رقم الفاتورة': pk(r, /(invoice_?number|(^|\.)number|(^|\.)name|(^|\.)id)$/i), 'التاريخ': dateOf(r), 'العميل': String(pair(raw.contact_id ?? raw.customer_id ?? raw.partner_id ?? pk(r, /contact_?name$|customer_?name$|partner_?name$/i)) || ''), 'قبل الضريبة': num(pk(r, /(^|\.)(amount_untaxed|untaxed|subtotal)$/i)), 'الضريبة': num(pk(r, /(^|\.)(amount_tax|tax_amount|vat_amount)$/i)), 'الإجمالي': num(pk(r, /(^|\.)(total|amount_total|grand_total|amount)$/i)), 'المدفوع': num(pk(r, /(paid|amount_paid|payment_made)$/i)), 'المتبقي': num(pk(r, /(balance|amount_residual|due_amount|outstanding)$/i)), 'الحالة': pk(r, /(^|\.)(status|state|payment_state)$/i) }, r);
       if (id === 'payments') return Object.assign({ 'التاريخ': dateOf(r), 'المبلغ': num(pk(r, /(^|\.)(amount|payment_amount|total)$/i)), 'العميل': String(pair(raw.contact_id ?? raw.customer_id ?? raw.partner_id ?? pk(r, /contact_?name$|customer_?name$/i)) || ''), 'رقم الفاتورة': pk(r, /invoice_?(id|number)$/i), 'طريقة الدفع': pk(r, /payment_?(mode|method|type)$/i) }, r);
       return Object.assign(base, r);
@@ -261,9 +261,16 @@
     return { ok: true, rows: rows.length };
   }
   /* Computed statements from pulled journal lines (labelled computed). */
-  function computedReports(jrows, invRows, expRows) {
+  function computedReports(jrows, invRows, expRows, coaRows) {
+    const typeByCode = {}; (coaRows || []).forEach(r => { const c = String(r['كود الحساب'] || r.code || '').trim(), t = String(r['نوع الحساب'] || r.account_type || r.type || '').trim(); if (c && t) typeByCode[c] = t; });
     const tb = buildTB(jrows || [], null), out = {};
-    const cls = r => String(r['الكود'] || '').trim().charAt(0);
+    const cls = r => { const t = String(typeByCode[String(r['الكود'] || '').trim()] || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+      if (/^(asset_|current_assets|fixed_assets|non_current_assets|bank_and_cash|receivable|prepayments)/.test(t)) return '1';
+      if (/^(liability_|current_liabilities|non_current_liabilities|payable|credit_card)/.test(t)) return '2';
+      if (/^(equity|equity_unaffected|current_year_earnings)$/.test(t)) return '3';
+      if (/^(income|income_other|other_income)$/.test(t)) return '4';
+      if (/^(expense|expenses|expense_direct_cost|cost_of_revenue|expense_depreciation|depreciation)$/.test(t)) return '5';
+      return String(r['الكود'] || '').trim().charAt(0); };
     const bal = r => num(r['ختامي مدين']) - num(r['ختامي دائن']);
     const sec = (title, rows, sign) => rows.map(r => ({ 'القسم': title, 'الاسم': r['الاسم'], 'الكود': r['الكود'], 'القيمة': sign * bal(r), 'المصدر': 'محسوب من القيود المسحوبة' }));
     const A = tb.filter(r => cls(r) === '1'), L = tb.filter(r => cls(r) === '2'), E = tb.filter(r => cls(r) === '3'), R = tb.filter(r => cls(r) === '4'), X = tb.filter(r => '56789'.includes(cls(r)));
@@ -323,7 +330,7 @@
         } catch (e) { log('— ' + cfg.prog + ' ' + id + ' report: ' + String(e.message || e).slice(0, 80) + '، سأحسبه من القيود'); }
       }
     }
-    const comp = computedReports(jrows || [], pulled.invoices || [], pulled.expenses || []);
+    const comp = computedReports(jrows || [], pulled.invoices || [], pulled.expenses || [], pulled.coa || []);
     for (const id of computedIds.concat(['incomes'])) {
       if (id === 'tb' || !sel[id] || pulled[id]) continue;
       const rows = comp[id] || [];

@@ -57,13 +57,18 @@
     return rows;
   }
   window.__arabize = arabize; window.__toCsv = toCsv;
+  async function daftraFetch(url, hdr) { // direct first; on CORS/network failure, Ahmed's own read-only proxy (key passes through, never stored)
+    if (ST._proxyOnly && ST.proxy) return proxyFetch(url, hdr);
+    try { return await fetch(url, hdr); } catch (e) { if (!ST.proxy) throw e; const r = await proxyFetch(url, hdr); ST._proxyOnly = true; log(T('الاتصال المباشر بدفترة فشل (CORS/شبكة)، أكمل عبر وسيطك قراءة فقط.', 'Direct Daftra call failed (CORS/network); continuing via your read-only proxy.')); return r; } }
+  async function proxyFetch(url, hdr) { const proxy = String(ST.proxy || '').trim();
+    return fetch(/^https?:\/\//i.test(proxy) ? proxy : 'https://' + proxy, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: url, daftra: true, apikey: (hdr && hdr.headers && hdr.headers.apikey) || '' }) }); }
   async function pullTB(base, key, year) { // year: trial balance for that year (opening=before, movement=period, closing=after); no year = cumulative to today
     const H0 = { headers: { apikey: key, Accept: 'application/json' } }, today = new Date().toISOString().slice(0, 10);
     const dFrom = year ? year + '-01-01' : '2000-01-01', dTo = year ? (String(year) === today.slice(0, 4) ? today : year + '-12-31') : today;
     const q = extra => base + '/reports/trial_balance_nets?date_from=' + dFrom + '&date_to=' + dTo + '&accounts_display=display_all_accounts' + extra;
-    let r = await fetch(q(''), H0); if (!r.ok) { log('Trial balance' + (year ? ' ' + year : '') + ': HTTP ' + r.status + (r.status === 403 ? ' (needs Accounting plugin, View all journals permission, and a key enabled for machine access)' : '')); return null; }
+    let r = await daftraFetch(q(''), H0); if (!r.ok) { log('Trial balance' + (year ? ' ' + year : '') + ': HTTP ' + r.status + (r.status === 403 ? ' (needs Accounting plugin, View all journals permission, and a key enabled for machine access)' : '')); return null; }
     let j = await r.json(), d = j.data || j; const ml = d.meta && d.meta.max_level;
-    if (ml && ml > 1) { r = await fetch(q('&level=' + ml), H0); if (!r.ok) { log('Trial balance (level ' + ml + '): HTTP ' + r.status); return null; } j = await r.json(); d = j.data || j; }
+    if (ml && ml > 1) { r = await daftraFetch(q('&level=' + ml), H0); if (!r.ok) { log('Trial balance (level ' + ml + '): HTTP ' + r.status); return null; } j = await r.json(); d = j.data || j; }
     const g = (o, k) => (o && o[k] && +o[k]) || 0;
     return (d.rows || []).map(x => { const dr = g(x.after, 'debit'), cr = g(x.after, 'credit'), ob = g(x.before, 'debit'), oc = g(x.before, 'credit'), pd = g(x.period, 'debit'), pc = g(x.period, 'credit'); return { 'الاسم': x.name, 'الكود': x.code, 'نوع الحساب': x.type === 'account' ? 'حساب فرعي' : 'حساب رئيسي', 'سنة الميزان': year || '', 'من تاريخ': dFrom, 'إلى تاريخ': dTo, 'افتتاحي مدين': ob, 'افتتاحي دائن': oc, 'حركة مدين': pd, 'حركة دائن': pc, 'ختامي مدين': dr, 'ختامي دائن': cr, 'مدين': dr, 'دائن': cr, 'مدين قبل': ob, 'دائن قبل': oc, 'مدين الفترة': pd, 'دائن الفترة': pc }; });
   }
@@ -173,7 +178,15 @@
     const pullCo = coId(), stale = () => coId() !== pullCo, intakeCo = f => stale() ? Promise.resolve() : window.__INTAKE.intake(f);
     const base = 'https://' + sub + '.' + ST.host + '/api2'; let okAny = false;
     const sleep = ms => new Promise(r => setTimeout(r, ms));
-    const gfetch = async (url, hdr, tries) => { tries = tries || 5; let last = null; for (let i = 0; i < tries; i++) { try { const r = await fetch(url, hdr); if (r.status !== 429 && r.status < 500) return r; last = r; } catch (e) { last = null; } if (i < tries - 1) await sleep(Math.min(1500 * Math.pow(2, i), 12000)); } if (last) return last; throw new Error('net'); };
+    const viaDaftraProxy = async (url, hdr) => { const proxy = String(ST.proxy || '').trim(); if (!proxy) throw new Error('net');
+      const r = await fetch(/^https?:\/\//i.test(proxy) ? proxy : 'https://' + proxy, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target: url, daftra: true, apikey: (hdr && hdr.headers && hdr.headers.apikey) || key }) });
+      if (!r.ok && r.status >= 500) throw new Error('proxy HTTP ' + r.status); ST._viaProxy = true; return r; };
+    const gfetch = async (url, hdr, tries) => { tries = tries || 5; let last = null;
+      if (ST._proxyOnly && ST.proxy) return viaDaftraProxy(url, hdr);
+      for (let i = 0; i < tries; i++) { try { const r = await daftraFetch(url, hdr); if (r.status !== 429 && r.status < 500) return r; last = r; } catch (e) { last = null; break; } if (i < tries - 1) await sleep(Math.min(1500 * Math.pow(2, i), 12000)); }
+      if (last) return last;
+      if (ST.proxy) { const r = await viaDaftraProxy(url, hdr); ST._proxyOnly = true; log(T('الاتصال المباشر بدفترة فشل (CORS/شبكة)، أكمل عبر وسيطك قراءة فقط.', 'Direct Daftra call failed (CORS/network); continuing via your read-only proxy.')); return r; }
+      throw new Error('net'); };
     try {
       for (const t of DAFTRA.filter(x => ST.sel[x.id] || (x.id === 'journals' && ST.sel.jrep))) {
         if (stale()) { log(T('تغيّرت الشركة أثناء السحب: توقف السحب ولم تدخل بيانات الشركة السابقة.', 'Company changed during pull: stopped, previous company data not loaded.')); okAny = false; break; }
@@ -209,7 +222,7 @@
         const jtag = {}; if (t.id === 'journals' && raw.length) {
           let ids = ((document.getElementById('ccids') || {}).value || '').split(/[,،\s]+/).filter(x => /^\d+$/.test(x)); const ccn = {};
           if (!ids.length) { // 1) try the cost-center list; 2) probe IDs with the journals filter
-            try { const r = await fetch(base.replace(/\/api2$/, '/v2/api/entity') + '/cost_center?page=1&per_page=100', hdr); if (r.ok) { const jj = await r.json(); items(jj).forEach(x => { const f = flat(x), id = pick(f, /(^|\.)id$/), nm = pick(f, /(^|\.)name$/); if (id !== '') { ids.push(String(id)); ccn[id] = nm; } }); log(T('مراكز التكلفة من القائمة: ', 'Cost centers from the list: ') + ids.length); } else log(T('قائمة مراكز التكلفة غير متاحة بهذا المفتاح (HTTP ', 'Cost-center list not available with this key (HTTP ') + r.status + T('). سأكتشفها من القيود.', '). Discovering from journals.')); } catch (e) { log(T('قائمة مراكز التكلفة لم تُجلب. سأكتشفها من القيود.', 'Cost-center list failed. Discovering from journals.')); }
+            try { const r = await daftraFetch(base.replace(/\/api2$/, '/v2/api/entity') + '/cost_center?page=1&per_page=100', hdr); if (r.ok) { const jj = await r.json(); items(jj).forEach(x => { const f = flat(x), id = pick(f, /(^|\.)id$/), nm = pick(f, /(^|\.)name$/); if (id !== '') { ids.push(String(id)); ccn[id] = nm; } }); log(T('مراكز التكلفة من القائمة: ', 'Cost centers from the list: ') + ids.length); } else log(T('قائمة مراكز التكلفة غير متاحة بهذا المفتاح (HTTP ', 'Cost-center list not available with this key (HTTP ') + r.status + T('). سأكتشفها من القيود.', '). Discovering from journals.')); } catch (e) { log(T('قائمة مراكز التكلفة لم تُجلب. سأكتشفها من القيود.', 'Cost-center list failed. Discovering from journals.')); }
             if (!ids.length) { for (let cid = 1; cid <= 60; cid++) { try { const r = await gfetch(base + '/journals.json?limit=1&page=1&cost_center=' + cid, hdr); if (!r.ok) { log(T('الاكتشاف توقف عند الرقم ', 'Discovery stopped at id ') + cid + ' (HTTP ' + r.status + ')'); break; } const jj = await r.json(); if (items(jj).length) ids.push(String(cid)); log('… ' + T('اكتشاف مراكز التكلفة ', 'discovering cost centers ') + cid + '/60 (' + ids.length + ')'); await new Promise(r => setTimeout(r, 200)); } catch (e) { break; } } if (ST.log.length && ST.log[ST.log.length - 1].startsWith('… ')) ST.log.pop(); log(T('مراكز تكلفة مكتشفة من القيود: ', 'Cost centers discovered from journals: ') + ids.join(',') + T(' (بدون أسماء، تظهر كـ «مركز N»)', ' (no names, shown as "Center N")')); }
           }
           const failedCc = []; const pullCc = async cid => { let n = 0; const seenPg = new Set(); for (let pg = 1; pg <= 200; pg++) { const r = await gfetch(base + '/journals.json?limit=100&page=' + pg + '&cost_center=' + cid, hdr); if (!r.ok) throw new Error('HTTP ' + r.status); const jj = await r.json(); const its = items(jj); const fp = JSON.stringify(its.map(x => (x.Journal || x).id)); if (its.length && seenPg.has(fp)) { log('cost_center=' + cid + ': ' + T('توقفت الصفحات عند صفحة مكررة (لا بتر عند صفحة صغيرة).', 'stopped at a repeated page (no small-page truncation).')); break; } seenPg.add(fp); its.forEach(x => { const J = x.Journal || x; jtag[J.id] = (jtag[J.id] ? jtag[J.id] + ' + ' : '') + (ccn[cid] || 'مركز ' + cid); n++; }); const pgi = isObj(jj) ? jj.pagination : null; if (!its.length || (pgi && +pgi.page_count && pg >= +pgi.page_count)) break; if (pg === 200) log('cost_center=' + cid + ': ' + T('تنبيه: وقف عند سقف الأمان 200 صفحة، قد تكون البيانات ناقصة.', 'warning: stopped at the 200-page safety cap, data may be incomplete.')); await sleep(350); } return n; };

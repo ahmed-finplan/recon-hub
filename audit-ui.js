@@ -38,12 +38,12 @@
 
   // ---- chart of accounts audit: is each account in the right place? ----
   function chartAccounts(D) {
-    const ds = ((window.__H && window.__H.S && window.__H.S.ds) || []).find(d => d.headers && d.headers.includes('كود الحساب') && d.headers.includes('اسم الحساب') && !d.headers.includes('مدين') && !d.headers.includes('دائن'));
+    const ds = ((window.__H && window.__H.S && window.__H.S.ds) || []).find(d => d.headers && (d.headers.includes('كود الحساب') || d.headers.some(h => /^(code|account code)$/i.test(String(h).trim()))) && (d.headers.includes('اسم الحساب') || d.headers.some(h => /^account name$/i.test(String(h).trim()))) && !d.headers.includes('مدين') && !d.headers.includes('دائن'));
     const bal = {}; [...((D && D.opnAll) || []), ...((D && D.L) || [])].forEach(l => { const k = String(l.code || ''); bal[k] = (bal[k] || 0) + net(l); });
     const move = {}; ((D && D.L) || []).forEach(l => { move[String(l.code || '')] = (move[String(l.code || '')] || 0) + 1; });
-    if (ds) { const ic = ds.headers.indexOf('كود الحساب'), inm = ds.headers.indexOf('اسم الحساب');
-      return { src: 'دليل الحسابات المحمّل', hasCoa: true, list: ds.rows.map(r => ({ code: String(r[ic] || '').trim(), name: String(r[inm] || '').trim() })).filter(a => a.code || a.name).map(a => ({ ...a, bal: r2(bal[a.code] || 0), moves: move[a.code] || 0 })) }; }
-    const seen = {}; ((D && D.L) || []).forEach(l => { seen[String(l.code || '') + '|' + l.acct] = { code: String(l.code || ''), name: l.acct, bal: r2(bal[String(l.code || '')] || 0), moves: move[String(l.code || '')] || 0 }; });
+    if (ds) { const ic = ds.headers.findIndex(h => /^(كود الحساب|code|account code)$/i.test(String(h).trim())), inm = ds.headers.findIndex(h => /^(اسم الحساب|account name)$/i.test(String(h).trim())), ity = ds.headers.findIndex(h => /^(نوع الحساب|type|account_type)$/i.test(String(h).trim()));
+      return { src: 'دليل الحسابات المحمّل', hasCoa: true, list: ds.rows.map(r => ({ code: String(r[ic] || '').trim(), name: String(r[inm] || '').trim(), type: ity >= 0 ? String(r[ity] || '').trim() : '' })).filter(a => a.code || a.name).map(a => ({ ...a, bal: r2(bal[a.code] || 0), moves: move[a.code] || 0 })) }; }
+    const seen = {}; ((D && D.L) || []).forEach(l => { seen[String(l.code || '') + '|' + l.acct] = { code: String(l.code || ''), name: l.acct, type: l.acctType || '', bal: r2(bal[String(l.code || '')] || 0), moves: move[String(l.code || '')] || 0 }; });
     return { src: 'الحسابات الظاهرة في القيود (لا يوجد ملف دليل حسابات محمّل)', list: Object.values(seen) };
   }
   const GROUP = { '1': 'أصول', '2': 'التزامات', '3': 'حقوق ملكية', '4': 'إيرادات', '5': 'مصروفات', '6': 'مصروفات' };
@@ -136,7 +136,8 @@
     });
     const codeSet = new Set(list.map(a => a.code)), implicit = [], orphans = [];
     list.forEach(a => {
-      const exp = expectedGroup(a.name, a.code), first = String(a.code || '')[0];
+      const natT = String(a.type || '').trim().toLowerCase().replace(/[\s-]+/g, '_'); const natureKnown = /^(asset_|liability_|equity|income|expense|current_assets|fixed_assets|current_liabilities|non_current_liabilities|cost_of_revenue|other_income|depreciation|prepayments|bank_and_cash|receivable|payable|credit_card|expenses|current_year_earnings)/.test(natT); // Odoo nature is source truth: 400xxx cost / 500xxx sales / 604000 equity are NOT wrong-group
+      const exp = natureKnown ? null : expectedGroup(a.name, a.code), first = String(a.code || '')[0];
       const partnerOk = /جاري\s+(الشريك|الشركاء)/.test(a.name) && (/^1212/.test(a.code) || /^[34]/.test(a.code));
       if (exp && first && exp[0] !== first && !(exp[0] === '5' && first === '6') && !partnerOk) {
         const sug = exp[0] + String(a.code).slice(1);

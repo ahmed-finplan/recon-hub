@@ -56,6 +56,7 @@
     const flat = (aoa.slice(0, 4).map(r => r.map(S).join('|')).join('||'));
     const h0 = (aoa[0] || []).map(S).join('|');
     if (/كود الحساب/.test(h0) && /مستوى|مستوي/.test(h0)) return 'coa';
+    if (/(^|\|)(code|account code)(\||$)/i.test(h0) && /account name/i.test(h0) && /(^|\|)(type|account_type)(\||$)/i.test(h0)) return 'coa'; // Odoo chart export: Code | Account Name | Type
     if (/الأرصدة/.test(h0) && /الكود/.test(h0)) return 'tb';
     if (/رقم القيد/.test(h0) && /معّرف|معرف للتحويل/.test(h0)) return 'stmt';
     if (/المعرف/.test(h0) && /الحساب الفرعي/.test(h0)) return 'cc';
@@ -76,7 +77,7 @@
     p.step('Promoted Headers', 'Table.PromoteHeaders(Source, [PromoteAllScalars=true])', () => fromAoa(aoa, 0));
     const cc = p.t.cols;
     const col = re => cc.find(c => re.test(c));
-    const cCode = col(/كود/), cName = col(/اسم/), cType = col(/نوع/), cLvl = col(/مستو/), cCost = col(/مركز/), cDepth = col(/عمق|JournalAccount\.level$|^level$/i);
+    const cCode = col(/كود|^code$|account code/i), cName = col(/اسم|account name|^name$/i), cType = col(/نوع|^type$|account_type/i), cLvl = col(/مستو/), cCost = col(/مركز/), cDepth = col(/عمق|JournalAccount\.level$|^level$/i);
     p.step('Text-trim account code', 'Table.TransformColumns(..., {{"كود الحساب", each Text.Trim(Text.From(_)), type text}})', t => T(['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مستوى الحساب', 'مركز التكلفة', 'عمق الحساب'], t.rows.filter(r => S(r[cCode]) !== '').map(r => ({ 'كود الحساب': S(r[cCode]), 'اسم الحساب': S(r[cName]), 'نوع الحساب': S(r[cType]), 'مستوى الحساب': S(r[cLvl]), 'مركز التكلفة': S(r[cCost]), 'عمق الحساب': S(r[cDepth]) }))));
     return p;
   }
@@ -180,14 +181,14 @@
       const x = g[r['كود الحساب']]; const net = x ? x.d - x.c : 0; return Object.assign({}, r, { Name: x ? x.Name : null, Code: x ? r['كود الحساب'] : null, 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0 });
     })));
     p.step('14. Yes / No', 'if [مدين] = 0 and [دائن] = 0 then "No" else "Yes"', t => T(t.cols.concat(['Yes / No']), t.rows.map(r => Object.assign({}, r, { 'Yes / No': r['مدين (SAR)'] === 0 && r['دائن (SAR)'] === 0 ? 'No' : 'Yes' }))));
-    p.step('15. المستوى الأول (first digit)', '1 أصول، 2 خصوم، 3 حقوق ملكية، 4 إيرادات، 5-9 مصروفات (6xx تدخل صافي الربح)', t => T(t.cols.concat(['المستوى الأول']), t.rows.map(r => Object.assign({}, r, { 'المستوى الأول': L1[r['كود الحساب'][0]] || null }))));
-    p.step('16. المستوى الثاني (prefix + substance)', '11/12 أصول، 21/22 خصوم، 41/42 إيرادات، 51-56 مصروفات؛ أي بادئة أخرى = أخرى/غير مصنفة داخل إجمالي مستواها الأول، والقرض قصير الأجل متداول قبل أي قرض عام', t => T(t.cols.concat(['المستوى الثاني']), t.rows.map(r => Object.assign({}, r, { 'المستوى الثاني': defaultL2(r['كود الحساب'], r['اسم الحساب']) }))));
+    p.step('15. المستوى الأول (طبيعة الحساب ثم الرقم الأول)', 'طبيعة Odoo (account_type/Type) تحكم قبل الكود: 400xxx تكلفة، 500xxx مبيعات، 604000 حقوق ملكية؛ وبدون طبيعة: 1 أصول، 2 خصوم، 3 حقوق ملكية، 4 إيرادات، 5-9 مصروفات', t => T(t.cols.concat(['المستوى الأول']), t.rows.map(r => { const inf = classifyInfo(r['اسم الحساب'], r['كود الحساب'], r['نوع الحساب']); return Object.assign({}, r, { 'المستوى الأول': inf.src === 'type' ? L1_OF[inf.cat] : (L1[r['كود الحساب'][0]] || null) }); })));
+    p.step('16. المستوى الثاني (طبيعة الحساب ثم البادئة)', 'طبيعة الحساب من الدليل أولًا (Odoo account_type)، وإلا 11/12 أصول، 21/22 خصوم، 41/42 إيرادات، 51-56 مصروفات', t => T(t.cols.concat(['المستوى الثاني']), t.rows.map(r => Object.assign({}, r, { 'المستوى الثاني': classifyInfo(r['اسم الحساب'], r['كود الحساب'], r['نوع الحساب']).cat }))));
     p.step('17. المستوى الثالث (code prefixes)', 'if Text.StartsWith([كود الحساب],"12041") then "العملاء" else if "2211" then "الموردون" ...', t => T(t.cols.concat(['المستوى الثالث']), t.rows.map(r => {
       const c = r['كود الحساب']; let v = null; if (c === '11') v = 'الأصول الثابتة'; else if (c === '12') v = 'الأصول المتداولة'; else for (const [pre, nm] of L3.slice(2)) if (c.startsWith(pre)) { v = nm; break; } return Object.assign({}, r, { 'المستوى الثالث': v });
     })));
     p.step('18. لا Fill Down: كل حساب بتصنيفه من كوده', 'حساب بلا بادئة معروفة يبقى «أخرى/غير مصنفة» صراحة، ولا يرث تصنيف الصف السابق', t => t);
     p.step('19. حسابات الميزان غير الموجودة في الدليل', 'تُضاف كحسابات ترحيل بتصنيف افتراضي بالرقم الأول بدل حذفها من القوائم', t => {
-      const have = new Set(t.rows.map(r => r['كود الحساب'])); const extra = Object.keys(g).filter(c => !have.has(c)).map(c => { const net = g[c].d - g[c].c; return { 'كود الحساب': c, 'اسم الحساب': g[c].Name || c, 'نوع الحساب': '', 'مستوى الحساب': 'حساب فرعي (من الميزان، غير موجود في الدليل)', 'مركز التكلفة': '', Name: g[c].Name, Code: c, 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0, 'Yes / No': net === 0 ? 'No' : 'Yes', 'المستوى الأول': L1[c[0]] || null, 'المستوى الثاني': defaultL2(c, g[c].Name), 'المستوى الثالث': null, notInChart: true }; });
+      const have = new Set(t.rows.map(r => r['كود الحساب'])); const extra = Object.keys(g).filter(c => !have.has(c)).map(c => { const net = g[c].d - g[c].c; return { 'كود الحساب': c, 'اسم الحساب': g[c].Name || c, 'نوع الحساب': '', 'مستوى الحساب': 'حساب فرعي (من الميزان، غير موجود في الدليل)', 'مركز التكلفة': '', Name: g[c].Name, Code: c, 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0, 'Yes / No': net === 0 ? 'No' : 'Yes', 'المستوى الأول': (classifyInfo(g[c].Name, c, '').src === 'type' ? L1_OF[classifyInfo(g[c].Name, c, '').cat] : L1[c[0]]) || null, 'المستوى الثاني': classifyInfo(g[c].Name, c, '').cat, 'المستوى الثالث': null, notInChart: true }; });
       return T(t.cols, t.rows.concat(extra));
     });
     // posting (leaf) accounts: type "حساب فرعي", or main accounts that have no sub accounts underneath in the chart
@@ -250,7 +251,9 @@
     const rows = merged.t.rows.filter(r => r.posting && r['Yes / No'] === 'Yes');
     // one classification source: fill/repair level 1+2 from the code (6xx-9xx = expenses) unless a
     // documented reclassification (reclass) says otherwise; unknown prefixes get the explicit other bucket
-    rows.forEach(r => { const c = String(r['كود الحساب'] || ''); if (!r.reclass && /^[1-9]/.test(c)) { const l1c = ACCDEP_RE.test(String(r['اسم الحساب'] || '')) && /^[12]/.test(c) ? 'الأصول' : L1[c[0]]; if (r['المستوى الأول'] !== l1c) { r['المستوى الأول'] = l1c; r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } else if (!r['المستوى الثاني']) r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } });
+    rows.forEach(r => { const c = String(r['كود الحساب'] || ''); const nc = typeCat(r['نوع الحساب'], r['اسم الحساب']);
+      if (nc && !r.reclass) { r['المستوى الثاني'] = nc; r['المستوى الأول'] = ['الأصول المتداولة','الأصول الثابتة'].includes(nc) ? 'الأصول' : ['الخصوم المتداولة','الخصوم طويلة الأجل'].includes(nc) ? 'الخصوم' : nc === 'حقوق الملكية' ? 'حقوق الملكية' : ['إيرادات المبيعات','إيرادات أخرى'].includes(nc) ? 'الإيرادات' : 'المصروفات'; }
+      else if (!r.reclass && /^[1-9]/.test(c)) { const l1c = ACCDEP_RE.test(String(r['اسم الحساب'] || '')) && /^[12]/.test(c) ? 'الأصول' : L1[c[0]]; if (r['المستوى الأول'] !== l1c) { r['المستوى الأول'] = l1c; r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } else if (!r['المستوى الثاني']) r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } });
     const byCode = {}; merged.t.rows.forEach(r => { if (!r.directParent) byCode[r['كود الحساب']] = r; });
     const sum = f => rows.filter(f).reduce((a, r) => a + r.net, 0);
     const st = pre => sum(r => r['كود الحساب'].startsWith(pre));
@@ -328,7 +331,7 @@
     pf(!inv && cogs > 0, 'لا يوجد مخزون مصنف رغم وجود تكلفة مبيعات: DIO والنسبة السريعة غير دقيقين.');
     pf(!ar && revenue > 0, 'لا توجد أرصدة عملاء مدينة مكتشفة (كود 12041 أو اسم عميل/عملاء): DSO غير دقيق. إن كانت ذمم العملاء في قيود يومية فاسحب القيود.');
     pf(!ap && cogs > 0, 'لا توجد أرصدة موردين مكتشفة (كود 2211 أو اسم مورد): DPO غير دقيق.');
-    pf(!cogs, 'لا توجد تكلفة مبيعات (51x): DPO وDIO ومجمل الربح غير ذات معنى لهذه الشركة.');
+    pf(!cogs, 'لا توجد تكلفة مبيعات مصنفة: DPO وDIO ومجمل الربح غير ذات معنى لهذه الشركة.');
     pf(bs.assetsFixed.total < 0, 'مجموع الأصول الثابتة سالب (' + Math.round(bs.assetsFixed.total) + '): غالبًا مجمع إهلاك أكبر من الأصل أو تصنيف خاطئ.');
     pf(ca && partners > 0.5 * ca, 'جاري الشركاء (' + Math.round(partners) + ') أكثر من نصف الأصول المتداولة: غالبًا رأس مال غير مسدد أو مسحوبات. هذا يضخم نسب التداول، فاستخدم النسبة بعد استبعاده.');
     pf(bs.liabLong.total < 0 || cl < 0, 'رصيد خصوم بالسالب (مدين) في ' + (cl < 0 ? 'الخصوم المتداولة' : 'الخصوم طويلة الأجل') + ': راجع الحسابات، قد تكون دفعات مقدمة لموردين أو أخطاء تصنيف.');
@@ -615,7 +618,27 @@
   const L2_CATS = Object.keys(L1_OF);
   // build a chart-of-accounts-shaped merged table when the program gave only a trial balance
   const nameCat = (name, type) => { const txt = (type || '') + ' ' + name; for (const [cat, re] of KW) if (re.test(txt)) return cat; return null; };
+  // Account nature from the chart (Odoo account_type / exported Type) beats the code:
+  // Odoo codes 400xxx cost, 500xxx sales, 604000 retained earnings — Daftra code
+  // prefixes would put all three in the wrong statement. Only explicit nature
+  // tokens match, so Daftra مدين/دائن/رئيسي/فرعي types are untouched.
+  function typeCat(type, name) {
+    const t = String(type || '').trim().toLowerCase().replace(/[\s-]+/g, '_'), n = String(name || '');
+    if (!t) return null;
+    if (/^(asset_cash|bank_and_cash|asset_receivable|receivable|asset_current|current_assets|asset_prepayments|prepayments)$/.test(t)) return 'الأصول المتداولة';
+    if (/^(asset_fixed|fixed_assets|asset_non_current|non_current_assets)$/.test(t)) return ACCDEP_RE.test(n) ? 'الأصول الثابتة' : 'الأصول الثابتة';
+    if (/^(liability_current|current_liabilities|liability_payable|payable|liability_credit_card|credit_card)$/.test(t)) return 'الخصوم المتداولة';
+    if (/^(liability_non_current|non_current_liabilities)$/.test(t)) return 'الخصوم طويلة الأجل';
+    if (/^(equity|equity_unaffected|current_year_earnings)$/.test(t)) return 'حقوق الملكية';
+    if (t === 'income') return 'إيرادات المبيعات';
+    if (/^(income_other|other_income)$/.test(t)) return 'إيرادات أخرى';
+    if (/^(expense_direct_cost|cost_of_revenue)$/.test(t)) return 'تكلفة المبيعات';
+    if (/^(expense_depreciation|depreciation)$/.test(t)) return 'مصروفات الإهلاك';
+    if (/^(expense|expenses)$/.test(t)) return /commission|advertising|marketing|تسويق|عمولات تطبيقات/i.test(n) ? 'مصروفات بيعية وتسويقية' : /raw material|consumables|goods for resale|تكلفة مشتريات|مواد خام/i.test(n) ? 'تكلفة المبيعات' : 'مصروفات إدارية وعمومية';
+    return null;
+  }
   function classifyInfo(name, code, type) {
+    const tc = typeCat(type, name); if (tc) return { cat: tc, src: 'type', codeCat: defaultL2(code, name) };
     const c = String(code || ''); const d2 = c.slice(0, 2); let codeCat = null;
     if (/^[1-9]/.test(c) && c.length >= 2) codeCat = defaultL2(c, name);
     const nm = nameCat(name, type);
@@ -641,7 +664,7 @@
     const p = new Pipe('Merge (synthesized chart from trial balance)', 'دمج (دليل حسابات مُولّد من الميزان)', tbP.t); override = override || {}; const NAMED = [], UNCL = []; p.named = NAMED; p.uncl = UNCL;
     p.step('Classify accounts (code digits, else keywords in name/type)', 'Level 2 from first two digits (1x/2x/3x/4x/5x) or EN/AR keywords; unclassified accounts can be assigned manually', t => T(['كود الحساب', 'اسم الحساب', 'مدين (SAR)', 'دائن (SAR)', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'Yes / No'], t.rows.map((r, i) => {
       const key = r.Code || r.Name; const inf = classifyInfo(r.Name, r.Code, r.Type); let l2 = override[key] || inf.cat; if (!override[key] && inf.src === 'name' && l2 && L1_OF[l2] === 'الأصول' && r['دائن (SAR)'] - r['مدين (SAR)'] > 0.005) { l2 = 'الخصوم المتداولة'; inf.cat = l2; } if (!override[key] && (inf.src === 'name' || inf.src === 'conflict')) NAMED.push({ key, code: r.Code || '', name: r.Name, cat: l2, src: inf.src }); if (!l2) UNCL.push({ code: r.Code || '', name: r.Name }); const net = r['مدين (SAR)'] - r['دائن (SAR)'];
-      return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(r.Code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) && !/قرض|loan|تسهيل/i.test(r.Name) && L1_OF[l2] === 'الأصول' ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
+      return { 'كود الحساب': r.Code || ('#' + (i + 1)), 'اسم الحساب': r.Name, 'نوع الحساب': r.Type || '', 'مدين (SAR)': r['مدين (SAR)'], 'دائن (SAR)': r['دائن (SAR)'], 'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(r.Code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': /receivable|عملاء|مدينون/i.test(r.Name) ? 'العملاء' : /payable|مورد|دائنون/i.test(r.Name) ? 'الموردون' : /bank|بنك/i.test(r.Name) && !/قرض|loan|تسهيل/i.test(r.Name) && L1_OF[l2] === 'الأصول' ? 'البنك' : /inventory|stock|مخزون/i.test(r.Name) ? 'المخزون' : null, 'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: key };
     })));
     
     // Parents/branches without double counting (same rule as pqMerge): main with no branches
@@ -683,9 +706,10 @@
       const dm = date.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
       if (dm) { let d = +dm[1], m = +dm[2]; if (m > 12 && d <= 12) { const t = d; d = m; m = t; } date = (m >= 1 && m <= 12 && d >= 1 && d <= 31) ? dm[3] + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') : ''; }
       else if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = '';
-      return Object.assign({}, l, { date, code, acct, src: String(l.src || l.source || ''), eid: String(l.eid || l.entity_id || ''), ds: String(l.ds || ''), eds: String(l.eds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
+      return Object.assign({}, l, { date, code, acct, acctType: String(l.acctType || l.account_type || l.type || ''), src: String(l.src || l.source || ''), eid: String(l.eid || l.entity_id || ''), ds: String(l.ds || ''), eds: String(l.eds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
     };
-    const isRev = l => /^4/.test(l.code);
+    const nat = l => String(l.acctType || '');
+    const isRev = l => /^(income|income_other|other_income)$/i.test(nat(l).trim().replace(/[\s-]+/g, '_')) ? true : /^(expense|expenses|expense_direct_cost|cost_of_revenue|expense_depreciation|depreciation)$/i.test(nat(l).trim().replace(/[\s-]+/g, '_')) ? false : /^4/.test(l.code); // Odoo: 500xxx sales, 400xxx cost — nature beats code
     // VAT accounts: Daftra 215001 output / 215002 input, generic 215/2150, 2212, or a VAT-named
     // balance-sheet account (code 1/2 or no code). A 5xxx "VAT expense" is not a VAT account.
     const isVatName = l => /ضريب[ةه].{0,25}(قيمة|مدخلات|مخرجات|مدفوعة|محصلة|مستحقة|مشتريات|مبيعات)|value added|\bvat\b/i.test(String(l.acct || ''));
@@ -706,7 +730,7 @@
     const isGenVat = l => isVat(l) && !isSettleAcct(l) && !isOut(l) && !isIn(l);
     // Purchase base lines: expenses/cost (5xxx), fixed assets, inventory, WIP.
     // Receivables, custody and partner current accounts are never a purchase base.
-    const isPurchBase = l => !isVat(l) && !isSettleAcct(l) && (/^5/.test(l.code) || (/^11/.test(l.code) && !/مجمع|accumulated/i.test(l.acct || '')) || /^1203/.test(l.code) || /^1213/.test(l.code) || (/^1/.test(l.code) && /مخزون|بضاعة|مواد|أصول ثابتة|مشاريع|أعمال تحت التنفيذ|inventory|fixed asset|work in progress/i.test(l.acct || '')));
+    const isPurchBase = l => !isVat(l) && !isSettleAcct(l) && (/^(expense|expenses|expense_direct_cost|cost_of_revenue)$/i.test(nat(l).trim().replace(/[\s-]+/g, '_')) || /^5/.test(l.code) || (/^11/.test(l.code) && !/مجمع|accumulated/i.test(l.acct || '')) || /^1203/.test(l.code) || /^1213/.test(l.code) || (/^1/.test(l.code) && /مخزون|بضاعة|مواد|أصول ثابتة|مشاريع|أعمال تحت التنفيذ|inventory|fixed asset|work in progress/i.test(l.acct || '')));
     const sum = (arr, f) => arr.reduce((a, l) => a + f(l), 0);
     // identical lines (same source, entry no, date, account, amounts) listed twice
     const seen = {}, dupLines = []; let all = [];
@@ -1132,7 +1156,7 @@
     return { warn, equity, equityAdj: internal, internal, internalCap, includesProfit, bookProfit, lt, externalRaw, external, externalCap, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, partnersDebit, blocked, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, declDisplay, vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
+  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, declDisplay, vatJournalCalc, BAD, classifyInfo, typeCat, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
     __clearCache: () => { _rcGen++; }, __cacheStats: () => ({ hits: _rcHits, misses: _rcMiss, gen: _rcGen }) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);

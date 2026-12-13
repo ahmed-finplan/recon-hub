@@ -1,5 +1,6 @@
-// Recon Hub Odoo CORS proxy — deploy on YOUR free Cloudflare Workers account.
-// Read-only: only Odoo authenticate + search_read/read/search/search_count/fields_get.
+// Recon Hub CORS proxy (Odoo + Daftra) — deploy on YOUR free Cloudflare Workers account.
+// Read-only: Odoo authenticate + search_read/read/search/search_count/fields_get;
+// Daftra GET only on https://<sub>.daftra.com/api2|v2 paths, apikey header passed through.
 // The API key passes through in the request body only; nothing is stored or logged here.
 const ORIGINS = new Set(['https://ahmed-finplan.github.io','http://localhost:8000','http://127.0.0.1:8000']);
 const READ_METHODS = new Set(['search_read','read','search','search_count','fields_get']);
@@ -13,6 +14,13 @@ export default { async fetch(req){
   let body; try{body=await req.json();}catch(e){return json({error:'bad json'},400,origin);}
   let target; try{target=new URL(body.target);}catch(e){return json({error:'bad target'},400,origin);}
   if(target.protocol!=='https:'||target.pathname!=='/jsonrpc'||target.username||target.password) return json({error:'target must be https://<odoo-host>/jsonrpc'},400,origin);
+  if(body.daftra){ // Daftra read-only: GET only, daftra host only, key in header only, never stored/logged
+    if(!/\.daftra\.com$/.test(target.hostname)||!/^\/(api2|v2)\//.test(target.pathname)) return json({error:'daftra target must be https://<sub>.daftra.com/api2/...'},400,origin);
+    const key=String(body.apikey||''); if(!key) return json({error:'missing apikey'},400,origin);
+    const r=await fetch(target.toString(),{method:'GET',headers:{apikey:key,Accept:'application/json'},redirect:'error'});
+    const text=await r.text();
+    return new Response(text,{status:r.status,headers:{'Content-Type':'application/json',...cors(origin)}});
+  }
   const p=body.payload&&body.payload.params;
   if(!p||!Array.isArray(p.args)) return json({error:'bad payload'},400,origin);
   const okAuth=p.service==='common'&&p.method==='authenticate';

@@ -113,6 +113,16 @@
     const iClaimedClass=hf(['تصنيف الحساب','Account Classification','account_classification','Account Type','account_type']);
     const iCur=hf(['العملة المحلية','عملة الشركة','local_currency_code','base_currency','العملة','عملة القيد','Currency','currency_code']); META.noCur = iCur < 0; META.blankNo = 0; META.badDates = 0;
     const chart=reportChart(H().S.ds || [],d), jCoId=col(d,J_COMPANY), jAccount=col(d,J_ACCOUNT), jCode=col(d,J_CODE);
+    // Account nature by code from the loaded chart (Odoo Type/account_type):
+    // 400xxx cost, 500xxx sales, 604000 equity — reports must not re-derive
+    // the group from Daftra code prefixes when the chart states the nature.
+    const typeByCode = {};
+    (H().S.ds || []).forEach(x => { if (x === d || journalFile(x)) return;
+      const ic = x.headers.findIndex(h => /^(كود الحساب|code|account code|account_code)$/i.test(String(h).trim()));
+      const it = x.headers.findIndex(h => /^(نوع الحساب|type|account_type|account type)$/i.test(String(h).trim()));
+      if (ic < 0 || it < 0) return;
+      x.rows.forEach(r => { const c = String(r[ic] ?? '').trim(), t = String(r[it] ?? '').trim();
+        if (c && /^(asset_|liability_|equity|income|expense|current assets|fixed assets|current liabilities|non-current liabilities|cost of revenue|other income|depreciation|prepayments|bank and cash|receivable|payable|credit card|expenses|current year earnings)/i.test(t)) typeByCode[c] = t; }); });
     if(chart && (chart.bad||jCoId<0||jAccount<0||jCode<0)) META.chartIssue=true;
     const out = d.rows.map((r, i) => {
       const date = dt(r[hx('التاريخ')]); const no = hx('رقم القيد') >= 0 ? String(r[hx('رقم القيد')] == null ? '' : r[hx('رقم القيد')]).trim() : '';
@@ -136,7 +146,7 @@
         else verified=mapped.verified;
       }
       let _code = hx('كود الحساب') >= 0 ? String(r[hx('كود الحساب')] || '').trim() : '', _acct = hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '').trim() : ''; if (!_code && _acct) { const _m = ARD(_acct).match(/^\s*([1-6]\d{0,7})\s*[-–—:]?\s+(.+)$/); if (_m) { _code = _m[1]; _acct = _m[2].trim() || _acct; } }
-      return { exactDebitMicro, exactCreditMicro, reportCashClass:verified, reportClaimedClass:meta(iClaimedClass), reportCurrency:meta(iCur).toUpperCase(), sourceDebit, sourceCredit, reportKey, reportId, reportCompany: meta(iCo), reportBranch: meta(iBr), reportType: meta(iTy), id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), es: hx('بيان القيد') >= 0 ? String(r[hx('بيان القيد')] || '').trim() : '', code: _code, acct: _acct, drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '', ccpct: hx('نسبة مركز التكلفة') >= 0 ? String(r[hx('نسبة مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
+      return { exactDebitMicro, exactCreditMicro, acctType: typeByCode[_code] || meta(iClaimedClass), reportCashClass:verified, reportClaimedClass:meta(iClaimedClass), reportCurrency:meta(iCur).toUpperCase(), sourceDebit, sourceCredit, reportKey, reportId, reportCompany: meta(iCo), reportBranch: meta(iBr), reportType: meta(iTy), id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), es: hx('بيان القيد') >= 0 ? String(r[hx('بيان القيد')] || '').trim() : '', code: _code, acct: _acct, drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '', ccpct: hx('نسبة مركز التكلفة') >= 0 ? String(r[hx('نسبة مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
     }).filter(l => { if (!realDate(l.date)) { META.badDates++; return false; } return true; });
     out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; META.unclassified = out.filter(l => !/^[1-6]/.test(l.code || '')).length; return reclassCc(out);
   }
