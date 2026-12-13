@@ -8,21 +8,23 @@
   const en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
   const r2 = v => Math.round((+v || 0) * 100) / 100, net = l => (l.dr || 0) - (l.cr || 0);
   const SEV = { high: ['عالية', '#c2185b', 3], med: ['متوسطة', '#ff7f0e', 2], low: ['منخفضة', '#7f7f7f', 1] };
+  // Illustrative examples ONLY: no entry numbers, account codes, invoice numbers
+  // or amounts copied from any company — they must never look like real findings.
   const EXAMPLES = [
-    ['تكرار محتمل', 'نفس فاتورة المورد 792 بمبلغ 92,377.50 اتسجلت في قيدين بنفس التاريخ والمرجع.', 'قارن المستند الأصلي؛ لو عملية واحدة احذف القيد المكرر وسيب واحد بس.', '1042'],
-    ['قيد غير متوازن', 'قيد مدينه 10,000 ودائنه 9,500 بفرق 500.', 'راجع سطور القيد والمستند؛ الفرق لازم يتصحح قبل إقفال الفترة.', '1043'],
-    ['حساب غير مصنف', 'سطر بكود يبدأ بـ9 أو بدون كود، فمش داخل أصول/التزامات/دخل.', 'صحح كود الحساب في دليل الحسابات (1 أصول، 2 التزامات، 3 ملكية، 4 إيراد، 5/6 مصروف).', '— (حساب)'],
-    ['أصل مسجل كمصروف / إهلاك', 'شراء سيارة 155,575.65 اتسجل مصروف، أو أصل ثابت بدون قيد إهلاك.', 'انقل الشراء للأصول الثابتة وسجّل الإهلاك على عمره؛ الرواتب والأجور والتكلفة مش أصول.', '1051'],
-    ['جاري شريك', 'جاري شريك رصيده مدين 14,000,000 رأس مال غير مسدد.', 'اتفق على سداد أو إعادة تصنيف موثقة؛ راجع قيود التوزيعات والمصروفات اللي دفعها الشريك.', '1'],
-    ['عهدة / مقدم / مستحق', 'عهدة بدون تسوية من 90 يوم، أو تأمين مقدم لم يُحمّل، أو مستحق قديم بدون حركة.', 'اطلب كشف تسوية، وحمّل المقدم على فترته، واعكس أو سدّد المستحق لو لم يعد التزامًا.', '1060'],
-    ['عميل / مورد متأخر', 'عميل عليه فاتورة عدّت مدة السداد 60 يوم بدون تحصيل.', 'تابع التحصيل أو السداد، وراجع مخصص ديون مشكوك فيها للعملاء القدام.', '1075'],
-    ['ضريبة قيمة مضافة', 'فاتورة إيراد 10,000 وضريبتها 1,000 (10%) بدل 1,500 (15%).', 'راجع نسبة الضريبة والفاتورة الضريبية؛ صحح القيد قبل الإقرار.', '1080'],
-    ['مركز تكلفة / بيان / مرفق ناقص', 'مصروف مشروع بدون مركز تكلفة أو بيان أو مرفق.', 'أضف مركز التكلفة والبيان والمرفق عشان ربحية المشروع والمراجعة تبقى مظبوطة.', '1090'],
-    ['مبلغ كبير دائري', 'مصروف 100,000 بالضبط بدون تفصيل.', 'اطلب المستند والتفصيل؛ المبالغ الدائرية الكبيرة محتاجة دليل أقوى.', '1100'],
-    ['إقفال / افتتاحي مكرر', 'قيد إقفال 653,704.55 ورصيد افتتاحي بنفس المبلغ في اليوم اللي بعده.', 'تأكد إن الافتتاحي مش مكرر فوق الإقفال؛ الحركة الحقيقية لازم تنفصل عن الترحيل.', '303 / 304'],
-    ['عميل مكرر', 'عميل متكون مرتين: كود 12041088 عليه فواتير وكود 12041120 عليه تحصيلات، فالرصيد متقسم.', 'افتح «فين بالظبط» في الملحوظة، شوف قيود كل كود، وادمج المكرر في الأصلي واقفله.', '1075 / 1076'],
-    ['دليل الحسابات', 'حساب «عملاء» بكود 2211001 تحت الموردين، أو كود مكرر باسمين مختلفين.', 'انقل الحساب للمجموعة الصحيحة بالكود المقترح، واعمل قيد تصحيح بالرصيد لو الحساب عليه حركة.', '— (حساب)'],
-    ['رصيد سالب / مبلغ صغير', 'بنك رصيده دائن، أو سطور بمبالغ أصغر من هللة بتتقرب لصفر.', 'راجع إشارة الرصيد والقيود العكسية، والمبالغ الصغيرة راجع مصدرها وتقريبها.']
+    ['تكرار محتمل', 'نفس فاتورة مورد اتسجلت في قيدين بنفس التاريخ والمرجع.', 'قارن المستند الأصلي؛ لو عملية واحدة احذف القيد المكرر وسيب واحد بس.'],
+    ['قيد غير متوازن', 'قيد مدينه أكبر من دائنه بفرق واضح.', 'راجع سطور القيد والمستند؛ الفرق لازم يتصحح قبل إقفال الفترة.'],
+    ['حساب غير مصنف', 'سطر حسابه مش داخل مجموعة معروفة (أصول/التزامات/ملكية/إيراد/مصروف).', 'صحح مجموعة الحساب في دليل الحسابات عشان يدخل التقارير في مكانه.'],
+    ['أصل مسجل كمصروف / إهلاك', 'شراء أصل ثابت اتسجل مصروف، أو أصل ثابت بدون قيد إهلاك.', 'انقل الشراء للأصول الثابتة وسجّل الإهلاك على عمره؛ الرواتب والأجور والتكلفة مش أصول.'],
+    ['جاري شريك', 'جاري شريك رصيده مدين، يعني الشريك مدين للشركة.', 'اتفق على سداد أو إعادة تصنيف موثقة؛ راجع قيود التوزيعات والمصروفات اللي دفعها الشريك.'],
+    ['عهدة / مقدم / مستحق', 'عهدة بدون تسوية من فترة طويلة، أو تأمين مقدم لم يُحمّل، أو مستحق قديم بدون حركة.', 'اطلب كشف تسوية، وحمّل المقدم على فترته، واعكس أو سدّد المستحق لو لم يعد التزامًا.'],
+    ['عميل / مورد متأخر', 'عميل عليه فاتورة عدّت مدة السداد المتفق عليها بدون تحصيل.', 'تابع التحصيل أو السداد، وراجع مخصص ديون مشكوك فيها للعملاء القدام.'],
+    ['ضريبة قيمة مضافة', 'فاتورة إيراد ضريبتها أقل من نسبة الضريبة المطبقة على أساسها الخاضع.', 'راجع نسبة الضريبة والفاتورة الضريبية؛ صحح القيد قبل الإقرار.'],
+    ['مركز تكلفة / بيان / مرفق ناقص', 'مصروف مشروع بدون مركز تكلفة أو بيان أو مرفق.', 'أضف مركز التكلفة والبيان والمرفق عشان ربحية المشروع والمراجعة تبقى مظبوطة.'],
+    ['مبلغ كبير دائري', 'مصروف كبير بمبلغ دائري بالضبط بدون تفصيل.', 'اطلب المستند والتفصيل؛ المبالغ الدائرية الكبيرة محتاجة دليل أقوى.'],
+    ['إقفال / افتتاحي مكرر', 'قيد إقفال ورصيد افتتاحي بنفس المبلغ في اليوم اللي بعده.', 'تأكد إن الافتتاحي مش مكرر فوق الإقفال؛ الحركة الحقيقية لازم تنفصل عن الترحيل.'],
+    ['عميل مكرر', 'نفس العميل متكون مرتين بأكواد مختلفة تحت نفس الأب، فالرصيد متقسم بينهم.', 'افتح «فين بالظبط» في الملحوظة الحقيقية، شوف قيود كل كود، وادمج المكرر في الأصلي واقفله.'],
+    ['دليل الحسابات', 'حساب عميل محطوط تحت مجموعة الموردين، أو نفس الكود مستخدم باسمين مختلفين.', 'انقل الحساب للمجموعة الصحيحة، واعمل قيد تصحيح بالرصيد لو الحساب عليه حركة.'],
+    ['رصيد سالب / مبلغ صغير', 'بنك رصيده عكس طبيعته، أو سطور بمبالغ أصغر من دقة العرض.', 'راجع إشارة الرصيد والقيود العكسية، والمبالغ الصغيرة راجع مصدرها وتقريبها.']
   ];
   const MKEY = 'rh_audit_manual_v1'; const coKey = b => { const id = (window.__RHCO && window.__RHCO.active() && window.__RHCO.active().id) || ''; return id ? b + ':' + id : b; };
   let auType = ''; // selected finding type filter ('' = الكل)
@@ -54,8 +56,8 @@
     // Operating-expense context beats asset nouns: maintenance, rental, licences, fuel...
     if (/صيانة|إصلاح|اصلاح|تأجير|ايجار|إيجار|تجديد\s*(رخص|استمار)|رخص|لوحات|محروقات|وقود|تأمين|maintenance|repair|rental|licen[cs]e/i.test(n)) return ['5', 'مصروفات تشغيلية (صيانة/تأجير/رخص ليست أصلًا)', 'عالية'];
     if (/جاري\s+(الشريك|الشركاء)|رأس\s*المال|راس\s*المال|أرباح\s+(مبقاة|محتجزة|مرحلة)|احتياطي|capital|retained/i.test(n)) return ['3', 'حقوق ملكية (جاري الشريك ممكن 33/34 أو 1212)', 'عالية'];
-    if (/عملاء|عميل|ذمم مدينة|مدينون|receivable|customer/i.test(n) && !/مورد/.test(n)) return ['1', 'أصول — عملاء (مثال 12041)', 'عالية'];
-    if (/مورد|supplier|vendor/i.test(n)) return ['2', 'التزامات — موردون (مثال 2211)', 'عالية'];
+    if (/عملاء|عميل|ذمم مدينة|مدينون|receivable|customer/i.test(n) && !/مورد/.test(n)) return ['1', 'أصول — عملاء', 'عالية'];
+    if (/مورد|supplier|vendor/i.test(n)) return ['2', 'التزامات — موردون', 'عالية'];
     if (/مصروف|مصاريف|عمولات?|رسوم/.test(n) && /بنكي|بنك|bank/i.test(n)) return ['5', 'مصروفات بنكية (ليست أصلًا رغم كلمة بنك)', 'عالية'];
     if (/رواتب|أجور|اجور|مصروف|مصاريف|إيجار|ايجار/.test(n) && /مستحق|accrued/i.test(n)) return null; // ambiguous: accrued liability (2) or expense (5) by substance, never a high wrong-group flag from the name alone
     if (/مقدم|prepaid/i.test(n)) return ['1', 'أصول — مصروفات مدفوعة مقدمًا', 'عالية'];
@@ -156,7 +158,7 @@
     if (implicit.length) push('دليل الحسابات', 'low', T('حسابات أبها ضمني من الكود — مش غلطة', 'Accounts with implicit parent from code — not an error'),
       implicit.length + T(' حساب، مثال: ', ' accounts, e.g. ') + implicit.slice(0, 6).map(x => x.a.code + ' - ' + x.a.name + ' ← أبوه ' + x.par).join('، '),
       implicit.reduce((t, x) => t + Math.abs(x.a.bal), 0),
-      T('ملف الدليل المحمّل مفيهوش سطر للحساب الأب نفسه، بس بادئة الكود بتقول مجموعته: العميل 12041088 مثلًا تحت 1204 عملاء، والمورد تحت 2211، والنقدية تحت 1201. دي مش غلطة في الحساب ولا في رصيده، والتقارير بتجمعه في مجموعته صح.', 'Parent row missing from chart file, but code prefix gives the group; not an error.'),
+      T('ملف الدليل المحمّل مفيهوش سطر للحساب الأب نفسه، بس بادئة الكود بتقول مجموعته: حساب العميل تحت مجموعة العملاء، والمورد تحت مجموعة الموردين، والنقدية تحت مجموعة النقدية. دي مش غلطة في الحساب ولا في رصيده، والتقارير بتجمعه في مجموعته صح.', 'Parent row missing from chart file, but code prefix gives the group; not an error.'),
       T('مش مطلوب إجراء. لو عايز الدليل يبقى شجرة كاملة في البرنامج، ضيف سطور الآباء (1204، 2211...) في دفترة، وده شكلي بس.', 'No action needed; adding parent rows is cosmetic.'));
     if (orphans.length) push('دليل الحسابات', 'med', T('أكواد يتيمة فعلًا بدون مجموعة معروفة', 'Truly orphan codes with no known group'),
       orphans.length + T(' حساب: ', ' accounts: ') + orphans.slice(0, 8).map(a => a.code + ' - ' + a.name).join('، '),
@@ -298,7 +300,8 @@
     try { chartNotes(D, push); } catch (e) { }
     // every note shows entry number(s): fill from composing lines of the account code in detail
     out.forEach(n => { if (n.entryRefs && n.entryRefs.length) return;
-      const codes = [...String(n.detail || '').matchAll(/\b\d{3,}\b/g)].map(m => m[0]);
+      const codeSet = new Set(L.map(l => String(l.code || '')));
+      const codes = [...String(n.detail || '').matchAll(/\b\d{3,}\b/g)].map(m => m[0]).filter(c => codeSet.has(c));
       const lines = L.filter(l => codes.includes(String(l.code || ''))).sort((a, b) => Math.abs(net(b)) - Math.abs(net(a)));
       n.entryRefs = lines.slice(0, 8).map(l => ({ no: String(l.no || ('سطر ' + l.row)), date: l.date || '', year: String(l.date || '').slice(0, 4), key: l.reportKey || l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('سطر ' + l.row))) })); n.entries = n.entryRefs.map(e => e.no); });
     out.sort((a, b) => SEV[b.sev][2] - SEV[a.sev][2] || b.amt - a.amt);
@@ -318,8 +321,11 @@
         : '<p style="color:#555">' + T('لا ملاحظات يدوية بعد. اكتب ملاحظة تحت وستُحفظ في متصفحك وتظهر في التصدير.', 'No manual notes yet.') + '</p>');
   }
   function examplesHtml() {
-    return '<h3 style="color:#14285a">💡 ' + T('أمثلة ملاحظات: يعني إيه وتعمل إيه', 'Example notes: what it means and what to do') + '</h3><div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('النوع', 'Type') + '</th><th>' + T('رقم القيد (مثال)', 'Entry no. (example)') + '</th><th>' + T('مثال', 'Example') + '</th><th>' + T('تعمل إيه', 'What to do') + '</th></tr></thead><tbody>' +
-      EXAMPLES.map(x => '<tr><td><b>' + esc(x[0]) + '</b></td><td><b>🧾 ' + esc(x[3] || '-') + '</b></td><td>' + esc(x[1]) + '</td><td>' + esc(x[2]) + '</td></tr>').join('') + '</tbody></table></div>';
+    return '<details style="border:2px dashed #b58900;border-radius:10px;padding:10px 14px;margin:14px 0;background:#fffbe6">' +
+      '<summary style="cursor:pointer;font-weight:800;color:#7a5c00">💡 ' + T('أمثلة توضيحية — مش من بياناتك', 'Illustrative examples — not from your data') + '</summary>' +
+      '<p style="color:#7a5c00;font-weight:700">' + T('دي أمثلة تعليمية بس عشان تفهم كل نوع ملاحظة وتعمل إيه. مش ملاحظات على شركتك، ومش محسوبة في عدد الملاحظات الحقيقية فوق، ومفيهاش أرقام قيود أو أكواد حسابات من بياناتك. ملاحظات شركتك الحقيقية هي اللي فوق بس، بأرقام قيودها الفعلية.', 'Teaching examples only. Not findings on your company, not counted in the real findings above, and with no entry numbers or account codes from your data.') + '</p>' +
+      '<div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('النوع', 'Type') + '</th><th>' + T('مثال توضيحي', 'Illustrative example') + '</th><th>' + T('تعمل إيه', 'What to do') + '</th></tr></thead><tbody>' +
+      EXAMPLES.map(x => '<tr><td><b>' + esc(x[0]) + '</b></td><td>' + esc(x[1]) + '</td><td>' + esc(x[2]) + '</td></tr>').join('') + '</tbody></table></div></details>';
   }
   const entryCell = n => ((n.entryRefs && n.entryRefs.length) || (n.entries && n.entries.length))
     ? (n.entryRefs && n.entryRefs.length ? n.entryRefs : n.entries).slice(0, 6).map(e => { const o = e && typeof e === 'object' ? e : { no: e, year: '', key: 'no|' + e };
@@ -336,7 +342,7 @@
       const btn = (t, label, count, color) => '<button type="button" class="btn audit-type-btn" data-type="' + esc(t) + '" style="border:2px solid ' + color + ';border-radius:20px;padding:6px 14px;font-weight:700;background:' + (auType === t ? color : '#fff') + ';color:' + (auType === t ? '#fff' : '#14285a') + '">' + esc(label) + ' <span style="background:#14285a;color:#fff;border-radius:12px;padding:0 8px">' + count + '</span></button>';
       h += '<style>@media print{.au-noprint{display:none!important}}</style>' +
         '<div id="au-nav" class="au-noprint" style="position:sticky;top:0;z-index:6;background:#fff;border:2px solid #14285a;border-radius:12px;padding:10px;margin:10px 0;box-shadow:0 2px 10px rgba(20,40,90,.15)">' +
-        '<div style="font-weight:800;color:#14285a;margin-bottom:8px">📌 ' + T('الملاحظات: اضغط أي نوع يجيبلك البند ده بس', 'Findings: tap a type to jump to that section only') + ' · <span id="au-visible">' + allNotes.length + '</span>/' + allNotes.length + '</div>' +
+        '<div style="font-weight:800;color:#14285a;margin-bottom:8px">📌 ' + T('ملاحظات شركتك الحقيقية: اضغط أي نوع يجيبلك البند ده بس', 'Your company real findings: tap a type to jump to that section only') + ' · <span id="au-visible">' + allNotes.length + '</span>/' + allNotes.length + '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap">' + btn('', T('الكل', 'All'), allNotes.length, '#14285a') +
         types.map(t => btn(t, t, byT[t].length, SEV[byT[t].slice().sort((a, b) => SEV[b.sev][2] - SEV[a.sev][2])[0].sev][1])).join('') + '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><input type="search" class="audit-search" placeholder="' + T('ابحث في الملاحظات: نوع أو حساب أو رقم قيد...', 'Search findings...') + '" style="flex:1;min-width:200px;padding:8px">' +
@@ -378,7 +384,7 @@
     notes.forEach(n => rows.push([n.type, n.title, SEV[n.sev][0], (n.entries || []).join('، ') + ((n.entryRefs || []).some(e => e.year) ? ' (' + [...new Set(n.entryRefs.map(e => e.year).filter(Boolean))].join('، ') + ')' : ''), n.detail + (n.detailText ? ' || ' + n.detailText : ''), n.amt, n.evidence, n.action]));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Audit');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['النوع', 'مثال', 'تعمل إيه', 'رقم القيد (مثال)'], ...EXAMPLES]), 'Examples');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['أمثلة توضيحية — مش من بياناتك (تعليمية بس، مش محسوبة في ملاحظات الشركة)'], ['النوع', 'مثال توضيحي', 'تعمل إيه'], ...EXAMPLES]), 'Examples');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['النطاق', 'رقم القيد', 'الملاحظة', 'التاريخ'], ...manual().map(n => [n.scope === 'entry' ? 'قيد' : 'التقرير كله', n.entry, n.text, n.created])]), 'Manual notes');
     wb.Workbook = { Views: [{ RTL: true }] };
     (window.__xlsave ? window.__xlsave(wb, 'audit-report.xlsx') : XLSX.writeFile(wb, 'audit-report.xlsx'));
