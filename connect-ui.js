@@ -264,6 +264,7 @@
         + '<label>Zoho Client ID<input id="zcid" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(cn.zClientId || '') + '"></label>'
         + '<label>Zoho Client Secret<input id="zsec" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(cn.zSecret || '') + '"></label>'
         + '<label>Zoho grant code<input id="zcode" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(cn.zCode || '') + '"></label>'
+        + '<label>Zoho data centre (accounts.zoho.*)<select id="zdc" dir="ltr">' + ['com','sa','eu','in','au','jp','ca'].map(d => '<option value="' + d + '"' + (((ST.base || cn.base || '').match(/zohoapis\.(\w+)/) || [])[1] === d ? ' selected' : '') + '>accounts.zoho.' + d + '</option>').join('') + '</select></label>'
         + '<button class="btn" id="zexchange" type="button">' + T('🔁 تبديل كود Zoho والحصول على Access Token', '🔁 Exchange Zoho code for access token') + '</button>'
         + '<label>' + T('رابط الوسيط (حل CORS لتبديل Zoho، اختياري)', 'Proxy URL (CORS fix for Zoho exchange, optional)') + '<input id="cproxy" value="' + esc(ST.proxy) + '" dir="ltr" autocomplete="off" placeholder="https://recon-hub-odoo-proxy.<you>.workers.dev"></label>'
         + '<div class="hint">' + T('من API Console: Self Client + grant code بنطاق ZohoBooks.fullaccess.READ. الكود لمرة واحدة: لو رابط الوسيط مكتوب، التبديل بيتم عبر الوسيط بس (مش مباشر الأول)، ولو فاضي بيتم مباشرة مرة واحدة. التوكن يتحفظ مخفيًا مع الشركة عند تفعيل التذكّر، وOrganization ID ما بيتمسحش بعد التحديث.', 'Self Client + grant code (ZohoBooks.fullaccess.READ). The code is single-use: with a proxy URL filled, exchange goes via the proxy ONLY (never direct first); empty means one direct attempt. Token stored masked with the company on Remember; Organization ID survives reload.') + '</div>'; }
@@ -295,14 +296,15 @@
     const ct = g('ctest'); if (ct) ct.onclick = testConn;
     if (g('corg')) g('corg').addEventListener('change', e => { ST.org = e.target.value.trim(); if (ST.prog === 'zoho' && window.__RHCO && window.__RHCO.saveZoho) window.__RHCO.saveZoho({ org: ST.org }); });
     const zx = g('zexchange'); if (zx) zx.onclick = async () => {
-      const cid = (g('zcid') || {}).value || '', sec = (g('zsec') || {}).value || '', code = (g('zcode') || {}).value || '';
+      const cid = (g('zcid') || {}).value || '', sec = (g('zsec') || {}).value || '', code = String((g('zcode') || {}).value || '').replace(/[\s"']/g, '');
+      if (g('cbase')) ST.base = g('cbase').value.trim(); if (g('cproxy')) ST.proxy = g('cproxy').value.trim(); // z69: visible fields win over stale saved state (programmatic fill fires no input event)
       const org = ((g('corg') || {}).value || ST.org || '').trim(); ST.org = org;
       const cn = (window.__RHCO && window.__RHCO.conn && window.__RHCO.conn()) || {};
       const form = code.trim() ? { grant_type: 'authorization_code', client_id: cid.trim(), client_secret: sec.trim(), code: code.trim() }
         : cn.zRefresh ? { grant_type: 'refresh_token', client_id: cid.trim(), client_secret: sec.trim(), refresh_token: cn.zRefresh } : null;
       if (!cid.trim() || !sec.trim() || !form) { H().toast(T('اكتب Client ID وClient Secret وgrant code (أو refresh token محفوظ).', 'Enter Client ID, Client Secret and grant code (or a saved refresh token).')); return; }
       if (window.__RHCO && window.__RHCO.saveZoho) window.__RHCO.saveZoho({ org, zClientId: cid.trim(), zSecret: sec.trim(), zCode: code.trim() });
-      const dc = ((ST.base || '').match(/zohoapis\.(\w+)/) || [])[1] || 'sa';
+      const dc = ((g('zdc') || {}).value || ((ST.base || '').match(/zohoapis\.(\w+)/) || [])[1] || 'com'); // z69: org is on books.zoho.com; .sa default caused invalid_code
       const url = 'https://accounts.zoho.' + dc + '/oauth/v2/token';
       const body = new URLSearchParams(form).toString();
       let j = null;
@@ -317,13 +319,13 @@
           const proxy = /^https?:\/\//i.test(proxyRaw) ? proxyRaw : 'https://' + proxyRaw;
           const r = await fetch(proxy, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ target: url, zoho: true, form }) });
           j = await r.json().catch(() => null);
-          if (!r.ok || !j || !j.access_token) { const em = (j && (j.error || j.message)) || ('HTTP ' + r.status);
+          if (!r.ok || !j || !j.access_token) { const em = ((j && (j.error || j.message)) || ('HTTP ' + r.status)) + (j && j.error_description ? ' — ' + j.error_description : '') + ' [accounts.zoho.' + dc + ', z69]';
             if (/target must be|read-only proxy|origin not allowed/i.test(em)) throw new Error(T('الوسيط لسه بنسخته القديمة ومفيهوش مسار Zoho: حدّث كود Cloudflare Worker من odoo-proxy/cloudflare-worker.js واعمل Deploy، وولّد grant code جديد (الكود لمرة واحدة) واضغط التبديل تاني. (', 'Proxy worker is outdated (no Zoho route): redeploy odoo-proxy/cloudflare-worker.js, generate a NEW grant code (single-use), then exchange again. (') + em + ')');
             throw new Error(em); }
         } else {
           const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
           j = await r.json().catch(() => null);
-          if (!r.ok || !j || !j.access_token) throw new Error((j && (j.error || j.message)) || ('HTTP ' + r.status));
+          if (!r.ok || !j || !j.access_token) throw new Error(((j && (j.error || j.message)) || ('HTTP ' + r.status)) + (j && j.error_description ? ' — ' + j.error_description : '') + ' [accounts.zoho.' + dc + ', z69]');
         }
       } catch (e2) { H().toast(T('فشل تبديل Zoho' + (proxyRaw ? ' عبر الوسيط' : ' مباشرة') + ': ', 'Zoho exchange failed ' + (proxyRaw ? 'via proxy' : 'direct') + ': ') + e2.message + T(' — الكود لمرة واحدة، ولّد grant code جديد من API Console قبل إعادة المحاولة.', ' — the code is single-use; generate a new grant code in API Console before retrying.')); return; }
       ST._key = j.access_token;

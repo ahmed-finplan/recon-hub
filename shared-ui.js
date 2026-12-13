@@ -78,7 +78,7 @@
   }
   async function intakeNow(files, restoring) {
     const owner = cid(), g = gen, stale = () => g !== gen || owner !== cid();
-    if (stale()) return; // company switched: previous company's files never enter the new one
+    if (stale()) { if (!restoring && files.length && H().toast) H().toast(T('اتلغى رفع الملف لأن الشركة اتبدلت أثناء الرفع؛ ارفعه تاني في الشركة الحالية.', 'Upload cancelled because the company switched mid-upload; upload again in the current company.')); return; } // company switched
     const batch = [], recs = [];
     for (const f of files) {
       if (restoring && loaded.some(x => x.name === f.name)) continue;
@@ -87,7 +87,7 @@
           old.forEach(dropByName); if (old.length) deleteSaved(old, owner); } } // fresh pull replaces old export of same dataset
       const rec = { name: f.name, size: f.size, state: 'ok' }; loaded.push(rec); batch.push(f); recs.push(rec);
     }
-    if (!batch.length) return;
+    if (!batch.length) { if (!restoring && H().toast) H().toast(T('ما وصلش أي ملف للأداة (0 ملف)؛ جرّب الاختيار تاني من شريط البيانات.', 'No file reached the tool (0 files); pick again from the data bar.')); return; }
     loadedOwner = owner; try { localStorage.setItem('rh_loaded_owner', owner); } catch (e) { }
     /* One batch through each store: accounting build + render run once for
        all files instead of once per file (restore of 30 files rebuilt the
