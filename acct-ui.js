@@ -43,14 +43,23 @@
     A.BAD.n = 0; A.BAD.ex = []; Core.toNum.AMB.n = 0; Core.toNum.AMB.ex = [];
     const by = k => ST.files.filter(f => f.kind === k); const B = { pipes: [], err: [] };
     const run = (label, fn) => { try { return fn(); } catch (e) { B.err.push(label + ': ' + e.message); return null; } };
-    const tbAll = by('tb').concat(by('tbg')); const tbF = tbAll.find(f => /daftra-trial-balance\.csv$/i.test(f.name)) || tbAll.slice().sort((a, b) => ((b.name.match(/20\d\d/) || [0])[0]) - ((a.name.match(/20\d\d/) || [0])[0]))[0], coaF = by('coa')[0]; // cumulative TB for statements; year TBs (ميزان 2024/2025/2026) feed opening/comparison, not replace current
+    const tbAll = by('tb').concat(by('tbg'));
+    // One cumulative TB only: a fresh pull replaces old files at intake, and
+    // here the cumulative pull file wins over year TBs / old uploads. Any
+    // remaining same-scope duplicates block reports via the gate below.
+    const tbCum = tbAll.filter(f => !/(?:-|_)20\d\d\.(?:csv|xlsx?)$/i.test(f.name));
+    const tbF = tbCum.find(f => /(?:daftra|odoo)-trial-balance\.csv$/i.test(f.name)) || tbCum[0] || tbAll.slice().sort((a, b) => ((b.name.match(/20\d\d/) || [0])[0]) - ((a.name.match(/20\d\d/) || [0])[0]))[0], coaF = by('coa')[0];
+    B.dupSources = [];
+    if (tbCum.length > 1) B.dupSources.push('ميزان مراجعة تراكمي مكرر: ' + tbCum.map(f => f.name).join(' + '));
+    if (by('coa').length > 1) B.dupSources.push('دليل حسابات مكرر: ' + by('coa').map(f => f.name).join(' + '));
     if (tbF) {
       const tbP = run('ميزان المراجعة', () => tbF.kind === 'tb' ? A.pqTB(tbF.aoa) : A.genericTB(tbF.aoa));
       if (tbP) {
         B.tbP = tbP; B.pipes.push({ key: 'tb', title: 'ميزان المراجعة', p: tbP, raw: tbF.aoa, file: tbF.name });
         if (tbF.kind === 'tb' && coaF) { const cP = run('دليل الحسابات', () => A.pqCoA(coaF.aoa)); if (cP) { B.pipes.push({ key: 'coa', title: 'دليل الحسابات', p: cP, raw: coaF.aoa, file: coaF.name }); B.merged = run('الدمج', () => A.pqMerge(cP, tbP)); } }
-        else B.merged = run('الدمج', () => A.synthMerged(tbP, ST.unclass));
-        if (B.merged && window.ChartMap) { try { const co = window.__RHCO && window.__RHCO.active ? window.__RHCO.active() : null; const sv = ChartMap.loadSaved(null, co ? co.id : 'default'); if (sv && sv.map) { B.merged.t.rows.forEach(r => { const _sv = sv.map[r['كود الحساب']] || sv.map[r['اسم الحساب']]; const cat = typeof _sv === 'string' ? _sv : (_sv && _sv.cat); if (cat) { r['المستوى الثاني'] = cat; if (_sv && _sv.targetCode) r['الكود المستهدف'] = _sv.targetCode; r['المستوى الأول'] = ChartMap.L1_OF[cat]; } }); } const hdrs = ST.files.flatMap(f => (f.aoa[0] || []).map(x => String(x || ''))); const det = ChartMap.detectProgram({ headers: hdrs, fname: ST.files.map(f => f.name).join(' '), progHint: co && co.prog ? co.prog : '' }); B.chartWizard = ChartMap.buildWizard(B.merged.t.rows.filter(r => r.posting).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], type: r['نوع الحساب'], debit: r['مدين (SAR)'], credit: r['دائن (SAR)'] })), { detection: det, savedMap: sv ? sv.map : {} }); B.chartMap = B.chartWizard.mapping; } catch (e) { B.err.push('تهيئة الدليل: ' + e.message); } }
+        else { if (coaF) { const cP2 = run('دليل الحسابات', () => A.pqCoA(coaF.aoa)); if (cP2) { B.pipes.push({ key: 'coa', title: 'دليل الحسابات', p: cP2, raw: coaF.aoa, file: coaF.name }); const typeBy = {}; cP2.t.rows.forEach(r => { if (r['كود الحساب']) typeBy[String(r['كود الحساب'])] = r['نوع الحساب'] || ''; }); tbP.t.rows.forEach(r => { if (!r.Type && typeBy[String(r.Code || '')]) r.Type = typeBy[String(r.Code)]; }); } } // Odoo nature from chart, not code prefix
+          B.merged = run('الدمج', () => A.synthMerged(tbP, ST.unclass)); }
+        if (B.merged && window.ChartMap) { try { const co = window.__RHCO && window.__RHCO.active ? window.__RHCO.active() : null; const sv = ChartMap.loadSaved(null, co ? co.id : 'default'); if (sv && sv.map) { B.merged.t.rows.forEach(r => { const _sv = sv.map[r['كود الحساب']] || sv.map[r['اسم الحساب']]; const cat = typeof _sv === 'string' ? _sv : (_sv && _sv.cat); if (cat) { r['المستوى الثاني'] = cat; if (_sv && _sv.targetCode) r['الكود المستهدف'] = _sv.targetCode; r['المستوى الأول'] = ChartMap.L1_OF[cat]; } }); } const hdrs = ST.files.flatMap(f => (f.aoa[0] || []).map(x => String(x || ''))); const det = ChartMap.detectProgram({ headers: hdrs, fname: ST.files.map(f => f.name).join(' '), progHint: co && co.prog ? co.prog : '' }); B.chartWizard = ChartMap.buildWizard(B.merged.t.rows.filter(r => r.posting).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], type: r['نوع الحساب'], debit: r['مدين (SAR)'], credit: r['دائن (SAR)'] })), { detection: det, savedMap: sv ? sv.map : {} }); B.chartMap = B.chartWizard.mapping; if (B.dupSources && B.dupSources.length) { B.chartMap.gate.ok = false; B.dupSources.forEach(d => B.chartMap.gate.blockers.push('مصدر بيانات مكرر يمنع التقارير: ' + d + '. احذف النسخة القديمة أو اسحب من جديد ليستبدلها.')); } } catch (e) { B.err.push('تهيئة الدليل: ' + e.message); } }
         if (B.merged) { B.pipes.push({ key: 'merge', title: 'دمج دليل الحسابات مع ميزان المراجعة', p: B.merged, raw: null }); B.fin = run('القوائم المالية', () => A.financials(B.merged, { days: ST.pdays, vatPct: ST.vatPct })); }
       }
     }

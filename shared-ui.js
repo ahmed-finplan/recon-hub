@@ -55,8 +55,20 @@
     // never to whichever company happens to be selected first.
     const leg = all0.filter(r => r.co === undefined); if (leg.length) await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'); leg.forEach(r => { os.delete(r.k); r.co = ''; r.k = '|' + r.name + '|' + r.size; os.put(r); }); t.oncomplete = t.onerror = ok; });
     if (g !== gen || me !== cid()) { db.close(); return; }
-    const all = all0.filter(r => (r.co === undefined ? '' : r.co) === me); db.close(); const bn = {}; all.forEach(r => { if (!bn[r.name] || (r.ts || 0) >= (bn[r.name].ts || 0)) bn[r.name] = r; }); all.length = 0; Object.keys(bn).forEach(k => all.push(bn[k]));
+    const all = all0.filter(r => (r.co === undefined ? '' : r.co) === me); db.close(); const bn = {}; all.forEach(r => { const k = sourceKey(r.name) || r.name; if (!bn[k] || (r.ts || 0) >= (bn[k].ts || 0)) bn[k] = r; }); all.length = 0; Object.keys(bn).forEach(k => all.push(bn[k])); // newest source per dataset only
     if (all.length) { await intake(all.map(r => new File([r.buf], r.name, { type: r.type })), true); if (g === gen && me === cid()) H().toast(T('استرجعت ' + all.length + ' ملف محفوظ لهذه الشركة في هذا المتصفح.', 'Restored ' + all.length + ' saved file(s) for this company.')); } } catch (e) { } }
+  // One dataset = one source. A fresh pull (odoo-journals.csv) REPLACES the
+  // old manual export of the same dataset (Journal Item xlsx) and vice
+  // versa; cumulative TB replaces cumulative TB, year TBs stay separate.
+  const sourceKey = n => { const s = String(n || '').toLowerCase();
+    const m = s.match(/^(?:odoo|daftra|qoyod|zoho|wafeq|crm|generic)-([a-z-]+?)(?:-(20\d\d))?(?:-computed)?\.csv$/);
+    if (m) return m[1] + (m[2] ? '-' + m[2] : '');
+    if (/journal[_ ]?item|account\.move\.line/.test(s)) return 'journals';
+    if (/journal[_ ]?entry|account\.move(?!\.line)/.test(s)) return 'invoices';
+    if (/account\.account|chart.of.accounts|دليل/.test(s)) return 'coa';
+    if (/trial.balance|ميزان/.test(s)) { const y = s.match(/(20\d\d)/); return 'trial-balance' + (y ? '-' + y[1] : ''); }
+    return ''; };
+  const deleteSaved = async (names, owner) => { if (!names.length) return; try { const db = await idb(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.co === owner && names.includes(r.name)) os.delete(r.k); }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) {} };
   function dropByName(n) {
     const S = H().S, M = window.__MERGE, ST = window.__ACCT;
     for (let i = loaded.length - 1; i >= 0; i--) if (loaded[i].name === n) loaded.splice(i, 1);
@@ -70,7 +82,9 @@
     const batch = [], recs = [];
     for (const f of files) {
       if (restoring && loaded.some(x => x.name === f.name)) continue;
-      if (!restoring) dropByName(f.name); // a re-loaded or re-pulled file REPLACES the old copy (no stale or double data)
+      if (!restoring) { dropByName(f.name); const sk = sourceKey(f.name);
+        if (sk) { const old = loaded.filter(x => x.name !== f.name && sourceKey(x.name) === sk).map(x => x.name);
+          old.forEach(dropByName); if (old.length) deleteSaved(old, owner); } } // fresh pull replaces old export of same dataset
       const rec = { name: f.name, size: f.size, state: 'ok' }; loaded.push(rec); batch.push(f); recs.push(rec);
     }
     if (!batch.length) return;
@@ -97,7 +111,7 @@
   // Serialised: a restore/intake/pull for one company can never interleave
   // with the next company's restore.
   function intake(files, restoring) { const run = () => intakeNow(files, restoring); queue = queue.then(run, run); return queue; }
-  window.__INTAKE = { intake, loaded, unload, restore: () => restore(), company: cid, gen: () => gen, wipe, wipeCompany: id => wipe(id), clearSaved: wipe };
+  window.__INTAKE = { intake, loaded, sourceKey, unload, restore: () => restore(), company: cid, gen: () => gen, wipe, wipeCompany: id => wipe(id), clearSaved: wipe };
   // every existing drop zone / file input in the app routes through the same store
   const route = (e, files) => { e.preventDefault(); e.stopImmediatePropagation(); intake([...files]); };
   document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('.drop,.dz'); if (z && z.id !== 'gdrop' && e.dataTransfer && e.dataTransfer.files.length) route(e, e.dataTransfer.files); }, true);

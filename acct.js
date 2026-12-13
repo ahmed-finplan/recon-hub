@@ -64,7 +64,7 @@
     if (/نوع العميل|تفاصيل العميل/.test(h0)) return 'clients';
     if (/الرقم الضريبي/.test(h0) && /تعريف التسجيل/.test(h0)) return 'suppliers';
     if (/الأرصدة|مدين \(SAR\)/.test(flat) && /الكود/.test(flat)) return 'tb';
-    if (/تاريخ|date/i.test(h0) && /مدين|debit/i.test(h0) && /دائن|credit/i.test(h0) && /رقم القيد|بيان القيد|journal|description|البيان/i.test(h0)) return null; // transactions list (journals, ledger): not a trial balance
+    if (/مدين|debit/i.test(h0) && /دائن|credit/i.test(h0) && (/تاريخ|date/i.test(h0) || /رقم القيد|بيان القيد|journal|move|entry|partner|label|matching|البيان|العميل\/المورد/i.test(h0))) return null; // journal LINES (Odoo Journal Item: Date|Number|Account|Partner|Label|Debit|Credit) are never a chart/trial balance
     if (genericTB(aoa)) return 'tbg';
     return null;
   }
@@ -584,6 +584,10 @@
       if (m.name !== undefined && ((m.debit !== undefined && m.credit !== undefined) || m.balance !== undefined)) { hr = i; map = m; break; }
     }
     if (hr < 0) return null;
+    // Journal lines masquerading as a TB (128 Odoo lines became 109 unclassified
+    // "accounts", BS diff 166,627.86): a header with date/entry/partner/label
+    // next to debit/credit is transactions, not account balances.
+    if (aoa[hr].some(c => /^(date|entry|move|journal|partner|label|matching #?|number|reference|التاريخ|رقم القيد|بيان.*|العميل\/المورد)$/i.test(S(c))) && map.debit !== undefined && map.credit !== undefined) return null;
     const p = new Pipe('Trial Balance (generic import)', 'ميزان مراجعة (استيراد عام)', T([], []));
     p.step('Source', 'Excel.Workbook / Csv.Document (أي برنامج)', () => T(aoa[hr].map((_, i) => 'Column' + (i + 1)), aoa.map(r => { const o = {}; aoa[hr].forEach((_, i) => o['Column' + (i + 1)] = r[i]); return o; })));
     p.step('Find header row + map columns by name', 'Detected header row ' + (hr + 1) + ': ' + Object.keys(map).join(', '), t => t);
