@@ -393,7 +393,8 @@
       const ccCheckY = { revTotal: r2(ccListY.reduce((a, o) => a + o.rev, 0)), costTotal: r2(ccListY.reduce((a, o) => a + o.cost, 0)),
         unallocRev: unallocY.rev, unallocCost: unallocY.cost,
         unallocRevPct: yRev > 0.01 ? r2(unallocY.rev / yRev * 100) : null, unallocCostPct: yExp > 0.01 ? r2(unallocY.cost / yExp * 100) : null,
-        approxSplit: ccApprox, tieRev: r2(ccListY.reduce((a, o) => a + o.rev, 0) - yRev), tieCost: r2(ccListY.reduce((a, o) => a + o.cost, 0) - yExp) };
+        approxSplit: ccApprox, tieRev: r2(ccListY.reduce((a, o) => a + o.rev, 0) - yRev), tieCost: r2(ccListY.reduce((a, o) => a + o.cost, 0) - yExp),
+        reclassN: yl.filter(l => l.ccNote).length, reclassAmt: r2(yl.filter(l => l.ccNote).reduce((a, l) => a + (l.dr || 0) - (l.cr || 0), 0)) };
       const yNi = r2(yRev - yExp), yEq = r2(yEq0 + cumNi), yOsp = opSplit(yl);
       years[y] = { y, rev: yRev, exp: yExp, ni: yNi, opProfit: yOsp.opProfit, otherNet: yOsp.otherNet, otherRev: yOsp.otherRev, otherExp: yOsp.otherExp, margin: pctOf(yNi, yRev), expRatio: pctOf(yExp, yRev),
         assets: yAs, liab: yLi, equity: yEq, liabAssets: yAs > 0 ? pctOf(yLi, yAs) : null,

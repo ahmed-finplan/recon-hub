@@ -59,7 +59,51 @@
     }
     return companies.size===1 ? {byId} : {bad:true};
   }
-  const META = { blankNo: 0, badDates: 0, badAmounts: 0, subcent: 0, subcentDebitMicro: 0, subcentCreditMicro: 0, noCur: false, n: 0 };
+  const META = { blankNo: 0, badDates: 0, badAmounts: 0, subcent: 0, subcentDebitMicro: 0, subcentCreditMicro: 0, noCur: false, n: 0, ccReclassN: 0, ccReclassAmt: 0 };
+  // Documented cost-center reclassification (2026-12-13, Rawnq case-by-case API review).
+  // A cost line moves ONLY on evidence in the line itself, never on name similarity:
+  // (a) its narration explicitly says «مشروع <distinctive name of a center that exists
+  //     in the loaded data>» while it is tagged to another center or none — e.g. Afnan
+  //     invoice 124 (entry 0301, 58,960) tagged Watan, narration «مشروع التربية الاسلامية»;
+  //     the reverse too (entry 0357 lines tagged Tarbiya, narration فن المدائن النزهة).
+  // (b) exact documented rules below: entry number + date + account + amount + supplier
+  //     invoice number must ALL match, and the target center must exist in the data.
+  //     Ibrahim Fahd vinyl contract (invoices 1850/1862/1873/1885, cost 528,240, no
+  //     center): Polyflor English 2mm, advance 2026-05-23 after Tarbiya vinyl samples
+  //     2026-05-18, entry 0256 also carries the Tarbiya vinyl shipment customs/transport
+  //     from the UAE, client invoices 0041/0062 — no other 2026 center can absorb it.
+  // Original tag is kept on l.ccOrig and the reason on l.ccNote; totals never change.
+  const CC_DOC_RULES = [
+    { no: '239', date: '2026-05-23', code: '511', amt: 264120, inv: '1850', to: 'مدارس التربية الاسلامية' },
+    { no: '248', date: '2026-06-06', code: '511', amt: 105648, inv: '1862', to: 'مدارس التربية الاسلامية' },
+    { no: '256', date: '2026-06-13', code: '511', amt: 105648, inv: '1873', to: 'مدارس التربية الاسلامية' },
+    { no: '273', date: '2026-06-28', code: '511', amt: 52824, inv: '1885', to: 'مدارس التربية الاسلامية' }
+  ];
+  const normCcTxt = s => String(s || '').toLowerCase().replace(/[\u064b-\u0652\u0640]/g, '').replace(/[إأآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
+  function reclassCc(out) {
+    META.ccReclassN = 0; META.ccReclassAmt = 0;
+    const centers = [...new Set(out.map(l => String(l.cc || '').trim()).filter(c => c && c.indexOf(' + ') < 0))];
+    if (!centers.length) return out;
+    const generic = new Set(['مشروع', 'شركه', 'مؤسسه', 'مدارس', 'مركز', 'تكلفه', 'للمقاولات']);
+    const phrase = {};
+    centers.forEach(c => { const toks = normCcTxt(c).split(' ').filter(t => t && !generic.has(t)); if (toks.length >= 2) phrase[c] = toks.join(' '); });
+    const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out.forEach(l => {
+      if (!/^[56]/.test(l.code || '')) return;
+      const cur = String(l.cc || '').trim();
+      if (cur.indexOf(' + ') >= 0) return; // multi-center lines keep Daftra shares
+      const ds = normCcTxt(l.ds), dsAll = normCcTxt((l.ds || '') + ' ' + (l.es || ''));
+      let to = '', why = '';
+      const rule = CC_DOC_RULES.find(r => String(l.no || '').replace(/^0+/, '') === r.no && l.date === r.date && l.code === r.code && Math.abs((l.dr || 0) - r.amt) < 0.01 && dsAll.indexOf(r.inv) >= 0 && dsAll.indexOf('فينيل') >= 0 && centers.indexOf(r.to) >= 0);
+      if (rule) { to = rule.to; why = 'قاعدة موثقة: عقد فينيل إبراهيم فهد فاتورة ' + rule.inv + ' (قيد ' + l.no + ') بلا مركز، وموثق لمدارس التربية الإسلامية بمراجعة API رونق 2026-12-13'; }
+      else {
+        const hits = centers.filter(c => phrase[c] && new RegExp('(مشروع|لمشروع|بمشروع|مشروف|موقع|عمال)[^/]{0,30}' + escRe(phrase[c])).test(ds));
+        if (hits.length === 1 && hits[0] !== cur && !(cur && phrase[cur] && ds.indexOf(phrase[cur]) >= 0)) { to = hits[0]; why = 'بيان القيد يذكر المشروع صراحة: «' + phrase[to] + '»'; }
+      }
+      if (to && to !== cur) { l.ccOrig = cur; l.cc = to; l.ccpct = to + ' (100%)'; l.ccNote = why; META.ccReclassN++; META.ccReclassAmt = R2(META.ccReclassAmt + (l.dr || 0) - (l.cr || 0)); }
+    });
+    return out;
+  }
   function lines() {
     META.badDates=0; META.badAmounts=0; META.subcent=0; META.subcentDebitMicro=0; META.subcentCreditMicro=0; META.noCur=true; META.chartIssue=false;
     const d = jds(); if (!d) return null; const hx = n => d.headers.indexOf(n), hf = a => { for (let i = 0; i < a.length; i++) { const j = hx(a[i]); if (j >= 0) return j; } return -1; };
@@ -94,7 +138,7 @@
       let _code = hx('كود الحساب') >= 0 ? String(r[hx('كود الحساب')] || '').trim() : '', _acct = hx('الحساب') >= 0 ? String(r[hx('الحساب')] || '').trim() : ''; if (!_code && _acct) { const _m = ARD(_acct).match(/^\s*([1-6]\d{0,7})\s*[-–—:]?\s+(.+)$/); if (_m) { _code = _m[1]; _acct = _m[2].trim() || _acct; } }
       return { exactDebitMicro, exactCreditMicro, reportCashClass:verified, reportClaimedClass:meta(iClaimedClass), reportCurrency:meta(iCur).toUpperCase(), sourceDebit, sourceCredit, reportKey, reportId, reportCompany: meta(iCo), reportBranch: meta(iBr), reportType: meta(iTy), id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hx('رقم المصدر') >= 0 ? String(r[hx('رقم المصدر')] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hx('بيان السطر'), hx('بيان القيد'))] || '').trim(), es: hx('بيان القيد') >= 0 ? String(r[hx('بيان القيد')] || '').trim() : '', code: _code, acct: _acct, drc, crc, dr: drc / 100, cr: crc / 100, cc: hx('مركز التكلفة') >= 0 ? String(r[hx('مركز التكلفة')] || '').trim() : '', ccpct: hx('نسبة مركز التكلفة') >= 0 ? String(r[hx('نسبة مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
     }).filter(l => { if (!realDate(l.date)) { META.badDates++; return false; } return true; });
-    out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; META.unclassified = out.filter(l => !/^[1-6]/.test(l.code || '')).length; return out;
+    out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; META.unclassified = out.filter(l => !/^[1-6]/.test(l.code || '')).length; return reclassCc(out);
   }
   const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
   // FIFO ageing of open items: open side = debits for customers, credits for suppliers
