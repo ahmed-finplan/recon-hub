@@ -80,10 +80,17 @@
     const L = amortize({ amount, rate, months: Math.round(clamp(years, 0, 50, 5) * 12), grace: graceMonths || 0, freq: 1, type });
     const Lalt = amortize({ amount, rate, months: Math.round(clamp(years, 0, 50, 5) * 12), grace: graceMonths || 0, freq: 1, type: L.type === 'declining' ? 'annuity' : 'declining' });
     const tax = clamp(taxPct, 0, 100, 0) / 100;
+    const horizon = Math.max(0, feas.cf.length - 1); // study years (cf[0] = capex)
+    const loanYears = L.years.length;
+    // Balance still owed when the study horizon ends: the project cash flows
+    // stop there but the debt does not. Deduct it from the final equity cash
+    // flow (terminal settlement) so NPV/payback never flatter a long loan,
+    // and surface it as an explicit warning with the numbers.
+    const remaining = horizon > 0 && loanYears > horizon ? r2(L.years[horizon - 1].balance) : 0;
     const eqCf = feas.cf.map((c, idx) => {
       if (idx === 0) return c + amount - L.fees;
       const y = L.years[idx - 1];
-      return c - (y ? y.principal + y.interest * (1 - tax) : 0);
+      return c - (y ? y.principal + y.interest * (1 - tax) : 0) - (idx === horizon ? remaining : 0);
     });
     const disc = (feas.inputs && feas.inputs.disc || 12) / 100;
     const npv = eqCf.reduce((s, c, i) => s + c / Math.pow(1 + disc, i), 0);
@@ -93,7 +100,11 @@
       const y = L.years[idx]; if (!y || y.pay <= 0) return null;
       return (r.ebitda - r.tax) / y.pay;
     }).filter(x => x !== null);
+    const disc0 = (feas.inputs && feas.inputs.disc || 12) / 100;
     return { amount: r2(amount), equityIn: r2(capex - amount + L.fees), loan: L, loanAlt: Lalt, eqCf: eqCf.map(r2),
+      horizonYears: horizon, loanYears, remainingAfterHorizon: remaining,
+      remainingPv: remaining ? r2(remaining / Math.pow(1 + disc0, horizon)) : 0,
+      horizonWarning: remaining > 0 ? 'تنبيه مانع للاعتماد على NPV وحده: مدة القرض ' + loanYears + ' سنة أطول من أفق الدراسة ' + horizon + ' سنة، ويتبقى رصيد قرض ' + remaining.toLocaleString('en-US') + ' بعد نهاية الأفق. خُصم هذا الرصيد من التدفق النقدي لآخر سنة (قيمته الحالية ' + r2(remaining / Math.pow(1 + disc0, horizon)).toLocaleString('en-US') + ')، فالـ NPV والاسترداد بعد الخصم. مدد أفق الدراسة أو قصر مدة القرض للمقارنة العادلة.' : '',
       equityNpv: r2(npv), equityPayback: payback === null ? null : r2(payback),
       minDscr: dscrs.length ? r2(Math.min.apply(null, dscrs)) : null,
       avgDscr: dscrs.length ? r2(dscrs.reduce((s, x) => s + x, 0) / dscrs.length) : null };
@@ -142,15 +153,37 @@
     est: { method: 'contracts', contractValue: 2000000, execPct: 80, contractYears: 2, unitsMonth: 1000, unitPrice: 50,
       capDay: 100, daysMonth: 26, utilPct: 70, capPrice: 50, currentRev: 0, growthPct: 20,
       clients: 50, avgInvoice: 2000, freqYear: 6, marginPct: 35, rampMonths: 6, rampStartPct: 50, consPct: 80, optPct: 120 } };
-  try { const s = JSON.parse(localStorage.getItem('rh-loan') || 'null'); if (s) { const est0 = D.est; Object.assign(D, s); D.est = Object.assign(est0, s.est || {}); } } catch (e) { }
-  const save = () => { try { localStorage.setItem('rh-loan', JSON.stringify(D)); } catch (e) { } };
+  // Per-company state: baseline numbers pulled from one company's reports must
+  // never appear under another company. Storage key carries the company id;
+  // switching company reloads that company's own slot (or clean defaults).
+  const DEFAULTS = JSON.parse(JSON.stringify(D));
+  const coId = () => { try { const a = window.__RHCO && window.__RHCO.active(); return a ? a.id : '_none'; } catch (e) { return '_none'; } };
+  let curCo = null;
+  const slotKey = () => 'rh-loan|' + coId();
+  function loadSlot() {
+    const est0 = JSON.parse(JSON.stringify(DEFAULTS.est));
+    Object.keys(D).forEach(k => delete D[k]); Object.assign(D, JSON.parse(JSON.stringify(DEFAULTS)));
+    try { const s = JSON.parse(localStorage.getItem(slotKey()) || 'null');
+      if (s && (s.co === undefined || s.co === coId())) { Object.assign(D, s); D.est = Object.assign(est0, s.est || {}); }
+    } catch (e) { }
+    if (D.fromData && D.baselineCo && D.baselineCo !== coId()) { // belt and braces
+      ['bAssets','bLiab','bEquity','bCurrA','bCurrL','bRev','bExp','bCash','bEbitda'].forEach(k => D[k] = 0); D.fromData = false; D.baselineCo = '';
+    }
+    curCo = coId();
+  }
+  try { const legacy = localStorage.getItem('rh-loan'); // pre-isolation slot: owner unknown, park under no-company only
+    if (legacy) { if (!localStorage.getItem('rh-loan|_none')) localStorage.setItem('rh-loan|_none', legacy); localStorage.removeItem('rh-loan'); } } catch (e) { }
+  loadSlot();
+  const ensureCo = () => { if (curCo !== coId()) loadSlot(); };
+  const save = () => { ensureCo(); D.co = coId(); try { localStorage.setItem(slotKey(), JSON.stringify(D)); } catch (e) { } };
   function loadBaseline() {
+    ensureCo();
     try {
       const A = window.__RHANALYSIS && window.__RHANALYSIS();
       if (A && (A.assets || A.rev)) {
         D.bAssets = A.assets || 0; D.bLiab = A.liab || 0; D.bEquity = A.equity || 0;
         D.bCurrA = A.currA || 0; D.bCurrL = A.currL || 0; D.bRev = A.rev || 0; D.bExp = A.exp || 0;
-        D.bCash = A.cash || 0; D.bEbitda = Math.max(0, (A.ni || 0)); D.fromData = true; return true;
+        D.bCash = A.cash || 0; D.bEbitda = Math.max(0, (A.ni || 0)); D.fromData = true; D.baselineCo = coId(); return true;
       }
     } catch (e) { }
     return false;
@@ -247,6 +280,7 @@
       + '<div style="margin-top:8px"><button class="btn" id="est-feas">' + T('📐 ابعت الإيراد ده لدراسة الجدوى', 'Send this revenue to feasibility study') + '</button></div></div>';
   }
   function view() {
+    ensureCo();
     const C = calc(), L = C.L, e = en();
     const num = (k, label, step) => '<label>' + label + '<input type="number" step="' + (step || 'any') + '" data-lf="' + k + '" value="' + D[k] + '"></label>';
     let h = '<div class="card"><h3>🏦 ' + T('القروض — أثر القرض على الميزانية وقائمة الدخل والتحليل المالي', 'Loans — effect on balance sheet, income statement and analysis') + '</h3>'
@@ -396,13 +430,13 @@
     });
     const ef = $('est-feas'); if (ef) ef.onclick = () => {
       const E = estimateRevenue(D.est);
-      try { localStorage.setItem('rh-rev-feas', JSON.stringify({ rev1: E.fullAnnual, ramp1: Math.round(E.rampFactor * 100), varPct: Math.max(0, Math.min(100, 100 - D.est.marginPct)) })); } catch (e) { }
+      try { localStorage.setItem('rh-rev-feas', JSON.stringify({ co: coId(), rev1: E.fullAnnual, ramp1: Math.round(E.rampFactor * 100), varPct: Math.max(0, Math.min(100, 100 - D.est.marginPct)) })); } catch (e) { }
       const b = document.querySelector('#tabs button[data-t="feas"]');
       if (b) { b.click(); H().toast(T('الإيراد راح لدراسة الجدوى: إيراد كامل ونسبة تشغيل سنة أولى وتكاليف متغيرة من الهامش. لو الصفحة كانت مفتوحة قبل كده اعمل تحديث.', 'Revenue sent to feasibility. Refresh if it was already open.')); }
       else H().toast(T('افتح دراسة الجدوى من البحث.', 'Open feasibility from search.'));
     };
     const lb = $('loan-load'); if (lb) lb.onclick = () => { if (loadBaseline()) { save(); window.__render(); H().toast(T('اتجابت أرقام شركتك من التقارير المحمّلة.', 'Loaded your company numbers.')); } else H().toast(T('مفيش بيانات محمّلة لسه: اسحب من البرنامج أو حمّل ملفات، أو دخّل الأرقام يدويًا.', 'No loaded data yet: pull/upload first, or enter manually.')); };
-    const fb = $('loan-feas'); if (fb) fb.onclick = () => { try { localStorage.setItem('rh-loan-feas', JSON.stringify({ rate: D.rate, years: Math.max(1, Math.round((D.years * 12 + D.monthsExtra) / 12)), grace: D.grace, type: D.repayType })); } catch (e) { } const b = document.querySelector('#tabs button[data-t="feas"]'); if (b) b.click(); else H().toast(T('افتح دراسة الجدوى من البحث أو كل التقارير.', 'Open feasibility from search.')); };
+    const fb = $('loan-feas'); if (fb) fb.onclick = () => { try { localStorage.setItem('rh-loan-feas', JSON.stringify({ co: coId(), rate: D.rate, years: Math.max(1, Math.round((D.years * 12 + D.monthsExtra) / 12)), grace: D.grace, type: D.repayType })); } catch (e) { } const b = document.querySelector('#tabs button[data-t="feas"]'); if (b) b.click(); else H().toast(T('افتح دراسة الجدوى من البحث أو كل التقارير.', 'Open feasibility from search.')); };
     const x = $('loan-x'); if (x) x.onclick = () => { const C = calc(), L = C.L;
       H().download([[T('القرض', 'Loan'), [[T('المبلغ', 'Amount'), D.amount], [T('النسبة %', 'Rate %'), D.rate], [T('المدة شهور', 'Months'), C.months], [T('نوع السداد', 'Repayment type'), L.type === 'declining' ? T('قسط متناقص', 'Declining') : T('قسط ثابت', 'Fixed')], [T('أول قسط', 'First installment'), L.firstInstallment], [T('آخر قسط', 'Last installment'), L.lastInstallment], [T('فوائد الثابت', 'Fixed total interest'), C.Lfixed.totalInterest], [T('فوائد المتناقص', 'Declining total interest'), C.Ldecl.totalInterest], [T('إجمالي فوائد', 'Total interest'), L.totalInterest], [T('صافي مستلم', 'Net proceeds'), L.netProceeds], ['DSCR', C.dscrTotal === null ? '' : r2(C.dscrTotal)]]],
         [T('جدول السداد', 'Schedule'), [['#', T('التاريخ', 'Date'), T('القسط', 'Payment'), T('أصل', 'Principal'), T('فوائد', 'Interest'), T('الرصيد', 'Balance')]].concat(L.rows.map(r => [r.n, r.date, r.pay, r.principal, r.interest, r.balance]))],

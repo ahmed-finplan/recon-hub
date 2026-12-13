@@ -44,13 +44,49 @@
     if (f === '3') return 'fin_e';
     return 'pl';
   }
+  // ---- single source of truth for entry substance (closing / opening), shared with the loss bridge below.
+  // Year-end closing = explicit closing text OR a zeroing pattern, with an equity/retained counter,
+  // P&L lines on the closing side, no operating counter (cash/bank/inventory/customer/supplier),
+  // and the entry actually zeroes its P&L accounts for that year. A mid-year entry merely NAMED
+  // إقفال with an operating counter (COGS/inventory settlement) stays operating.
+  // Opening = explicit opening-balance entry with balance-sheet lines only; it is opening position,
+  // never period financing/working-capital movement.
+  const entryKinds = L => {
+    const key = l => l.reportKey || l.ek || ('row' + (l.row || ''));
+    const by = {}; L.forEach(l => { const k = key(l); (by[k] = by[k] || []).push(l); });
+    const plYear = {}; L.forEach(l => { if (/^[4-9]/.test(String(l.code || ''))) { const y = String(l.date || '').slice(0, 4); (plYear[y] = plYear[y] || {})[l.code] = (plYear[y][l.code] || 0) + (+l.dr || 0) - (+l.cr || 0); } });
+    const kinds = {};
+    Object.keys(by).forEach(k => {
+      const es = by[k], date = String((es[0] || {}).date || '');
+      const txt = es.map(l => String(l.es || '') + ' ' + String(l.ds || '') + ' ' + String(l.reportType || '')).join(' ');
+      const isPL = l => /^[4-9]/.test(String(l.code || ''));
+      const pl = es.filter(isPL), eq = es.filter(l => /^3/.test(String(l.code || '')) || /أرباح\s+(?:مبقاة|محتجزة|مرحلة)|retained\s+earnings/i.test(l.acct || ''));
+      const opCounter = es.filter(l => /^[12]/.test(String(l.code || '')) && Math.abs((+l.dr || 0) - (+l.cr || 0)) > 0.005);
+      const explicit = /(قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية\s+السنة|الحسابات)|إغلاق\s+(?:السنة|نهاية\s+السنة)|ترحيل\s+(?:الأرباح|الارباح|الخسائر)|closing\s+entry|year[- ]end\s+closing)/i.test(txt) || /^\s*(?:قيد\s+)?(?:ال)?(?:إقفال|اقفال)(?:\s|$|[-:])/.test(es.map(l => String(l.es || '')).join(' '));
+      const yearEnd = /-12-(?:2[8-9]|3[01])$/.test(date) || /-01-01$/.test(date);
+      const vy = /-01-01$/.test(date) ? String(+date.slice(0, 4) - 1) : date.slice(0, 4);
+      const ac = {}; pl.forEach(l => { ac[l.code] = (ac[l.code] || 0) + (+l.dr || 0) - (+l.cr || 0); });
+      const codes = Object.keys(ac).filter(c => Math.abs(ac[c]) > 0.005);
+      const zeroed = codes.length ? codes.filter(c => Math.abs((plYear[vy] || {})[c] || 0) <= Math.max(0.5, Math.abs(ac[c]) * 0.02)).length / codes.length : 0;
+      const opposite = pl.length && pl.every(l => /^4/.test(String(l.code || '')) ? (+l.dr || 0) - (+l.cr || 0) >= -0.005 : (+l.dr || 0) - (+l.cr || 0) <= 0.005);
+      const hasRev = pl.some(l => /^4/.test(String(l.code || ''))), hasExp = pl.some(l => /^[5-9]/.test(String(l.code || '')));
+      if (eq.length && pl.length && opposite && !opCounter.length && zeroed >= 0.9 && (explicit || (yearEnd && codes.length >= 3 && hasRev && hasExp))) { kinds[k] = 'close'; return; }
+      const openingTxt = /(الرصيد\s+الافتتاحي|قيد\s+افتتاحي|رصيد\s+أول\s+المدة|opening\s+(?:balance|entry))/i.test(txt) || /^\s*(?:افتتاحي|opening)\s*$/i.test(es.map(l => String(l.es || '')).join(' ').trim());
+      if (openingTxt && !pl.length && es.length) kinds[k] = 'open';
+    });
+    return { kinds, key };
+  };
+  window.__RHENTRYKINDS = entryKinds;
   function build(period = ST) {
     const S = window.__STMT; if (!S || !S.lines) return null; let L; try { L = S.lines(); } catch (e) { return null; } if (!L || !L.length) return null;
     PARS = null; const from = period.from, to = period.to, inP = d => (!from || d >= from) && (!to || d <= to);
-    const R = { from, to, ni: 0, rev: 0, exp: 0, accdep: 0, depExp: 0, wc: {}, inv: {}, fin: {}, cashO: 0, cashC: 0, cashMv: 0, cashAcc: {}, maybe: {}, auto: {}, other: 0, n: 0, noCash: false };
+    const R = { from, to, ni: 0, rev: 0, exp: 0, accdep: 0, depExp: 0, wc: {}, inv: {}, fin: {}, cashO: 0, cashC: 0, cashMv: 0, cashAcc: {}, maybe: {}, auto: {}, other: 0, n: 0, noCash: false, excludedClose: [], excludedOpen: [] }; const EK = entryKinds(L);
     const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
     L.forEach(l => {
       const dr = +l.dr || 0, cr = +l.cr || 0, code = String(l.code || ''), nm = String(l.acct || ''), b = bucket(code, nm), key = code + ' - ' + nm;
+      const kind = EK.kinds[EK.key(l)];
+      if (kind === 'close') { if (inP(l.date) && !R.excludedClose.some(x => x.key === EK.key(l))) R.excludedClose.push({ key: EK.key(l), no: l.no || '', date: l.date }); return; }
+      if (kind === 'open') { if (inP(l.date) && !R.excludedOpen.some(x => x.key === EK.key(l))) R.excludedOpen.push({ key: EK.key(l), no: l.no || '', date: l.date }); if (b === 'cash') { if (!to || l.date <= to) { R.cashO += dr - cr; R.cashC += dr - cr; } } return; }
       if (b === 'cash' && !RXB.test(nm) && !RX_CASH.test(nm) && autoHit(code, nm)) R.auto[key] = 1;
       if (b === 'cash') { if (from && l.date < from) R.cashO += dr - cr; if (!to || l.date <= to) R.cashC += dr - cr; if (inP(l.date)) { R.cashMv += dr - cr; add(R.cashAcc, key, dr - cr); } return; }
       if (code.charAt(0) === '1' && (b === 'wc_a' || b === 'invest') && (RX_LIKE.test(nm) || RXB.test(nm) || chain(code).some(p => RX_LIKE.test(p.name))) && !/ذمم|عملاء|مدين|receiv|مخزون/i.test(nm)) { const m = R.maybe[key] = R.maybe[key] || { mv: 0, bal: 0, par: (chain(code).slice(-1)[0] || {}).name || '' }; if (!to || l.date <= to) m.bal += dr - cr; if (inP(l.date)) m.mv += dr - cr; }
@@ -119,6 +155,7 @@
     if (R.noCash) return h + '<div style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;border-radius:8px;padding:10px 12px;line-height:1.9"><b>' + T('ما لقيتش حسابات نقدية في القيود.', 'No cash accounts found.') + '</b> ' + T('بدور على حسابات أصول (كود يبدأ بـ 1) اسمها فيه نقد أو صندوق أو خزينة أو بنك. لو حساباتك بأسماء تانية قولّي.', 'Looking for asset accounts named cash/bank.') + '</div></div>';
     const ok = Math.abs(R.diff) < 0.5;
     h += '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;line-height:1.9;font-size:13px;background:' + (ok ? '#e6f4ea' : '#fff3e0') + ';border:1px solid ' + (ok ? '#34a853' : '#ff9800') + '">' + (ok ? '✅ ' + T('القائمة متطابقة مع حركة حسابات النقدية والبنوك في الدفتر: التغير ' + fmt(R.cashMv) + '.', 'Reconciles to the cash accounts movement: ' + fmt(R.cashMv)) : '⚠️ ' + T('فيه فرق ' + fmt(R.diff) + ' بين القائمة (' + fmt(R.calc) + ') وحركة النقدية في الدفتر (' + fmt(R.cashMv) + '). غالبًا بسبب قيود غير متوازنة أو بنود في الفترة من غير الطرف المقابل في الملف المحمّل، أو قيود إقفال سنة.', 'Difference vs ledger: ' + fmt(R.diff))) + '</div>';
+    if (R.excludedClose.length || R.excludedOpen.length) h += '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#eef2ff;border:1px solid #818cf8;font-size:13px;line-height:1.9">' + (R.excludedClose.length ? T('استُبعد قيد إقفال نهاية السنة بالجوهر (يصفّر الإيرادات والمصروفات ويرحّل للأرباح المبقاة/حقوق الملكية) من صافي الربح ومن التمويل: ', 'Year-end closing excluded from profit and financing: ') + R.excludedClose.map(x => esc((x.no ? T('قيد ', 'entry ') + x.no + ' · ' : '') + x.date)).join('، ') + '. ' : '') + (R.excludedOpen.length ? T('قيد الرصيد الافتتاحي داخل الفترة عُرض كرصيد أول مدة، وليس تمويلًا ولا حركة تشغيل: ', 'Opening entry shown as opening position, not financing: ') + R.excludedOpen.map(x => esc((x.no ? T('قيد ', 'entry ') + x.no + ' · ' : '') + x.date)).join('، ') + '.' : '') + '</div>';
     h += sec(T('القائمة', 'Statement'), tbl([T('البند', 'Item'), T('المبلغ', 'Amount')], rows(R)));
     h += sec(T('تسوية مع الدفتر', 'Reconciliation to the ledger'), tbl([T('حساب النقدية / البنك', 'Cash / bank account'), T('حركة الفترة', 'Period movement')], cashRows(R).concat([row(T('إجمالي حركة النقدية في الدفتر', 'Total cash movement'), R.cashMv, 1), row(T('رصيد النقد أول الفترة', 'Opening cash'), R.cashO), row(T('رصيد النقد آخر الفترة (من الدفتر)', 'Closing cash (ledger)'), R.cashC, 1), row(T('الفرق بين القائمة والدفتر', 'Difference'), R.diff)])));
     h += '<div style="font-size:12px;color:#444;line-height:1.8;margin-top:8px"><b>' + T('طريقة التصنيف: ', 'Method: ') + '</b>' + T('النقدية = أصول (كود 1) اسمها نقد/صندوق/خزينة/بنك. الأصول الثابتة = أصول اسمها معدات/سيارات/أثاث/مباني... وتغيرها استثماري. القروض وحقوق الملكية (كود 2 قرض، كود 3) تمويلي. باقي الأصول والالتزامات (عملاء، موردين، مخزون، مقدم، مستحق) تغيرها ضمن التشغيل. الإهلاك مأخوذ من حركة حسابات «مجمع الإهلاك». أرقام الفترة من القيود المحمّلة فقط. راجع التصنيف قبل الاعتماد، ولو حساب اتصنف غلط قولّي اسمه.', 'Classification is by account code and name; review before relying on it.') + '</div>';
@@ -149,7 +186,7 @@
     document.querySelectorAll('[data-cx]').forEach(b => b.onclick = () => { const U = ux(); U.push(b.dataset.cx); uxSave(U); rr(); });
     if ($('cf-uxs')) $('cf-uxs').onclick = () => { uxSave(String($('cf-ux').value).split(/\n+/).map(x => x.trim()).filter(Boolean)); rr(); };
   }
-  window.__CF = { build, html, bucket, cashRows };
+  window.__CF = { build, html, bucket, cashRows, entryKinds };
   E.tabs.push(['cfs', '💵 التدفقات النقدية']); E.views.cfs = view; E.binds.cfs = bind;
 })();
 
@@ -228,7 +265,7 @@
       [T('النقدية والبنوك', 'Cash and banks'), T('أصل (كود 1) اسمه فيه نقد/صندوق/خزينة/بنك أو اسم بنك معروف، أو تحت أب بنك/نقد في الدليل، أو اسم منصة/محفظة (يتحسب تلقائيًا ويتعرض للمراجعة). قائمة الإضافة اليدوية: ', 'Asset accounts named cash/bank, a known bank, under a bank/cash parent, or a platform/wallet name (auto, shown for review). Manual list: ') + (ls.length ? ls.join('، ') : T('فاضية', 'empty')) + T(' | المستبعد: ', ' | excluded: ') + (no.length ? no.join('، ') : T('مفيش', 'none'))],
       [T('جاري الشركاء', 'Partner accounts'), T('"فعلي" = قيد فيه طرف نقدية/بنك. القيد من غير طرف نقدي (ترحيل، إقفال، مصروف دفعه الشريك) بيتعرض في عمود منفصل. الرصيد الختامي بيشمل الكل. نفس الشريك لو الاسم اتكتب بطريقتين، بتدمجهم أنت يدويًا لو لزم.', 'Actual = entry with a cash/bank leg; non-cash entries shown separately; closing includes all.')],
       [T('الإهلاك', 'Depreciation'), T('قسط ثابت، شهر الشراء بيتحسب كامل، قيمة الخردة صفر. الأعمار الافتراضية حسب فئة الأصل (قابلة للتعديل): سيارات وهواتف 5 سنين، أجهزة حاسب وطابعات 4 سنين، معدات وآلات وأثاث وتجهيزات 10 سنين، مباني 33 سنة، أراضي وأعمال تحت التنفيذ لا تُهلك. نفس الأعمار في جدول الإهلاك وفي جدول الأصول الثابتة بتبويب المحاسبة (النسبة = 100 ÷ العمر). ربط القيد بالأصل بالاسم/حساب المصروف، مش بتوزيع على الفترات.', 'Straight-line, purchase month in full, residual 0. Default lives by class (editable): cars/phones 5y, computers/printers 4y, equipment/furniture 10y, buildings 33y, land/WIP not depreciated. Same lives in the depreciation schedule and the accounting fixed-asset table.')],
-      [T('التدفقات النقدية', 'Cash flow'), T('قائمة متاحة في تبويبها بالطريقة غير المباشرة: صافي الربح + الإهلاك ± تغير رأس المال العامل (عملاء وموردين ومخزون وضريبة ومقدم ومستحق)، والاستثمار (شراء وبيع الأصول الثابتة)، والتمويل (قروض وحقوق ملكية وجاري الشركاء)، ثم مطابقة الناتج مع حركة حسابات النقدية والبنوك في الدفتر وعرض الفرق. التصنيف بالكود واسم الحساب، والقيود غير النقدية (شراء أصل بتمويل مباشر مثلًا) قد تُصنف تقديريًا فراجعها.', 'Available in its tab, indirect method: net profit + depreciation +/- working capital, investing (fixed assets), financing (loans/equity/partners), reconciled to cash/bank ledger movement with the difference shown. Classification by code and account name; non-cash entries may be estimated.')],
+      [T('التدفقات النقدية', 'Cash flow'), T('قائمة متاحة في تبويبها بالطريقة غير المباشرة: صافي الربح + الإهلاك ± تغير رأس المال العامل (عملاء وموردين ومخزون وضريبة ومقدم ومستحق)، والاستثمار (شراء وبيع الأصول الثابتة)، والتمويل (قروض وحقوق ملكية وجاري الشركاء)، ثم مطابقة الناتج مع حركة حسابات النقدية والبنوك في الدفتر وعرض الفرق. قيد إقفال نهاية السنة بالجوهر (يصفّر الإيرادات والمصروفات ويرحّل للأرباح المبقاة) مستبعد من الربح والتمويل، وقيد الرصيد الافتتاحي رصيد أول مدة لا تمويل. التصنيف بالكود واسم الحساب، والقيود غير النقدية (شراء أصل بتمويل مباشر مثلًا) قد تُصنف تقديريًا فراجعها.', 'Available in its tab, indirect method: net profit + depreciation +/- working capital, investing (fixed assets), financing (loans/equity/partners), reconciled to cash/bank ledger movement with the difference shown. Classification by code and account name; non-cash entries may be estimated.')],
       [T('التسامح في المطابقة', 'Tolerance'), T('فرق أقل من 0.5 ريال بيتعتبر مطابق في اختبارات التدفقات والترحيل. فرق ميزان المراجعة الصغير (زي 0.04) بيتعرض ولا بيتخفى.', 'Differences under 0.5 are treated as matching; small trial balance gaps are displayed, not hidden.')],
       [T('العملة', 'Currency'), T('كل الأرقام زي ما هي في الملف (الريال). مفيش تحويل عملة.', 'Amounts as in the file; no currency conversion.')],
       [T('ما تفعله الأداة', 'What the tool does'), T('بتقرا وتحلل وتعرض بس. مفيش تعديل في برنامج المحاسبة. الكتابة في برنامج تاني بتتم فقط بتأكيدك الصريح.', 'Reads and analyses only; writes elsewhere only with your explicit confirmation.')],
@@ -263,7 +300,9 @@
   const setMap = m => { try { localStorage.setItem(coKey('rh_lbmap'), JSON.stringify(m)); } catch (e) { } };
   function calc() {
     const L0 = lines(); if (!L0) return null; const map = getMap();
-    const L = L0.filter(l => (!LB.from || (l.date && l.date >= LB.from)) && (!LB.to || (l.date && l.date <= LB.to)));
+    const EK = window.__RHENTRYKINDS ? window.__RHENTRYKINDS(L0) : { kinds: {}, key: l => l.ek };
+    const excludedClose = [], excludedOpen = [];
+    const L = L0.filter(l => (!LB.from || (l.date && l.date >= LB.from)) && (!LB.to || (l.date && l.date <= LB.to))).filter(l => { const kd = EK.kinds[EK.key(l)]; if (kd === 'close' || kd === 'open') { const arr = kd === 'close' ? excludedClose : excludedOpen; if (!arr.some(x => x.key === EK.key(l))) arr.push({ key: EK.key(l), no: l.no || '', date: l.date }); return false; } return true; });
     const acc = {}; L.forEach(l => { const c = String(l.code || ''); if (!/^[4-9]/.test(c)) return; const k = c + ' - ' + (l.acct || ''); const a = acc[k] = acc[k] || { k, code: c, name: l.acct || '', dr: 0, cr: 0, n: 0, ls: [] }; a.dr += +l.dr || 0; a.cr += +l.cr || 0; a.n++; a.ls.push(l); });
     const rev = [], grp = { cogs: [], opex: [], dep: [], prov: [], oinc: [] }, unsure = [];
     Object.keys(acc).forEach(k => { const a = acc[k]; a.net = r2(a.cr - a.dr); // + = income, - = expense
@@ -283,7 +322,7 @@
     const oinc = sum(grp.oinc, a => a.net);
     const gross = r2(R - cost.cogs), opProfit = r2(gross - cost.opex), preNC = r2(opProfit + oinc), net = r2(preNC - cost.dep - cost.prov);
     const tot = r2(L.reduce((t, l) => /^4/.test(String(l.code || '')) ? t + ((+l.cr || 0) - (+l.dr || 0)) : /^[5-9]/.test(String(l.code || '')) ? t - ((+l.dr || 0) - (+l.cr || 0)) : t, 0));
-    return { R, rev, grp, cost, oinc, gross, opProfit, preNC, net, tot, tie: Math.abs(net - tot) < 0.005, unsure, nl: L.length, nonCash: r2(cost.dep + cost.prov) };
+    return { R, rev, grp, cost, oinc, gross, opProfit, preNC, net, tot, tie: Math.abs(net - tot) < 0.005, unsure, nl: L.length, nonCash: r2(cost.dep + cost.prov), excludedClose, excludedOpen };
   }
   const sg = v => v < -0.005 ? '-' + fmt(-v) : fmt(v);
   function rowsOf(C) {
@@ -297,6 +336,7 @@
     const C = calc(); let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('جسر الخسارة: من الإيرادات إلى صافي النتيجة', 'Loss bridge: revenue to net result') + '</h1>';
     if (!C) return h + '<p>' + T('حمّل ملف القيود اليومية الأول.', 'Load the journal file first.') + '</p></div>';
     h += '<div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(LB.from || T('من البداية', 'start')) + ' → ' + esc(LB.to || T('للنهاية', 'end')) + ' | ' + T('سطور: ', 'Lines: ') + C.nl + '</div>';
+    if (C.excludedClose.length || C.excludedOpen.length) h += '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#eef2ff;border:1px solid #818cf8;font-size:13px;line-height:1.9">' + (C.excludedClose.length ? T('النتيجة قبل قيد إقفال نهاية السنة (مستبعد بالجوهر: يصفّر الإيرادات والمصروفات ويرحّل للأرباح المبقاة): ', 'Result is pre-closing (closing excluded by substance): ') + C.excludedClose.map(x => esc((x.no ? T('قيد ', 'entry ') + x.no + ' · ' : '') + x.date)).join('، ') + '. ' : '') + (C.excludedOpen.length ? T('قيد الرصيد الافتتاحي ليس إيرادًا ولا مصروفًا فاستُبعد: ', 'Opening entry excluded: ') + C.excludedOpen.map(x => esc((x.no ? T('قيد ', 'entry ') + x.no + ' · ' : '') + x.date)).join('، ') + '.' : '') + '</div>';
     h += '<table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:13.5px">';
     rowsOf(C).forEach(r => { const col = r.v < -0.005 ? '#b91c1c' : '#14285a'; const can = !forPrint && r.key; h += '<tr style="border-bottom:1px solid #e5e7eb;' + (r.bold ? 'background:#f1f5f9;font-weight:700' : '') + '"><td style="padding:6px 8px">' + esc(r.lab) + (can ? ' <small style="color:#64748b">▾</small>' : '') + '</td><td style="padding:6px 8px;text-align:left;direction:ltr;color:' + col + '">' + (can ? '<a href="#" data-lbk="' + r.key + '" style="color:' + col + ';text-decoration:underline">' + sg(r.v) + '</a>' : sg(r.v)) + '</td></tr>';
       if (!forPrint && r.key && LB.open[r.key]) { h += '<tr><td colspan="2" style="padding:4px 14px;background:#fafafa"><div style="max-height:260px;overflow:auto;font-size:12px">' + accs(C, r.key).sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).map(a => '<div style="display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed #e5e7eb"><a href="#" data-lba="' + esc(a.k) + '">' + esc(a.k) + ' (' + a.n + ')</a><span dir="ltr">' + sg(a.net) + '</span></div>' + (LB.open['a|' + a.k] ? '<div style="font-size:11px;color:#444;padding:2px 10px">' + a.ls.slice().sort((x, y) => Math.abs((+y.dr || 0) - (+y.cr || 0)) - Math.abs((+x.dr || 0) - (+x.cr || 0))).slice(0, 12).map(l => esc(T('قيد ', 'Entry ') + (l.no || '') + ' | ' + (l.date || '') + ' | ' + (l.ds || '') + ' | ') + sg(r2((+l.cr || 0) - (+l.dr || 0)))).join('<br>') + '</div>' : '')).join('') + '</div></td></tr>'; } });

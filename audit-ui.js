@@ -56,6 +56,8 @@
     if (/جاري\s+(الشريك|الشركاء)|رأس\s*المال|راس\s*المال|أرباح\s+(مبقاة|محتجزة|مرحلة)|احتياطي|capital|retained/i.test(n)) return ['3', 'حقوق ملكية (جاري الشريك ممكن 33/34 أو 1212)', 'عالية'];
     if (/عملاء|عميل|ذمم مدينة|مدينون|receivable|customer/i.test(n) && !/مورد/.test(n)) return ['1', 'أصول — عملاء (مثال 12041)', 'عالية'];
     if (/مورد|supplier|vendor/i.test(n)) return ['2', 'التزامات — موردون (مثال 2211)', 'عالية'];
+    if (/مصروف|مصاريف|عمولات?|رسوم/.test(n) && /بنكي|بنك|bank/i.test(n)) return ['5', 'مصروفات بنكية (ليست أصلًا رغم كلمة بنك)', 'عالية'];
+    if (/رواتب|أجور|اجور|مصروف|مصاريف|إيجار|ايجار/.test(n) && /مستحق|accrued/i.test(n)) return null; // ambiguous: accrued liability (2) or expense (5) by substance, never a high wrong-group flag from the name alone
     if (/مقدم|prepaid/i.test(n)) return ['1', 'أصول — مصروفات مدفوعة مقدمًا', 'عالية'];
     if (/بنك|مصرف|نقد|صندوق|خزين|bank|cash/i.test(n)) return ['1', 'أصول — نقد وبنوك', 'عالية'];
     if (/مخزون|inventory/i.test(n)) return ['1', 'أصول — مخزون', 'عالية'];
@@ -85,11 +87,17 @@
     const names = {}; list.forEach(a => { const k = normName(a.name); if (k) (names[k] = names[k] || []).push(a); });
     // Parent/type key: same name under DIFFERENT parents (e.g. مصروف تسويق تحت بيعي
     // وكود تاني تحت إداري، أو عميل ومورد بنفس الاسم) is legitimate, NOT a duplicate.
-    const parentKey = code => { const c = String(code || '');
+    const nameByCode = {}; list.forEach(a => { if (a.code && !nameByCode[a.code]) nameByCode[a.code] = a.name; });
+    const actualParent = code => { const c = String(code || ''); let best = '';
+      Object.keys(nameByCode).forEach(k => { if (k !== c && c.startsWith(k) && k.length > best.length) best = k; });
+      return best; };
+    const parentKey = code => { const c = String(code || ''), ap = actualParent(c); if (ap) return ap;
       if (/^12041/.test(c)) return '12041'; if (/^1204/.test(c)) return '1204';
       if (/^2211/.test(c)) return '2211'; if (/^1212/.test(c)) return '1212';
-      return c.length >= 3 ? c.slice(0, 2) : c; };
-    const parentLab = code => implicitParent(code) || (parentKey(code) + ' ' + (GROUP[String(code)[0]] || ''));
+      const imp = implicitParent(c); return imp ? imp.split(' ')[0] : (c.length >= 2 ? c.slice(0, 1) : c); };
+    const parentLab = code => { const ap = actualParent(code);
+      return ap ? ap + ' ' + (nameByCode[ap] || '') + T(' (أب فعلي من الدليل)', ' (actual parent from chart)')
+        : (implicitParent(code) || (parentKey(code) + ' ' + (GROUP[String(code)[0]] || ''))) + T(' (أب ضمني من الكود، لا سطر أب في الدليل)', ' (implicit parent from code)'); };
     Object.values(names).forEach(group => {
       const byCode = {}; group.forEach(a => { if (a.code && !byCode[a.code]) byCode[a.code] = a; });
       const allAccts = Object.values(byCode); if (allAccts.length < 2) return;
@@ -104,7 +112,7 @@
       const blocks = accts.map(a => {
         const lines = allLines.filter(l => String(l.code || '') === a.code).slice().sort((x, y) => String(x.date).localeCompare(String(y.date)));
         totalEntries += lines.length;
-        lines.forEach(l => { entryNos.push(l.no || ('سطر ' + l.row));
+        lines.forEach(l => { entryNos.push({ no: String(l.no || ('سطر ' + l.row)), date: l.date || '', year: String(l.date || '').slice(0, 4), key: l.reportKey || l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('سطر ' + l.row))) });
           textParts.push(a.code + ' | قيد ' + (l.no || ('سطر ' + l.row)) + ' | ' + (l.date || '') + ' | مدين ' + fmt(l.dr || 0) + ' | دائن ' + fmt(l.cr || 0) + ' | ' + (l.ds || l.es || '')); });
         const rows = lines.length ? lines.map(l => '<tr><td><b>🧾 ' + esc(l.no || ('سطر ' + l.row)) + '</b></td><td>' + esc(l.date || '-') + '</td><td>' + fmt(l.dr || 0) + '</td><td>' + fmt(l.cr || 0) + '</td><td>' + esc(l.ds || l.es || '-') + '</td></tr>').join('')
           : '<tr><td colspan="5">' + T('لا قيود محملة على الكود ده في الفترة دي — الحساب موجود في الدليل بس.', 'No loaded entries on this code.') + '</td></tr>';
@@ -163,12 +171,16 @@
   }
   function auditNotes(D) {
     const L = (D && D.L) || [], out = [];
-    const push = (type, sev, title, detail, amt, evidence, action, entries, extra) => out.push({ type, sev, title, detail, amt: r2(Math.abs(amt || 0)), evidence: evidence || '', action: action || '', entries: [...new Set((entries || []).map(x => String(x == null ? '' : x).trim()).filter(Boolean))], extra: (extra && extra.html) || '', detailText: (extra && extra.text) || '' });
+    const entryRef = l => ({ no: String(l.no || ('سطر ' + l.row)), date: l.date || '', year: String(l.date || '').slice(0, 4), key: l.reportKey || l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('سطر ' + l.row))) });
+    const push = (type, sev, title, detail, amt, evidence, action, entries, extra) => { const seenK = new Set(), ents = [];
+      (entries || []).forEach(x => { const e = x && typeof x === 'object' ? x : { no: String(x == null ? '' : x).trim(), date: '', year: '', key: 'no|' + String(x == null ? '' : x).trim() };
+        if (!e.no || seenK.has(e.key)) return; seenK.add(e.key); ents.push(e); });
+      out.push({ type, sev, title, detail, amt: r2(Math.abs(amt || 0)), evidence: evidence || '', action: action || '', entries: ents.map(e => e.no), entryRefs: ents, extra: (extra && extra.html) || '', detailText: (extra && extra.text) || '' }); };
     const byEnt = {}; L.forEach(l => { const k = l.ek || l.no || ('r' + l.row); (byEnt[k] = byEnt[k] || []).push(l); });
     const entLab = es => T('قيد ', 'Entry ') + (es[0].no || ('سطر ' + es[0].row)) + ' | ' + es[0].date;
-    const entNos = (...groups) => groups.flatMap(es => es.map(l => l.no || ('سطر ' + l.row)));
+    const entNos = (...groups) => groups.flatMap(es => es.map(entryRef));
     // duplicates: identical whole entries on same date (recurring monthly amounts on other dates are NOT flagged)
-    const sig = es => es.map(l => [l.code, Math.round((l.dr || 0) * 100), Math.round((l.cr || 0) * 100)].join(':')).sort().join(',');
+    const sig = es => es.map(l => [l.code, Math.round((l.dr || 0) * 100), Math.round((l.cr || 0) * 100), String(l.cc || '').trim()].join(':')).sort().join(','); // cost center is part of identity: same amounts on different projects are not duplicates
     const sigG = {}; Object.keys(byEnt).forEach(k => { const es = byEnt[k]; const key = es[0].date + '|' + sig(es); (sigG[key] = sigG[key] || []).push(es); });
     const dupSmall = [];
     Object.values(sigG).filter(g => g.length > 1).forEach(g => {
@@ -251,7 +263,8 @@
     if (noDs.length) push('بيان ناقص', 'low', T('قيود بدون بيان', 'Entries without narration'), noDs.length + T(' قيد: ', ' entries: ') + noDs.slice(0, 5).map(entLab).join('، '),
       noDs.reduce((t, es) => t + es.reduce((a, l) => a + (l.dr || 0), 0), 0), T('لا بيان على أي سطر', 'No narration on any line'), T('أضف بيانًا يشرح العملية ومستندها.', 'Add narration explaining transaction.'), entNos(...noDs.slice(0,20)));
     try { const A = window.__ATTCHK && window.__ATTCHK(D); if (A && A.mode !== 'none' && A.rows.length) push('مرفق ناقص', 'low', T('قيود بلا مرفقات', 'Entries without attachments'),
-      A.rows.length + T(' قيد', ' entries'), A.rows.reduce((t, r) => t + (r.amt || 0), 0), T('من عمود المرفقات/قائمة القيود المرفقة', 'From attachments column/list'), T('ارفع المستندات المؤيدة أو وثّق سبب عدم وجودها.', 'Attach supporting documents.')); } catch (e) { }
+      A.rows.length + T(' قيد: ', ' entries: ') + A.rows.slice(0, 5).map(r => r.no + ' | ' + (r.date || '')).join('، ') + (A.rows.length > 5 ? ' +' + (A.rows.length - 5) : ''), A.rows.reduce((t, r) => t + (r.amt || 0), 0), T('من عمود المرفقات/قائمة القيود المرفقة', 'From attachments column/list'), T('ارفع المستندات المؤيدة أو وثّق سبب عدم وجودها.', 'Attach supporting documents.'),
+      A.rows.slice(0, 20).map(r => { const l = L.find(x => String(x.no || ('سطر ' + x.row)) === String(r.no) && String(x.date || '') === String(r.date || '')); return l ? entryRef(l) : { no: String(r.no), date: r.date || '', year: String(r.date || '').slice(0, 4), key: String(r.date || '').slice(0, 4) + '|' + r.no }; })); } catch (e) { }
     // large round amounts (operating expenses only; assets/partners/closing excluded)
     const roundL = L.filter(l => /^[56]/.test(l.code) && net(l) >= 50000 && Math.abs(net(l) % 10000) < 0.01 && !/إقفال|افتتاحي/.test(String(l.es || '') + String(l.ds || '')));
     if (roundL.length) push('مبلغ كبير دائري', 'low', T('مبالغ مصروفات كبيرة دائرية: ' + roundL.length + ' سطر', 'Large round expense amounts'),
@@ -260,7 +273,7 @@
       T('اطلب مستند أكبرها بس وتأكد من التفصيل.', 'Request document for the largest only.'), entNos(roundL.slice(0, 20)));
     // negative balances by account nature (cumulative incl. pre-period)
     const bal = {}; [...(D.opnAll || []), ...L].forEach(l => { const k = l.code + ' - ' + l.acct; bal[k] = bal[k] || { code: String(l.code || ''), acct: l.acct, v: 0, lines: [] }; bal[k].v += net(l); bal[k].lines.push(l); });
-    const balEntries = o => [...new Set(o.lines.slice().sort((a, b) => Math.abs(net(b)) - Math.abs(net(a))).slice(0, 8).map(l => l.no || ('سطر ' + l.row)))];
+    const balEntries = o => o.lines.slice().sort((a, b) => Math.abs(net(b)) - Math.abs(net(a))).slice(0, 8).map(entryRef);
     const negSoft = [];
     Object.values(bal).forEach(o => {
       if (/مجمع|accumulated|مردودات|مرتجع|خصم مسموح|ضريبة.*(مدفوع|مدخلات|مشتريات)/i.test(o.acct) || /شريك|عهد/.test(o.acct)) return; // natural contra: مردودات مبيعات مدينة، ضريبة مدفوعة مدينة
@@ -284,10 +297,10 @@
       T('راجع مصدرها وتقريب النظام المصدر.', 'Check source rounding.'));
     try { chartNotes(D, push); } catch (e) { }
     // every note shows entry number(s): fill from composing lines of the account code in detail
-    out.forEach(n => { if (n.entries && n.entries.length) return;
+    out.forEach(n => { if (n.entryRefs && n.entryRefs.length) return;
       const codes = [...String(n.detail || '').matchAll(/\b\d{3,}\b/g)].map(m => m[0]);
       const lines = L.filter(l => codes.includes(String(l.code || ''))).sort((a, b) => Math.abs(net(b)) - Math.abs(net(a)));
-      n.entries = [...new Set(lines.slice(0, 8).map(l => l.no || ('سطر ' + l.row)))]; });
+      n.entryRefs = lines.slice(0, 8).map(l => ({ no: String(l.no || ('سطر ' + l.row)), date: l.date || '', year: String(l.date || '').slice(0, 4), key: l.reportKey || l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('سطر ' + l.row))) })); n.entries = n.entryRefs.map(e => e.no); });
     out.sort((a, b) => SEV[b.sev][2] - SEV[a.sev][2] || b.amt - a.amt);
     return out;
   }
@@ -308,8 +321,9 @@
     return '<h3 style="color:#14285a">💡 ' + T('أمثلة ملاحظات: يعني إيه وتعمل إيه', 'Example notes: what it means and what to do') + '</h3><div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('النوع', 'Type') + '</th><th>' + T('رقم القيد (مثال)', 'Entry no. (example)') + '</th><th>' + T('مثال', 'Example') + '</th><th>' + T('تعمل إيه', 'What to do') + '</th></tr></thead><tbody>' +
       EXAMPLES.map(x => '<tr><td><b>' + esc(x[0]) + '</b></td><td><b>🧾 ' + esc(x[3] || '-') + '</b></td><td>' + esc(x[1]) + '</td><td>' + esc(x[2]) + '</td></tr>').join('') + '</tbody></table></div>';
   }
-  const entryCell = n => (n.entries && n.entries.length)
-    ? n.entries.slice(0, 6).map(e => '<button type="button" class="btn audit-entry-link" data-entry="' + esc(e) + '" title="' + T('افتح سطور القيد', 'Open entry lines') + '" style="padding:1px 8px;font-weight:700">🧾 ' + esc(e) + '</button>').join(' ') + (n.entries.length > 6 ? ' <span style="font-size:11px;color:#555">+' + (n.entries.length - 6) + ' ' + T('قيد آخر', 'more') + '</span>' : '')
+  const entryCell = n => ((n.entryRefs && n.entryRefs.length) || (n.entries && n.entries.length))
+    ? (n.entryRefs && n.entryRefs.length ? n.entryRefs : n.entries).slice(0, 6).map(e => { const o = e && typeof e === 'object' ? e : { no: e, year: '', key: 'no|' + e };
+        return '<button type="button" class="btn audit-entry-link" data-entry="' + esc(o.no) + '" data-ekey="' + esc(o.key || '') + '" data-year="' + esc(o.year || '') + '" title="' + T('افتح سطور القيد (بنفس السنة والمصدر)', 'Open entry lines (same year/source)') + '" style="padding:1px 8px;font-weight:700">🧾 ' + esc(o.no) + (o.year ? ' · ' + esc(o.year) : '') + '</button>'; }).join(' ') + ((n.entryRefs || n.entries).length > 6 ? ' <span style="font-size:11px;color:#555">+' + ((n.entryRefs || n.entries).length - 6) + ' ' + T('قيد آخر', 'more') + '</span>' : '')
     : '<span style="color:#888">—</span>';
   function auditReport(D, onlyType) {
     const allNotes = auditNotes(D);
@@ -361,7 +375,7 @@
     const notes = auditNotes(D), S = summary(notes);
     const rows = [['تقرير Audit — خلاصة الملاحظات'], ['من', D.from, 'إلى', D.to], ['إجمالي', notes.length, 'عالية', S.bySev.high, 'متوسطة', S.bySev.med, 'منخفضة', S.bySev.low, 'مبلغ معرض تقريبي', S.exposure], [],
       ['النوع', 'الملاحظة', 'الخطورة', 'رقم القيد', 'القيد / الحساب', 'المبلغ', 'الدليل', 'الإجراء المقترح']];
-    notes.forEach(n => rows.push([n.type, n.title, SEV[n.sev][0], (n.entries || []).join('، '), n.detail + (n.detailText ? ' || ' + n.detailText : ''), n.amt, n.evidence, n.action]));
+    notes.forEach(n => rows.push([n.type, n.title, SEV[n.sev][0], (n.entries || []).join('، ') + ((n.entryRefs || []).some(e => e.year) ? ' (' + [...new Set(n.entryRefs.map(e => e.year).filter(Boolean))].join('، ') + ')' : ''), n.detail + (n.detailText ? ' || ' + n.detailText : ''), n.amt, n.evidence, n.action]));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Audit');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['النوع', 'مثال', 'تعمل إيه', 'رقم القيد (مثال)'], ...EXAMPLES]), 'Examples');
@@ -373,7 +387,7 @@
   E.views.notes = function () {
     const D = window.__EXPDATA && window.__EXPDATA();
     if (!D) return origView();
-    const entOpts = [...new Map((D.L || []).filter(l => l.no).map(l => [String(l.no), l])).values()].slice(0, 2000)
+    const entOpts = [...new Map((D.L || []).filter(l => l.no).map(l => [l.reportKey || l.ek || (String(l.date || '').slice(0, 4) + '|' + l.no), l])).values()].slice(0, 2000)
       .map(l => '<option value="' + esc(l.no) + '">' + esc(l.no) + ' · ' + esc(l.date || '') + ' · ' + esc(String(l.ds || l.es || l.acct || '').slice(0, 60)) + '</option>').join('');
     const ctl = '<div class="card" data-noflt="1"><h3>🔎 ' + T('تقرير Audit', 'Audit report') + '</h3>' +
       '<div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" id="au-pdf">🖨 PDF / ' + T('طباعة Audit', 'Print Audit') + '</button><button class="btn" id="au-xl">⬇ Excel Audit</button>' +
@@ -417,8 +431,10 @@
     const entIn = document.getElementById('au-entry');
     if (entIn) entIn.oninput = () => { const sc = document.getElementById('au-scope'); if (sc && entIn.value.trim()) sc.value = 'entry'; };
     document.querySelectorAll('.audit-entry-link').forEach(b => b.onclick = () => {
-      const d = D(); if (!d) return; const no = b.dataset.entry;
-      const lines = (d.L || []).filter(l => String(l.no || ('سطر ' + l.row)) === String(no));
+      const d = D(); if (!d) return; const no = b.dataset.entry, ekey = b.dataset.ekey || '', yr = b.dataset.year || '';
+      const lines = (d.L || []).filter(l => ekey && !ekey.startsWith('no|')
+        ? (l.reportKey || l.ek || (String(l.date || '').slice(0, 4) + '|' + (l.no || ('سطر ' + l.row)))) === ekey
+        : String(l.no || ('سطر ' + l.row)) === String(no) && (!yr || String(l.date || '').slice(0, 4) === yr));
       let ov = document.getElementById('au-entry-ov'); if (ov) ov.remove();
       ov = document.createElement('div'); ov.id = 'au-entry-ov';
       ov.style.cssText = 'position:fixed;inset:0;background:rgba(10,20,50,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:14px';

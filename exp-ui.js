@@ -2161,4 +2161,353 @@
   function viewShr() { return '<div class="card"><p role="alert">' + esc(htmlHold()) + '</p></div>'; }
   function bindShr() {}
   E.tabs.push(['shr', '📤 مشاركة للمراجعة']); E.views.shr = viewShr; E.binds.shr = bindShr;
+
+  // ===== VAT reconciliation by authority counterpart (Rawnq hawasm07 API facts) =====
+  // Radical model, replacing the old "settlement components are the quarter" model:
+  //  * Summarised authority accrual Dr 215002 / Cr 217001: the 215002 debit is NOT
+  //    input VAT (it would double-count inputs already booked on purchases); the
+  //    217001 credit is the quarter's settlement due. Payment is Dr 217001 / Cr bank.
+  //  * A cumulative clearing (J0709: Dr 215001 564,966.61 / Cr 215002 544,937.03 /
+  //    Cr 217001 20,029.58) clears cumulative account balances; its authority credit
+  //    is the CURRENT quarter's due only. It is never added on top of Q1+Q2, and the
+  //    quarter due is never derived as cumulative-net minus prior dues (that invented
+  //    a 5,477.46 Q3 settlement that does not exist).
+  //  * Unclaimed-input carry: due = calculated - carryIn + carryOut. CarryOut is
+  //    derived from claimed inputs vs journal inputs (or a documented carry balance
+  //    via opt.documentedCarry), bounded by available inputs; anything that cannot
+  //    be explained by carry stays visible as diffAfterCarry, never hidden in carry.
+  //  * Authority entries are classified by counterpart account: 215xxx VAT accounts
+  //    => VAT; 216/5234 => income tax (separate); zakat payable/expense => zakat
+  //    (separate). Overpayments stay a separate debit balance on 217001.
+  //  * Draft-marked entries are excluded entirely.
+  // acct.js/acct-ui.js are untouched: exp-ui loads after them, so wrapping
+  // Acct.vatJournalCalc here is the single intervention point.
+  const TAXR = (function () {
+    const r2 = x => Math.round((+x || 0) * 100) / 100;
+    const ard = x => String(x == null ? '' : x).replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 1632)).replace(/[۰-۹]/g, c => String(c.charCodeAt(0) - 1776));
+    const norm = l => {
+      let code = ard(l.code || '').trim(), acct = String(l.acct || '').trim();
+      const cm = code.match(/^([1-6]\d*)/); code = cm ? cm[1] : '';
+      if (!code && acct) { const m = ard(acct).match(/^\s*([1-6]\d{0,9})\s*[-–—:]?\s+(.+)$/); if (m) { code = m[1]; acct = m[2].trim() || acct; } }
+      let date = ard(l.date || '').trim().slice(0, 10);
+      const dm = date.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+      if (dm) { let d = +dm[1], m = +dm[2]; if (m > 12 && d <= 12) { const t = d; d = m; m = t; } date = (m >= 1 && m <= 12 && d >= 1 && d <= 31) ? dm[3] + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') : ''; }
+      else if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = '';
+      return Object.assign({}, l, { date, code, acct, src: String(l.src || l.source || ''), eid: String(l.eid || l.entity_id || ''), ds: String(l.ds || ''), eds: String(l.eds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
+    };
+    const sum = (arr, f) => arr.reduce((a, l) => a + f(l), 0);
+    const nm = l => String(l.acct || '');
+    const isDraft = e => e.lines.some(l => {
+      const marks = [l.status, l.state, l.posted, l.draft, l.isDraft, l['حالة'], l['الحالة'], l.ds, l.eds, l.src].map(x => String(x == null ? '' : x)).join(' ');
+      return l.draft === true || l.isDraft === true || /مسودة|غير\s*مرحّ?ل|unposted|\bdraft\b/i.test(marks);
+    });
+    const isAuth = l => /^217/.test(l.code) && (/^217001/.test(l.code) || /هيئة|قيمة\s*مضافة|zatca|\bvat\b/i.test(nm(l)));
+    const isInter = l => (/^215003/.test(l.code) || /تحت\s*التسوية|under\s*settlement/i.test(nm(l))) && /^[12]/.test(l.code || '2');
+    const isOutA = l => /^2150+1/.test(l.code) || (/^215/.test(l.code) && /محصلة|مخرجات|output/i.test(nm(l)));
+    const isInA = l => /^2150+2/.test(l.code) || (/^215/.test(l.code) && /مدفوعة|مدخلات|input|recoverable/i.test(nm(l)));
+    const isVatA = l => /^215/.test(l.code) || isOutA(l) || isInA(l);
+    const isIncomeAcct = l => (/^216/.test(l.code) && /دخل|income/i.test(nm(l))) || /ضريب[ةه]\s*(ال)?دخل\s*(المستحقة|مستحقة)/i.test(nm(l));
+    const isIncomeExp = l => /^5234/.test(l.code) || (/^[56]/.test(l.code) && /ضريب[ةه]\s*(ال)?دخل|income\s*tax/i.test(nm(l)));
+    // 217001 is the VAT authority account even when its name says هيئة الزكاة
+    // والضريبة والجمارك; zakat payable is another account (e.g. 217002).
+    const isZakatPay = l => !/^217001/.test(l.code) && (/زكاة\s*(المستحقة|مستحقة)/i.test(nm(l)) || (/^217/.test(l.code) && /زكاة/.test(nm(l)) && !/قيمة\s*مضافة/.test(nm(l))));
+    const isZakatExp = l => /^[56]/.test(l.code) && /زكاة/.test(nm(l)) && !/هيئة/.test(nm(l));
+    const isBank = l => /بنك|مصرف|نقد|صندوق|bank|cash/i.test(nm(l)) || /^120[12]/.test(l.code);
+    const isFine = l => /^[56]/.test(l.code) && /غرام|fine|penalt/i.test(nm(l));
+    const qOf = date => { const y = +String(date).slice(0, 4), mo = +String(date).slice(5, 7); return { y, q: Math.floor((mo - 1) / 3) + 1, mo, dy: +String(date).slice(8, 10) }; };
+    const qKey = (y, q) => y + 'Q' + q;
+    function explicitQ(desc, date) {
+      const m = String(desc || '').match(/الربع\s*(الأول|الاول|1|الثاني|2|الثالث|3|الرابع|4)/) || String(desc || '').match(/\bQ([1-4])\b/i);
+      if (!m || !date) return null;
+      const qq = /الأول|الاول|^1$/.test(m[1]) ? 1 : /الثاني|^2$/.test(m[1]) ? 2 : /الثالث|^3$/.test(m[1]) ? 3 : 4;
+      const ym = String(desc || '').match(/\b(20\d{2})\b/);
+      const dq = qOf(date);
+      return { y: ym ? +ym[1] : (qq > dq.q ? dq.y - 1 : dq.y), q: qq };
+    }
+    function evQuarter(desc, date) {
+      const ex = explicitQ(desc, date); if (ex) return ex;
+      const d = qOf(date);
+      if (d.mo % 3 === 1) return d.q === 1 ? { y: d.y - 1, q: 4 } : { y: d.y, q: d.q - 1 }; // month after quarter-end: settles previous quarter
+      return { y: d.y, q: d.q };
+    }
+    function groupEntries(lines) {
+      const ent = {};
+      lines.forEach((l, i) => { const k = l.eid ? [l.src, 'e' + l.eid].join('|') : (l.no !== '' && l.no !== null && l.no !== undefined) ? [l.src, l.date, 'n' + l.no, l.eds].join('|') : l.ds ? l.date + '|d' + l.ds : 'x' + i; (ent[k] || (ent[k] = { key: k, lines: [], date: l.date, no: l.no })).lines.push(l); });
+      const out = [];
+      Object.values(ent).forEach(g => {
+        const chunks = []; let cur = [], bal = 0;
+        g.lines.forEach(l => { cur.push(l); bal += l.dr - l.cr; if (cur.length >= 2 && Math.abs(bal) < 0.005) { chunks.push(cur); cur = []; bal = 0; } });
+        if (!cur.length && chunks.length > 1) chunks.forEach((c, i) => out.push({ key: g.key + '#' + i, lines: c, date: g.date, no: g.no }));
+        else out.push(g);
+      });
+      out.forEach(e => { e.date = e.lines.map(l => l.date).filter(Boolean).sort()[0] || e.date; e.desc = e.lines.map(l => l.eds || l.ds).filter(Boolean).join(' — '); });
+      return out;
+    }
+    let last = null;
+    function calc(origVat, lines, opt) {
+      opt = opt || {};
+      const entries = groupEntries((lines || []).map(norm).filter(l => l.date));
+      const accruals = [], payments = [], incomeTax = [], zakat = [], kept = [];
+      let draftEntries = 0, draftLines = 0;
+      entries.forEach(e => {
+        const L = e.lines;
+        if (isDraft(e)) { draftEntries++; draftLines += L.length; return; }
+        const hasVat = L.some(isVatA), hasAuth = L.some(isAuth), hasInter = L.some(isInter);
+        const hasRev = L.some(l => /^4/.test(l.code));
+        const hasParty = L.some(l => /^2211/.test(l.code) || /^1204/.test(l.code) || /مورد|عميل|عملاء|supplier|customer/i.test(nm(l)));
+        const purchBase = L.filter(l => /^[56]/.test(l.code) && !isFine(l) && !isIncomeExp(l) && !isZakatExp(l));
+        const fine = sum(L.filter(isFine), l => l.dr - l.cr);
+        const descVat = /قيمة\s*مضافة|value\s*added|\bvat\b/i.test(e.desc);
+        // Income tax / zakat: classified by counterpart, never in the VAT table.
+        if ((L.some(isIncomeAcct) || L.some(isIncomeExp)) && !hasVat && !hasAuth) {
+          const acc = sum(L.filter(isIncomeAcct), l => l.cr - l.dr), pay = sum(L.filter(isIncomeAcct), l => l.dr - l.cr);
+          const exp = sum(L.filter(isIncomeExp), l => l.dr - l.cr);
+          if (acc > 0.005) incomeTax.push({ date: e.date, no: e.no, desc: e.desc, kind: 'accrual', amount: r2(acc), expense: r2(exp) });
+          else if (pay > 0.005) incomeTax.push({ date: e.date, no: e.no, desc: e.desc, kind: 'payment', amount: r2(pay) });
+          else if (exp > 0.005 && L.some(isBank)) incomeTax.push({ date: e.date, no: e.no, desc: e.desc, kind: 'payment', amount: r2(exp) });
+          return;
+        }
+        if ((L.some(isZakatPay) || (L.some(isZakatExp) && (hasAuth || L.some(isBank)))) && !hasVat && !descVat) {
+          const acc = sum(L.filter(l => isZakatPay(l) || isAuth(l)), l => l.cr - l.dr), pay = sum(L.filter(l => isZakatPay(l) || isAuth(l)), l => l.dr - l.cr);
+          const exp = sum(L.filter(isZakatExp), l => l.dr - l.cr);
+          if (acc > 0.005) zakat.push({ date: e.date, no: e.no, desc: e.desc, kind: 'accrual', amount: r2(acc), expense: r2(exp) });
+          else if (pay > 0.005) zakat.push({ date: e.date, no: e.no, desc: e.desc, kind: 'payment', amount: r2(pay) });
+          else if (exp > 0.005 && L.some(isBank)) zakat.push({ date: e.date, no: e.no, desc: e.desc, kind: 'payment', amount: r2(exp) });
+          return;
+        }
+        const outDr = sum(L.filter(isOutA), l => l.dr), inCr = sum(L.filter(isInA), l => l.cr), inDr = sum(L.filter(isInA), l => l.dr);
+        const authCr = sum(L.filter(isAuth), l => l.cr - l.dr), interCr = sum(L.filter(isInter), l => l.cr - l.dr);
+        const authDr = sum(L.filter(isAuth), l => l.dr - l.cr), interDr = sum(L.filter(isInter), l => l.dr - l.cr);
+        const bankCr = sum(L.filter(isBank), l => l.cr - l.dr);
+        const clean = !hasRev && !hasParty && purchBase.length === 0;
+        if (clean && outDr > 0.005 && inCr > 0.005 && (authCr + interCr > 0.005 || bankCr > 0.005) && (hasAuth || hasInter || descVat)) {
+          // Clearing: gross components may be cumulative; authority/intermediary
+          // credit (or bank credit) is the due. Never derive due from gross net
+          // minus prior quarters.
+          const due = authCr + interCr > 0.005 ? authCr + interCr : outDr - inCr;
+          accruals.push({ date: e.date, no: e.no, desc: e.desc, kind: 'clearing', due: r2(due), grossOut: r2(outDr), grossIn: r2(inCr), fine: r2(fine), payDirect: authCr + interCr > 0.005 ? 0 : r2(due) });
+          return;
+        }
+        if (clean && inDr > 0.005 && authCr + interCr > 0.005) {
+          // Summarised accrual Dr 215002 / Cr 217001: exclude the 215002 debit
+          // from calculated inputs; due is the authority credit.
+          accruals.push({ date: e.date, no: e.no, desc: e.desc, kind: 'summarised', due: r2(authCr + interCr), grossOut: null, grossIn: null, fine: r2(fine), payDirect: 0 });
+          return;
+        }
+        if (clean && (authDr + interDr) > 0.005 && bankCr > 0.005) {
+          payments.push({ date: e.date, no: e.no, desc: e.desc, amount: r2(authDr + interDr), fine: r2(fine), hint: explicitQ(e.desc, e.date) });
+          return;
+        }
+        if (clean && inDr > 0.005 && bankCr > 0.005 && descVat && /استحقاق|سداد|تسوية/.test(e.desc)) {
+          accruals.push({ date: e.date, no: e.no, desc: e.desc, kind: 'summarised', due: r2(inDr), grossOut: null, grossIn: null, fine: r2(fine), payDirect: r2(inDr) });
+          return;
+        }
+        kept.push(e);
+      });
+      const base = origVat(kept.flatMap(e => e.lines), opt);
+      const qsAll = base.qsAll || [];
+      const ensureQ = (y, q) => {
+        let Q = qsAll.find(x => x.y === y && x.q === q);
+        if (!Q) {
+          const a = y + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(y, q * 3, 0)).toISOString().slice(0, 10);
+          Q = { y, q, a, b, c: { salesBase: 0, outVat: 0, inVat: 0, inBase: 0, retOutVat: 0, retInVat: 0, retSalesBase: 0, retPurchBase: 0, moveOut: 0, moveIn: 0, moveGen: 0, settlePay: 0, settleNet: 0, out: [], inn: [], rev: [], accts: [] }, net: 0, paid: 0, pays: [], settleNet: 0, settleOut: 0, settleIn: 0, settleEntries: [], payEntries: [], hasSettle: false, diffNet: null, diffOut: null, diffIn: null };
+          qsAll.push(Q); qsAll.sort((x, z) => x.a < z.a ? -1 : 1);
+        }
+        return Q;
+      };
+      // Attribute accruals. Cumulative clearing: gross output far above the
+      // date-quarter's journal output and close to cumulative journal output
+      // through that quarter => date quarter, due = authority credit itself.
+      accruals.forEach(ac => {
+        const dq = qOf(ac.date);
+        ac.cumulative = false;
+        if (ac.kind === 'clearing' && ac.grossOut) {
+          const Qd = qsAll.find(x => x.y === dq.y && x.q === dq.q);
+          const cumOut = qsAll.filter(x => x.y === dq.y && x.q <= dq.q).reduce((a, x) => a + (x.c.outVat || 0), 0);
+          if (Qd && ac.grossOut > Math.max(Qd.c.outVat, 1) * 1.3 && Math.abs(ac.grossOut - cumOut) <= Math.max(1000, cumOut * 0.02)) ac.cumulative = true;
+        }
+        ac.evQ = ac.cumulative ? { y: dq.y, q: dq.q } : evQuarter(ac.desc, ac.date);
+        ac.scope = ac.cumulative ? 'cumulative' : 'quarterly';
+        ensureQ(ac.evQ.y, ac.evQ.q);
+      });
+      payments.forEach(p => { if (p.hint) ensureQ(p.hint.y, p.hint.q); });
+      // Original-engine payments/settlements on kept lines (direct shapes with
+      // no authority account) still count once.
+      (base.settleEntries || []).filter(e => e.kind === 'payment' && Math.abs(e.pay) > 0.005).forEach(e => {
+        payments.push({ date: e.date, no: e.no, desc: e.desc, amount: r2(e.pay), fine: r2(e.fine || 0), hint: e.evQ || explicitQ(e.desc, e.date), fromBase: true });
+      });
+      const docCarry = opt.documentedCarry || opt.carryOut || {};
+      let carry = 0;
+      qsAll.forEach((Q, idx) => {
+        const out = r2(Q.c.outVat || 0), inn = r2(Q.c.inVat || 0), calcNet = r2(out - inn);
+        const mine = accruals.filter(ac => ac.evQ.y === Q.y && ac.evQ.q === Q.q);
+        let due = null, claimedOut = null, claimedIn = null, hasGross = false;
+        if (mine.length) {
+          due = r2(sum(mine, ac => ac.due));
+          const gross = mine.filter(ac => ac.kind === 'clearing' && !ac.cumulative);
+          if (gross.length && gross.length === mine.length) { hasGross = true; claimedOut = r2(sum(gross, ac => ac.grossOut)); claimedIn = r2(sum(gross, ac => ac.grossIn)); }
+          else { claimedOut = out; claimedIn = r2(out - due); }
+        } else if (Q.hasSettle) {
+          due = r2(Q.settleNet || 0);
+          if (Q.settleEntries && Q.settleEntries.length) { hasGross = true; claimedOut = r2(Q.settleOut || 0); claimedIn = r2(Q.settleIn || 0); }
+          else { claimedOut = out; claimedIn = r2(out - due); }
+        }
+        const carryIn = r2(carry);
+        const documented = docCarry[qKey(Q.y, Q.q)] !== undefined ? r2(docCarry[qKey(Q.y, Q.q)]) : null;
+        let carryOut, carrySource, diffAfter = null;
+        if (due !== null) {
+          const implied = hasGross ? r2(inn + carryIn - claimedIn) : r2(due - calcNet + carryIn);
+          const available = r2(inn + carryIn);
+          if (documented !== null) { carryOut = documented; carrySource = 'documented'; }
+          else if (Math.abs(implied) <= 0.01) { carryOut = 0; carrySource = 'none'; }
+          else if (implied < 0) { carryOut = 0; carrySource = 'none-negative-implied'; }
+          else if (implied > available + 0.005) { carryOut = Math.max(available, 0); carrySource = 'capped-available-inputs'; }
+          else { carryOut = implied; carrySource = hasGross ? 'claimed-inputs-diff' : 'due-vs-calculated'; }
+          diffAfter = r2(calcNet - carryIn + carryOut - due);
+          if (!hasGross) claimedIn = r2(inn + carryIn - carryOut);
+        } else if (documented !== null) { carryOut = documented; carrySource = 'documented'; }
+        else if (Math.abs(out) < 0.005 && Math.abs(inn) < 0.005) { carryOut = carryIn; carrySource = 'pass-through'; }
+        else { carryOut = 0; carrySource = 'unknown-no-settlement'; }
+        carry = carryOut;
+        Q.net = calcNet; Q.carryIn = carryIn; Q.carryOut = r2(carryOut); Q.carrySource = carrySource;
+        Q.dueSettle = due; Q.hasSettle = due !== null; Q.settleNet = due === null ? 0 : due;
+        Q.claimedOut = claimedOut; Q.claimedIn = claimedIn;
+        Q.settleOut = claimedOut === null ? 0 : claimedOut; Q.settleIn = claimedIn === null ? 0 : claimedIn;
+        Q.diffAfterCarry = diffAfter; Q.diffNet = diffAfter;
+        Q.diffOut = hasGross ? r2(out - claimedOut) : (due === null ? null : 0);
+        Q.diffIn = due === null ? null : r2((inn + carryIn - carryOut) - claimedIn);
+        Q.due = due !== null ? due : r2(calcNet - carryIn + carryOut);
+        Q.credit = Q.due < 0 ? r2(-Q.due) : 0;
+        Q.paid = 0; Q.pays = []; Q.over = 0;
+        Q.recon = { y: Q.y, q: Q.q, a: Q.a, b: Q.b, out, inn, calc: calcNet, carryIn, due, carryOut: Q.carryOut, diffAfterCarry: diffAfter, claimedOut, claimedIn, carrySource, cumulative: mine.some(ac => ac.cumulative) };
+        Q._accruals = mine; Q._idx = idx;
+      });
+      // Explanations (plain, one sentence each).
+      qsAll.forEach((Q, i) => {
+        const R = Q.recon, next = qsAll[i + 1];
+        let s;
+        if (R.due === null) s = Math.abs(R.calc) < 0.005 ? 'لا ضريبة محسوبة ولا قيد تسوية في الربع ده.' : 'لسه مفيش قيد استحقاق/تسوية للربع ده، فالمحسوب ' + fmt(R.calc) + ' رصيد مستحق من القيود بس ومش تسوية مسجلة.';
+        else if (R.diffAfterCarry !== null && Math.abs(R.diffAfterCarry) > 1) s = 'فيه فرق حقيقي ' + fmt(R.diffAfterCarry) + ' بعد المرحل، ما اتخفاش جوه المرحل؛ راجع مخرجات/مدخلات الربع مقابل قيد التسوية.';
+        else if (R.carryOut > 0.005 && R.carryIn > 0.005) s = 'دخلت مدخلات مرحلة ' + fmt(R.carryIn) + ' وخرجت مدخلات مرحلة ' + fmt(R.carryOut) + ' للربع التالي، وبكده المحسوب بيطابق المستحق.';
+        else if (R.carryOut > 0.005) s = 'مدخلات القيود أكبر من المطالب بها في التسوية بـ ' + fmt(R.carryOut) + '، فاترحلت للربع التالي؛ عشان كده المستحق موجب رغم إن المحسوب ممكن يكون سالب.' + (next && next.hasSettle ? ' ودخولها الربع التالي بيأكدها.' : ' ولسه تأكيدها بدخولها ربع تالي.');
+        else if (R.carryIn > 0.005) s = 'دخلت مدخلات مرحلة من الربع اللي فات ' + fmt(R.carryIn) + ' فقللت المستحق، ومفيش مرحل خارج.';
+        else s = 'لا مرحل داخل ولا مرحل خارج؛ المحسوب من القيود يساوي مستحق التسوية' + (R.diffAfterCarry && Math.abs(R.diffAfterCarry) <= 0.01 ? ' وفرق ' + fmt(R.diffAfterCarry) + ' تقريب بس.' : '.');
+        if (R.cumulative) s += ' قيد التسوية إجمالياته متراكمة من أول السنة، لكن صافي دائن الهيئة فيه هو مستحق الربع ده بس وما اتجمعش فوق الأرباع اللي فاتت.';
+        R.explain = s; Q.explain = s;
+      });
+      // Payments allocate only to accrued dues (oldest first); excess is a
+      // separate carried overpayment debit on the authority account.
+      const overpayments = [];
+      payments.slice().sort((a, b) => a.date < b.date ? -1 : 1).forEach(p => {
+        let amt = r2(p.amount);
+        if (amt <= 0) { overpayments.push({ date: p.date, no: p.no, amount: amt, desc: p.desc }); return; }
+        // Only ended quarters (or the quarter named in the narration): an
+        // overpayment must stay a separate debit balance, not be absorbed by
+        // a later quarter that had not ended when the payment was made.
+        let cand = qsAll.filter(Q => Q.hasSettle && (Q.b < p.date || (p.hint && Q.y === p.hint.y && Q.q === p.hint.q)) && Q.dueSettle - Q.paid > 0.005);
+        if (p.hint) { const h = cand.find(Q => Q.y === p.hint.y && Q.q === p.hint.q); if (h) cand = [h].concat(cand.filter(Q => Q !== h)); }
+        cand.forEach(Q => { if (amt <= 0.005) return; const t = Math.min(r2(Q.dueSettle - Q.paid), amt); Q.paid = r2(Q.paid + t); Q.pays.push({ date: p.date, no: p.no, amount: t }); amt = r2(amt - t); });
+        if (amt > 0.005) overpayments.push({ date: p.date, no: p.no, amount: amt, desc: p.desc });
+        p.allocated = r2(p.amount - Math.max(amt, 0)); p.excess = Math.max(amt, 0);
+      });
+      accruals.forEach(ac => { if (ac.payDirect > 0.005) { const Q = ensureQ(ac.evQ.y, ac.evQ.q); const t = Math.min(ac.payDirect, Math.max(r2(Q.dueSettle - Q.paid), 0)); Q.paid = r2(Q.paid + t); Q.pays.push({ date: ac.date, no: ac.no, amount: t }); } });
+      qsAll.forEach(Q => {
+        Q.rem = Q.hasSettle ? Math.max(r2(Q.dueSettle - Q.paid), 0) : Math.max(Q.due, 0);
+        Q.setl = Q.paid;
+        Q.st = Q.hasSettle && Q.diffAfterCarry !== null && Math.abs(Q.diffAfterCarry) > 1 ? 'يوجد فرق حقيقي بعد المرحل — راجع الفرق'
+          : !Q.hasSettle && Math.abs(Q.net) < 0.5 && !Q.carryIn ? 'لا ضريبة'
+          : !Q.hasSettle ? 'رصيد مستحق محسوب — لسه مفيش قيد تسوية'
+          : Q.rem < 1 && Q.paid > 0.5 ? 'تم تسويته وسداده'
+          : Q.rem < 1 ? 'تمت التسوية'
+          : Q.paid > 0.5 ? 'تسوية جزئية — بانتظار باقي السداد'
+          : 'تمت التسوية — بانتظار السداد';
+        Q.recon.paid = Q.paid; Q.recon.rem = Q.rem; Q.recon.status = Q.st;
+      });
+      const settleEntries = [];
+      accruals.forEach(ac => {
+        const Q = ensureQ(ac.evQ.y, ac.evQ.q);
+        settleEntries.push({ date: ac.date, no: ac.no, desc: ac.desc, kind: 'settlement', scope: ac.scope, cumulative: ac.cumulative, evQ: ac.evQ, settleOut: ac.grossOut || 0, settleIn: ac.grossIn || 0, settleNet: ac.due, pay: ac.payDirect || 0, fine: ac.fine || 0, derivedOut: Q.claimedOut, derivedIn: Q.claimedIn, derivedNet: ac.due, authorityKind: ac.kind });
+      });
+      payments.forEach(p => settleEntries.push({ date: p.date, no: p.no, desc: p.desc, kind: 'payment', scope: 'payment', evQ: p.hint || evQuarter(p.desc, p.date), settleOut: 0, settleIn: 0, settleNet: 0, pay: p.amount, fine: p.fine || 0, excess: p.excess || 0 }));
+      (base.settleEntries || []).filter(e => e.kind !== 'payment').forEach(e => settleEntries.push(e));
+      settleEntries.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+      const dueQs = qsAll.filter(Q => Q.hasSettle);
+      base.settleEntries = settleEntries;
+      base.settlements = settleEntries.filter(e => e.kind === 'settlement');
+      base.settleTotals = { out: r2(sum(dueQs, Q => Q.claimedOut || 0)), inn: r2(sum(dueQs, Q => Q.claimedIn || 0)), net: r2(sum(dueQs, Q => Q.dueSettle || 0)), pay: r2(sum(payments, p => p.amount) + sum(accruals, ac => ac.payDirect || 0)), fine: r2(sum(settleEntries, e => e.fine || 0)) };
+      const y0 = base.year;
+      base.qs = [1, 2, 3, 4].map(q => qsAll.find(Q => String(Q.y) === String(y0) && Q.q === q) || (() => {
+        const a = y0 + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', b = new Date(Date.UTC(+y0, q * 3, 0)).toISOString().slice(0, 10);
+        const Q = { y: +y0, q, a, b, c: { salesBase: 0, outVat: 0, inVat: 0, inBase: 0, retOutVat: 0, retInVat: 0, retSalesBase: 0, retPurchBase: 0, moveOut: 0, moveIn: 0, moveGen: 0, settlePay: 0, settleNet: 0, out: [], inn: [], rev: [], accts: [] }, net: 0, paid: 0, pays: [], carryIn: 0, carryOut: 0, due: 0, dueSettle: null, rem: 0, setl: 0, st: 'لا ضريبة', settleNet: 0, settleOut: 0, settleIn: 0, hasSettle: false, diffNet: null, diffAfterCarry: null, diffOut: null, diffIn: null, explain: 'لا ضريبة محسوبة ولا قيد تسوية في الربع ده.' };
+        Q.recon = { y: Q.y, q, a, b, out: 0, inn: 0, calc: 0, carryIn: 0, due: null, carryOut: 0, diffAfterCarry: null, explain: Q.explain, paid: 0, rem: 0, status: Q.st };
+        return Q;
+      })());
+      const inPeriod = qsAll.filter(Q => (!opt.from || Q.b >= opt.from) && (!opt.to || Q.a <= opt.to));
+      if (base.cur) {
+        base.cur.carryIn = inPeriod.length ? inPeriod[0].carryIn : 0;
+        base.cur.carryOut = inPeriod.length ? inPeriod[inPeriod.length - 1].carryOut : 0;
+        base.cur.settleNet = r2(sum(inPeriod.filter(Q => Q.hasSettle), Q => Q.dueSettle || 0));
+        base.cur.settlePay = r2(sum(payments.filter(p => (!opt.from || p.date >= opt.from) && (!opt.to || p.date <= opt.to)), p => p.amount));
+        base.cur.diffAfterCarry = inPeriod.length && inPeriod.every(Q => Q.hasSettle) ? r2(sum(inPeriod, Q => Q.diffAfterCarry || 0)) : null;
+      }
+      const side = arr => ({ entries: arr, accrual: r2(sum(arr.filter(x => x.kind === 'accrual'), x => x.amount)), paid: r2(sum(arr.filter(x => x.kind === 'payment'), x => x.amount)), balance: r2(sum(arr.filter(x => x.kind === 'accrual'), x => x.amount) - sum(arr.filter(x => x.kind === 'payment'), x => x.amount)) });
+      base.recon = { quarters: base.qs.map(Q => Q.recon), quartersAll: qsAll.map(Q => Q.recon), incomeTax: side(incomeTax), zakat: side(zakat), overpayments, authorityDebitBalance: r2(sum(overpayments, x => x.amount)), draftEntries, draftLines, accruals, payments };
+      base.incomeTax = base.recon.incomeTax; base.zakatAuthority = base.recon.zakat;
+      base.overpayments = overpayments; base.authorityDebitBalance = base.recon.authorityDebitBalance;
+      base.draftEntries = draftEntries;
+      last = base;
+      return base;
+    }
+    function html(R) {
+      R = R || last; if (!R || !R.recon) return '';
+      const rows = R.recon.quarters.map(x => '<tr><td>ربع ' + x.q + ' (' + esc(x.a) + ' إلى ' + esc(x.b) + ')</td><td class="n">' + fmt(x.out) + '</td><td class="n">' + fmt(x.inn) + '</td><td class="n">' + fmt(x.calc) + '</td><td class="n">' + fmt(x.carryIn) + '</td><td class="n">' + (x.due === null ? '— لا تسوية بعد' : fmt(x.due)) + '</td><td class="n">' + fmt(x.carryOut) + '</td><td class="n">' + (x.diffAfterCarry === null ? '—' : fmt(x.diffAfterCarry)) + '</td><td>' + esc(x.explain || '') + '</td></tr>').join('');
+      const dueQs = R.recon.quarters.filter(x => x.due !== null);
+      const tot = '<tr class="tot"><td>إجمالي الأرباع المسوّاة</td><td class="n">' + fmt(r2(sum(dueQs, x => x.out))) + '</td><td class="n">' + fmt(r2(sum(dueQs, x => x.inn))) + '</td><td class="n">' + fmt(r2(sum(dueQs, x => x.calc))) + '</td><td></td><td class="n">' + fmt(r2(sum(dueQs, x => x.due))) + '</td><td></td><td class="n">' + fmt(r2(sum(dueQs, x => x.diffAfterCarry || 0))) + '</td><td>الإجمالي من مستحق كل ربع لوحده؛ إجماليات القيد المتراكم ما اتجمعتش فوق الأرباع اللي فاتت.</td></tr>';
+      let h = '<div id="rh-tax-recon"><h4>مطابقة ضريبة القيمة المضافة بالمرحل: المحسوب من القيود مقابل مستحق التسوية</h4>'
+        + '<div class="hint">المستحق = المحسوب − مرحل داخل + مرحل خارج. المرحل هو مدخلات في القيود ما اتطالبتش في تسوية الربع واترحلت للربع اللي بعده. الفرق بعد المرحل لازم يبقى صفر أو تقريب؛ أي فرق حقيقي بيظهر زي ما هو ومش بيستخبى في المرحل.</div>'
+        + '<div class="tbl"><table><thead><tr><th>الربع</th><th>مخرجات القيود</th><th>مدخلات القيود</th><th>المحسوب (مخرجات − مدخلات)</th><th>مرحل داخل</th><th>مستحق تسوية</th><th>مرحل خارج</th><th>فرق بعد مرحل</th><th>تفسير بسيط</th></tr></thead><tbody>' + rows + tot + '</tbody></table></div>';
+      const sideHtml = (title, S) => S && S.entries.length ? '<h4>' + title + ' (منفصلة، لا تدخل جدول القيمة المضافة)</h4><div class="tbl"><table><thead><tr><th>التاريخ</th><th>رقم القيد</th><th>النوع</th><th>المبلغ</th><th>البيان</th></tr></thead><tbody>'
+        + S.entries.map(x => '<tr><td>' + esc(x.date) + '</td><td>' + esc(String(x.no == null ? '' : x.no)) + '</td><td>' + (x.kind === 'accrual' ? 'استحقاق' : 'سداد') + '</td><td class="n">' + fmt(x.amount) + '</td><td>' + esc(x.desc || '') + '</td></tr>').join('')
+        + '<tr class="tot"><td colspan="3">الرصيد المستحق</td><td class="n">' + fmt(S.balance) + '</td><td>استحقاق ' + fmt(S.accrual) + ' − سداد ' + fmt(S.paid) + '</td></tr></tbody></table></div>' : '';
+      h += sideHtml('ضريبة الدخل', R.recon.incomeTax) + sideHtml('الزكاة', R.recon.zakat);
+      if (R.recon.overpayments.length) h += '<h4>زيادة سداد الهيئة المرحّلة (رصيد مدين منفصل)</h4><div class="hint">دي مبالغ اتسددت زيادة عن مستحق الأرباع المسوّاة، فهي رصيد مدين على حساب الهيئة ومش بتقلل مستحق ربع لسه ما اتسوّاش: '
+        + R.recon.overpayments.map(x => esc(x.date) + ' قيد ' + esc(String(x.no == null ? '' : x.no)) + ' زيادة ' + fmt(x.amount)).join('، ')
+        + '. إجمالي الرصيد المدين المرحّل: <b>' + fmt(R.recon.authorityDebitBalance) + '</b>.</div>';
+      if (R.recon.draftEntries) h += '<div class="hint">استُبعدت ' + R.recon.draftEntries + ' قيود مسودة موسومة من كل أرقام الضريبة.</div>';
+      return h + '</div>';
+    }
+    return { calc, html, last: () => last };
+  })();
+  window.__RHTAX = TAXR;
+  if (window.Acct && window.Acct.vatJournalCalc && !window.Acct.__rhTaxReconWrapped) {
+    const origVatJournalCalc = window.Acct.vatJournalCalc;
+    window.Acct.vatJournalCalc = function (lines, opt) { return TAXR.calc(origVatJournalCalc, lines, opt); };
+    window.Acct.__rhTaxReconWrapped = true;
+  }
+  // Replace acct-ui's old quarter table (computed vs settlement, no carry) with
+  // the reconciliation table above, in place, whenever the tax page renders.
+  try {
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      let busy = false;
+      const paint = () => {
+        if (busy || document.getElementById('rh-tax-recon')) return;
+        const tables = document.querySelectorAll('table');
+        for (const t of tables) {
+          if (/الصافي المحسوب من القيود/.test(t.textContent || '') && TAXR.last()) {
+            busy = true;
+            const wrap = document.createElement('div'); wrap.innerHTML = TAXR.html();
+            const box = t.parentElement && t.parentElement.classList && t.parentElement.classList.contains('tbl') ? t.parentElement : t;
+            // Drop the old heading/hint that described the no-carry model.
+            let prev = box.previousElementSibling;
+            if (prev && /الصافي المحسوب = ضريبة المخرجات/.test(prev.textContent || '')) { const p2 = prev.previousElementSibling; prev.remove(); prev = p2; }
+            if (prev && /مطابقة كل ربع لوحده/.test(prev.textContent || '')) prev.remove();
+            box.replaceWith(wrap.firstChild);
+            busy = false;
+            break;
+          }
+        }
+      };
+      new MutationObserver(() => setTimeout(paint, 0)).observe(document.body, { childList: true, subtree: true });
+    }
+  } catch (e) { }
 })();

@@ -62,7 +62,17 @@
       '<button class="b" id="ga-xls">⬇ Excel</button><button class="b" id="ga-pdf">🖨 PDF / ' + T('طباعة', 'Print') + '</button></div>' +
       (Y2 && Y2.partial ? '<p style="color:#b45309;line-height:1.8">⚠ ' + T('سنة ' + Y2.y + ' جزئية حتى ' + Y2.lastDate + ' (' + Y2.months + ' شهر من القيود المحمّلة)، فمقارنتها بسنة كاملة ليست على نفس الأساس ولا تُعمَّم على السنة كلها.', 'Year ' + Y2.y + ' is partial; comparison is not like-for-like and is not annualised.') + '</p>' : '');
     // performance summary
-    const liqG = grade(A.currentRatio, 2, 1), profG = A.ni < 0 ? G.w : grade(A.margin, 15, 5), debtG = A.equity <= 0 ? G.w : grade(A.liabAssets, 40, 65, true);
+    // Qualification gates (root rule): unclassified current/non-current balances block every
+    // liquidity verdict; ROA/ROE/turnover grades are annual only for an actual ~1-year period,
+    // otherwise the figure is labelled period/non-annualized with no annual grade.
+    const liqBlocked = Math.abs(A.unclL || 0) > 0.01 || Math.abs(A.unclA || 0) > 0.01;
+    const curR = liqBlocked ? null : A.currentRatio, quickR = liqBlocked ? null : A.quickRatio, cashR = liqBlocked ? null : A.cashRatio;
+    const liqWhy = T('غير متاح: فيه خصوم/أصول غير مصنفة متداول/غير متداول (خصوم ' + fmt(A.unclL || 0) + '، أصول ' + fmt(A.unclA || 0) + ') فلا حكم سيولة حتى يكتمل التصنيف.', 'Unavailable: unclassified current/non-current balances block any liquidity verdict.');
+    const pDays = (A.from && A.to && /^\d{4}-\d{2}-\d{2}$/.test(A.from) && /^\d{4}-\d{2}-\d{2}$/.test(A.to)) ? Math.round((Date.parse(A.to) - Date.parse(A.from)) / 86400000) + 1 : null;
+    const annual = pDays !== null && pDays >= 350 && pDays <= 366 && !(Y2 && Y2.partial);
+    const perLab = pDays ? T('فترة ' + pDays + ' يوم، غير محوّلة لسنوي (not annualized) ولا درجة سنوية', pDays + '-day period, not annualized, no annual grade') : T('فترة غير مثبتة الأيام، غير محوّلة لسنوي ولا درجة سنوية', 'period length unproven, not annualized, no annual grade');
+    const arDays = pDays ? A.arDays : null; // actual-period basis from the report; unknown period => unavailable, never assume 365
+    const liqG = liqBlocked ? G.n : grade(curR, 2, 1), profG = A.ni < 0 ? G.w : grade(A.margin, 15, 5), debtG = A.equity <= 0 ? G.w : grade(A.liabAssets, 40, 65, true);
     h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' +
       card(T('الإيرادات', 'Revenue'), fmt(A.rev), '#2ca02c', Y1 && Y2 ? T('مقابل', 'vs') + ' ' + (Y1.rev === null || Y1.rev === undefined ? T('غير متاح', 'n/a') : fmt(Y1.rev)) + ' ' + T('في', 'in') + ' ' + Y1.y : '') +
       card((A.opProfit||0) >= 0 ? T('الربح من التشغيل', 'Operating profit') : T('الخسارة من التشغيل', 'Operating loss'), fmt(A.opProfit||0), (A.opProfit||0) >= 0 ? '#0b6e4f' : '#c2185b', Math.abs(A.otherNet||0)<0.005 ? T('= الصافي (مفيش أخرى)', '= net (no other)') : T('أخرى صافي', 'other net') + ' ' + fmt(A.otherNet)) +
@@ -71,7 +81,7 @@
       card(T('حقوق الملكية', 'Equity'), fmt(A.equity), '#14285a', T('شاملة نتيجة الفترة', 'incl. period result')) + '</div>';
     h += sec(T('خلاصة تفسير الأداء', 'Performance summary'), '<ul style="line-height:2;margin:0;padding-inline-start:20px">' +
       '<li>' + T('الربحية', 'Profitability') + ' ' + badge(profG) + ' — ' + (A.ni >= 0 ? T('الشركة رابحة بهامش ' + pc(A.margin) + ' من الإيرادات.', 'Profitable at a ' + pc(A.margin) + ' margin.') : T('الشركة خسرانة ' + fmt(-A.ni) + '، والمصروفات ' + pc(A.expRatio) + ' من الإيرادات.', 'Loss-making; expenses are ' + pc(A.expRatio) + ' of revenue.')) + '</li>' +
-      '<li>' + T('السيولة', 'Liquidity') + ' ' + badge(liqG) + ' — ' + (A.currentRatio === null ? naWhy : T('نسبة التداول ' + A.currentRatio + '، أي الأصول المتداولة تغطي الالتزامات المتداولة ' + A.currentRatio + ' مرة.', 'Current ratio ' + A.currentRatio + '.')) + '</li>' +
+      '<li>' + T('السيولة', 'Liquidity') + ' ' + badge(liqG) + ' — ' + (curR === null || curR === undefined ? (liqBlocked ? liqWhy : naWhy) : T('نسبة التداول ' + curR + '، أي الأصول المتداولة تغطي الالتزامات المتداولة ' + curR + ' مرة.', 'Current ratio ' + A.currentRatio + '.')) + '</li>' +
       '<li>' + T('المديونية', 'Leverage') + ' ' + badge(debtG) + ' — ' + (A.equity <= 0 ? T('حقوق الملكية سالبة أو صفر، وده خطر مالي يحتاج معالجة قبل أي توسع.', 'Equity is zero/negative: a financial risk.') : T('الالتزامات ' + pc(A.liabAssets) + ' من الأصول، والباقي ممول من حقوق الملكية.', 'Liabilities fund ' + pc(A.liabAssets) + ' of assets.')) + '</li>' +
       (Y1 && Y2 ? '<li>' + T('الاتجاه', 'Trend') + ': ' + upDown(Y1.rev, Y2.rev, true, T('الإيراد', 'Revenue')) + ' ' + upDown(Y1.ni, Y2.ni, true, T('صافي النتيجة', 'Net result')) + (Y2.partial ? ' ' + T('(مع مراعاة أن ' + Y2.y + ' جزئية)', '(noting ' + Y2.y + ' is partial)') : '') + '</li>' : '') + '</ul>');
     if (Y2) {
@@ -105,9 +115,9 @@
     ]));
     if (Math.abs(A.unclA) > 0.01 || Math.abs(A.unclL) > 0.01) h += '<p style="color:#b45309;line-height:1.8">⚠ ' + T('فيه أرصدة مش مصنفة متداول/غير متداول (أصول ' + fmt(A.unclA) + '، التزامات ' + fmt(A.unclL) + ')، فنسب السيولة غير محسوبة لحد ما التصنيف يكتمل في دليل الحسابات.', 'Unclassified balances exist, so liquidity ratios are not computed.') + '</p>';
     h += ratioTbl(T('نسب السيولة', 'Liquidity ratios'), [
-      [T('نسبة التداول', 'Current ratio'), A.currentRatio, A.currentRatio, T('أعلى من 2 قوي، 1–2 متوسط، أقل من 1 ضعيف', '>2 strong, 1–2 moderate, <1 weak'), liqG, A.currentRatio === null ? naWhy : A.currentRatio >= 1 ? T('الأصول المتداولة تغطي الالتزامات المتداولة.', 'Current assets cover current liabilities.') : T('الأصول المتداولة لا تكفي لسداد الالتزامات القصيرة.', 'Current assets do not cover short-term liabilities.')],
-      [T('النسبة السريعة', 'Quick ratio'), A.quickRatio, A.quickRatio, T('أعلى من 1 قوي', '>1 strong'), grade(A.quickRatio, 1, 0.7), A.quickRatio === null ? naWhy : T('السيولة بدون الاعتماد على بيع المخزون.', 'Liquidity without relying on inventory sales.')],
-      [T('نسبة النقدية', 'Cash ratio'), A.cashRatio, A.cashRatio, T('أعلى من 0.5 مريح', '>0.5 comfortable'), grade(A.cashRatio, 0.5, 0.2), A.cashRatio === null ? naWhy : T('النقدية الجاهزة مقابل الالتزامات القصيرة.', 'Ready cash vs short-term liabilities.')]
+      [T('نسبة التداول', 'Current ratio'), curR, curR, T('أعلى من 2 قوي، 1–2 متوسط، أقل من 1 ضعيف', '>2 strong, 1–2 moderate, <1 weak'), liqG, curR === null || curR === undefined ? (liqBlocked ? liqWhy : naWhy) : curR >= 1 ? T('الأصول المتداولة تغطي الالتزامات المتداولة.', 'Current assets cover current liabilities.') : T('الأصول المتداولة لا تكفي لسداد الالتزامات القصيرة.', 'Current assets do not cover short-term liabilities.')],
+      [T('النسبة السريعة', 'Quick ratio'), quickR, quickR, T('أعلى من 1 قوي', '>1 strong'), liqBlocked ? G.n : grade(quickR, 1, 0.7), quickR === null || quickR === undefined ? (liqBlocked ? liqWhy : naWhy) : T('السيولة بدون الاعتماد على بيع المخزون.', 'Liquidity without relying on inventory sales.')],
+      [T('نسبة النقدية', 'Cash ratio'), cashR, cashR, T('أعلى من 0.5 مريح', '>0.5 comfortable'), liqBlocked ? G.n : grade(cashR, 0.5, 0.2), cashR === null || cashR === undefined ? (liqBlocked ? liqWhy : naWhy) : T('النقدية الجاهزة مقابل الالتزامات القصيرة.', 'Ready cash vs short-term liabilities.')]
     ]);
     h += ratioTbl(T('نسب المديونية', 'Leverage ratios'), [
       [T('الالتزامات / الأصول', 'Liabilities / assets'), A.liabAssets, pc(A.liabAssets), T('أقل من 40% قوي، 40–65% متوسط، أعلى ضعيف', '<40% strong'), debtG, A.liabAssets === null ? naWhy : T('كل 100 أصول ممولة بـ' + A.liabAssets + ' التزامات.', 'Debt-funded share of assets.')],
@@ -116,12 +126,12 @@
     h += ratioTbl(T('نسب الربحية', 'Profitability ratios'), [
       [T('هامش صافي الربح', 'Net margin'), A.margin, pc(A.margin), T('أعلى من 15% قوي، 5–15% متوسط', '>15% strong'), profG, A.margin === null ? naWhy : A.margin < 0 ? T('خسارة: المصروفات تتجاوز الإيرادات.', 'Loss: expenses exceed revenue.') : T('الصافي المتبقي من كل إيراد.', 'Net kept from revenue.')],
       [T('هامش مجمل الربح', 'Gross margin'), A.grossMargin, pc(A.grossMargin), T('حسب النشاط', 'Industry-dependent'), grade(A.grossMargin, 30, 15), A.grossMargin === null ? T('غير متاح: لا توجد تكلفة مبيعات مصنفة في القيود.', 'No classified COGS in entries.') : T('بعد تكلفة المبيعات وقبل المصروفات الإدارية.', 'After COGS, before overheads.')],
-      [T('العائد على الأصول ROA', 'ROA'), A.roa, pc(A.roa), T('أعلى من 10% قوي', '>10% strong'), grade(A.roa, 10, 3), A.roa === null ? naWhy : T('ربح كل 100 مستثمرة في الأصول.', 'Profit per 100 of assets.')],
-      [T('العائد على حقوق الملكية ROE', 'ROE'), A.roe, pc(A.roe), T('أعلى من 15% قوي', '>15% strong'), A.equity <= 0 ? G.n : grade(A.roe, 15, 5), A.equity <= 0 ? T('غير قابل للتفسير مع حقوق ملكية سالبة.', 'Not meaningful with negative equity.') : T('عائد أصحاب رأس المال على أموالهم.', 'Owners return on their capital.')]
+      [T('العائد على الأصول ROA', 'ROA') + (annual ? '' : ' (' + perLab + ')'), A.roa, pc(A.roa), annual ? T('أعلى من 10% قوي (سنوي)', '>10% strong (annual)') : perLab, annual ? grade(A.roa, 10, 3) : G.n, A.roa === null ? naWhy : T('ربح كل 100 مستثمرة في الأصول' + (annual ? '.' : ' عن ' + perLab + '.'), 'Profit per 100 of assets.')],
+      [T('العائد على حقوق الملكية ROE', 'ROE') + (annual ? '' : ' (' + perLab + ')'), A.roe, pc(A.roe), annual ? T('أعلى من 15% قوي (سنوي)', '>15% strong (annual)') : perLab, (A.equity <= 0 || !annual) ? G.n : grade(A.roe, 15, 5), A.equity <= 0 ? T('غير قابل للتفسير مع حقوق ملكية سالبة.', 'Not meaningful with negative equity.') : T('عائد أصحاب رأس المال على أموالهم.', 'Owners return on their capital.')]
     ]);
     h += ratioTbl(T('نسب الكفاءة والدوران', 'Efficiency ratios'), [
-      [T('دوران الأصول', 'Asset turnover'), A.assetTurn, A.assetTurn, T('أعلى من 1 قوي', '>1 strong'), grade(A.assetTurn, 1, 0.5), A.assetTurn === null ? naWhy : T('كل 1 أصول يولّد ' + A.assetTurn + ' إيراد في الفترة.', 'Revenue generated per 1 of assets.')],
-      [T('أيام تحصيل العملاء', 'Receivables days'), A.arDays, A.arDays === null ? null : A.arDays + ' ' + T('يوم', 'days'), T('أقل من 45 يوم قوي، حتى 90 متوسط', '<45 days strong'), grade(A.arDays, 45, 90, true), A.arDays === null ? naWhy : A.arDays > 90 ? T('التحصيل بطيء: فلوس محبوسة عند العملاء.', 'Slow collection: cash trapped with clients.') : T('متوسط مدة انتظار تحصيل الفواتير.', 'Average collection wait.')],
+      [T('دوران الأصول', 'Asset turnover') + (annual ? '' : ' (' + perLab + ')'), A.assetTurn, A.assetTurn, annual ? T('أعلى من 1 قوي (سنوي)', '>1 strong (annual)') : perLab, annual ? grade(A.assetTurn, 1, 0.5) : G.n, A.assetTurn === null ? naWhy : T('كل 1 أصول يولّد ' + A.assetTurn + ' إيراد في الفترة.', 'Revenue generated per 1 of assets.')],
+      [T('أيام تحصيل العملاء', 'Receivables days') + (pDays ? ' (' + T('على فترة فعلية ' + pDays + ' يوم', 'actual ' + pDays + '-day period') + ')' : ''), arDays, arDays === null || arDays === undefined ? null : arDays + ' ' + T('يوم', 'days'), T('أقل من 45 يوم قوي، حتى 90 متوسط', '<45 days strong'), grade(arDays, 45, 90, true), arDays === null || arDays === undefined ? T('غير متاح: أيام الفترة الفعلية غير مثبتة من فلتر التقرير، فلا نفترض 365.', 'Unavailable: actual period days unproven; 365 is not assumed.') : arDays > 90 ? T('التحصيل بطيء: فلوس محبوسة عند العملاء.', 'Slow collection: cash trapped with clients.') : T('متوسط مدة انتظار تحصيل الفواتير.', 'Average collection wait.')],
       [T('دوران المخزون', 'Inventory turnover'), A.invTurn, A.invTurn === null ? null : A.invTurn + (A.invDays ? ' (' + A.invDays + ' ' + T('يوم', 'days') + ')' : ''), T('أعلى من 6 قوي، 3–6 متوسط', '>6 strong'), grade(A.invTurn, 6, 3), A.invTurn === null ? T('غير متاح: يحتاج تكلفة مبيعات ومخزون دفتري موجب.', 'Needs COGS and positive inventory.') : T('عدد مرات بيع المخزون في الفترة؛ الأعلى أسرع.', 'Times inventory sold; higher is faster.')]
     ]);
     if (Y1 && Y2) h += cmpTbl(T('مقارنة النسب بين السنتين', 'Ratio comparison'), [
@@ -183,14 +193,14 @@
   }
   function view() {
     let A = null; try { A = window.__RHANALYSIS && window.__RHANALYSIS(); } catch (e) { A = null; }
-    const pre = A ? { ca: A.currA, inv: A.inventory, cl: A.currL, rev: A.rev, ni: A.ni, ta: A.assets, tl: A.liab, eq: A.equity, ar: A.receivables } : {};
+    const pre = A ? { ca: A.currA, inv: A.inventory, cl: A.currL, rev: A.rev, ni: A.ni, ta: A.assets, tl: A.liab, eq: A.equity, ar: A.receivables, uncl: A.unclL || 0, days: (A.from && A.to) ? Math.round((Date.parse(A.to) - Date.parse(A.from)) / 86400000) + 1 : '' } : {};
     let h = autoAnalysis();
     h += '<div class="card"><h3>📚 ' + T('دليل التحليل المالي وشرح الأدوات', 'Financial analysis & tool guide') + '</h3>' +
       '<p class="muted">' + T('كل حاجة في أداة واحدة: تقارير صاحب المال والمحاسب والمراجعة، الإعدادات والمفاتيح، الربط، الفلاتر القابلة للبحث، وهذا الدليل. يعمل بدون إنترنت داخل الملف نفسه.', 'Everything in one tool, offline.') + '</p>' +
       '<input type="search" id="guide-q" placeholder="🔍 ' + T('ابحث في الدليل… (إهلاك، ربط، شركاء، نسب)', 'Search the guide…') + '" style="min-width:280px"> ' +
       SEC.map(x => '<a href="#guide-' + x[0] + '" data-guide-link="' + x[0] + '" style="margin:2px;display:inline-block">' + esc(x[1]) + '</a>').join('') + '</div>';
     h += '<div class="card"><h4>🧮 ' + T('حاسبة النسب (ثانوية، مملوءة من بياناتك)', 'Ratio calculator (secondary, prefilled from your data)') + '</h4><div class="row">' +
-      [['ca', 'الأصول المتداولة'], ['inv', 'المخزون'], ['cl', 'الالتزامات المتداولة'], ['rev', 'الإيرادات'], ['ni', 'صافي الربح'], ['ta', 'إجمالي الأصول'], ['tl', 'إجمالي الالتزامات'], ['eq', 'حقوق الملكية'], ['ar', 'العملاء']]
+      [['ca', 'الأصول المتداولة'], ['inv', 'المخزون'], ['cl', 'الالتزامات المتداولة'], ['uncl', 'خصوم غير مصنفة متداول/غير متداول'], ['rev', 'الإيرادات'], ['ni', 'صافي الربح'], ['ta', 'إجمالي الأصول'], ['tl', 'إجمالي الالتزامات'], ['eq', 'حقوق الملكية'], ['ar', 'العملاء'], ['days', 'أيام الفترة الفعلية']] 
         .map(x => '<label>' + x[1] + '<input type="number" id="gr-' + x[0] + '" value="' + (pre[x[0]] === undefined ? '' : pre[x[0]]) + '" style="width:130px"></label>').join('') +
       '</div><button class="b g" id="gr-go">' + T('احسب', 'Calculate') + '</button><div id="gr-out" style="margin-top:8px;line-height:1.9"></div></div>';
     h += SEC.map(x => '<div class="card guide-sec" id="guide-' + x[0] + '" data-guide-text="' + esc(x[1] + ' ' + x[2]) + '"><h4>' + esc(x[1]) + '</h4><p style="line-height:1.95">' + esc(x[2]) + '</p></div>').join('');
@@ -213,10 +223,12 @@
     const go = document.getElementById('gr-go');
     if (go) go.onclick = () => { const v = id => { const e = document.getElementById('gr-' + id); return e ? +e.value || 0 : 0; };
       const r = (a, b, pct) => b ? (pct ? (a / b * 100).toFixed(1) + '%' : (a / b).toFixed(2)) : 'غير محسوب (المقام صفر)';
+      const liqB = Math.abs(v('uncl')) > 0.005, days = v('days'), ann = days >= 350 && days <= 366;
+      const per = ann ? ' (سنوي)' : ' (فترة ' + (days || 'غير مدخلة') + ' يوم، غير محوّلة لسنوي ولا درجة سنوية)';
       document.getElementById('gr-out').innerHTML =
-        'نسبة التداول: <b>' + r(v('ca'), v('cl')) + '</b> | النسبة السريعة: <b>' + r(v('ca') - v('inv'), v('cl')) + '</b> | هامش صافي الربح: <b>' + r(v('ni'), v('rev'), 1) + '</b><br>' +
-        'العائد على الأصول: <b>' + r(v('ni'), v('ta'), 1) + '</b> | العائد على حقوق الملكية: <b>' + r(v('ni'), v('eq'), 1) + '</b> | الالتزامات/الأصول: <b>' + (v('ta') > 0 ? r(v('tl'), v('ta'), 1) : 'غير محسوب (الأصول ≤ صفر)') + '</b><br>' +
-        'أيام تحصيل العملاء: <b>' + (v('rev') ? Math.round(v('ar') / v('rev') * 365) + ' يوم' : 'غير محسوب') + '</b>'; };
+        (liqB ? 'نسب السيولة: <b>غير متاحة</b> — فيه خصوم غير مصنفة متداول/غير متداول (' + v('uncl') + ') فلا حكم سيولة حتى يكتمل التصنيف' : 'نسبة التداول: <b>' + r(v('ca'), v('cl')) + '</b> | النسبة السريعة: <b>' + r(v('ca') - v('inv'), v('cl')) + '</b>') + ' | هامش صافي الربح: <b>' + r(v('ni'), v('rev'), 1) + '</b><br>' +
+        'العائد على الأصول' + per + ': <b>' + r(v('ni'), v('ta'), 1) + '</b> | العائد على حقوق الملكية' + per + ': <b>' + r(v('ni'), v('eq'), 1) + '</b> | الالتزامات/الأصول: <b>' + (v('ta') > 0 ? r(v('tl'), v('ta'), 1) : 'غير محسوب (الأصول ≤ صفر)') + '</b><br>' +
+        'أيام تحصيل العملاء: <b>' + (days && v('rev') ? Math.round(v('ar') / v('rev') * days) + ' يوم (على فترة فعلية ' + days + ' يوم)' : 'غير متاحة — اكتب أيام الفترة الفعلية، لا نفترض 365') + '</b>'; };
   }
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   E.tabs.push(['guide2', T('📚 دليل التحليل وشرح الأدوات', '📚 Analysis & tool guide')]); E.views.guide2 = view; E.binds.guide2 = bind;

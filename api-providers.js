@@ -42,13 +42,13 @@
      attempt = endpoint tried, failure logged, unavailable = no known API. */
   const COV = {
     daftra: { journals:'direct /reports/journal_transactions', tb:'direct /reports/trial_balance_nets per year', bsr:'direct /reports/balance_sheet per year', isr:'direct /reports/income_statement per year', cashflow:'attempt /reports/cash_flow', coa:'direct', clients:'direct', suppliers:'direct', clistmt:'attempt', supstmt:'attempt', accstmt:'attempt', invoices:'direct', payments:'direct', products:'direct', stock:'direct', stores:'direct', costcenters:'direct list + tagged journal lines', contracts:'attempt /contracts.json', employees:'direct /staff.json', payroll:'unavailable (no payroll API known; upload CSV)', assets:'attempt /fixed_assets.json', tax:'direct /taxes.json', taxrep:'direct /reports/tax_declaration per quarter', exprep:'direct /reports/expenses_details per year', treasuries:'direct', expenses:'direct', incomes:'direct', purchase_orders:'direct' },
-    qoyod: { journals:'direct /journal_entries', tb:'computed from journals per year', bsr:'computed from journals', isr:'computed from journals', cashflow:'computed from cash/bank journal lines', coa:'direct /accounts', clients:'direct /customers', suppliers:'direct /vendors', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct /invoices', payments:'direct /invoice_payments + /receipts', products:'direct /products', stock:'direct /inventories', stores:'unavailable (no warehouse resource known)', costcenters:'unavailable (no cost-center resource known)', contracts:'attempt /quotes', employees:'unavailable', payroll:'unavailable', assets:'unavailable', tax:'attempt /taxes + VAT from invoices', treasuries:'attempt /treasuries', expenses:'direct /simple_bills', incomes:'computed from invoices', purchase_orders:'attempt /purchase_orders' },
-    odoo: { journals:'direct account.move.line', tb:'computed from journals per year', bsr:'computed from journals', isr:'computed from journals', cashflow:'computed from cash/bank journal lines', coa:'direct account.account', clients:'direct res.partner', suppliers:'direct res.partner', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct account.move', payments:'direct account.payment', products:'direct product.product', stock:'direct stock.quant', stores:'direct stock.warehouse', costcenters:'direct account.analytic.account', contracts:'direct project.project', employees:'direct hr.employee', payroll:'attempt hr.payslip', assets:'attempt account.asset', tax:'direct account.tax', treasuries:'direct account.journal', expenses:'attempt hr.expense + vendor bills in journals', incomes:'computed from invoices', purchase_orders:'direct purchase.order' },
-    zoho: { journals:'direct /journals', tb:'computed from journals per year', bsr:'computed from journals', isr:'computed from journals', cashflow:'computed from cash/bank journal lines', coa:'direct /chartofaccounts', clients:'direct /contacts', suppliers:'direct /contacts', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct /invoices', payments:'direct /customerpayments', products:'direct /items', stock:'attempt /inventoryadjustments + item quantities', stores:'attempt /warehouses', costcenters:'unavailable (use projects/tags)', contracts:'direct /projects', employees:'attempt /employees', payroll:'unavailable (Zoho Payroll is a separate product)', assets:'attempt /fixedassets', tax:'direct /taxes', treasuries:'direct /bankaccounts', expenses:'direct /bills + /expenses', incomes:'computed from invoices', purchase_orders:'direct /purchaseorders' },
-    wafeq: { journals:'direct /journals/', tb:'computed from journals per year', bsr:'attempt /reports/balance-sheet/ then computed', isr:'attempt /reports/income-statement/ then computed', cashflow:'attempt /reports/cash-flow/ then computed', coa:'direct /accounts/', clients:'direct /contacts/', suppliers:'direct /contacts/', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct /invoices/', payments:'direct /payments/', products:'direct /items/', stock:'attempt /inventory/', stores:'attempt /warehouses/', costcenters:'attempt /cost-centers/', contracts:'attempt /projects/', employees:'attempt /employees/', payroll:'unavailable', assets:'attempt /fixed-assets/', tax:'attempt /tax-rates/ + VAT from invoices', treasuries:'attempt /bank-accounts/', expenses:'direct /bills/', incomes:'computed from invoices', purchase_orders:'attempt /purchase-orders/' },
+    qoyod: { journals:'direct /journal_entries', tb:'computed from journals per year', bsr:'computed from journals', isr:'computed from journals', cashflow:'computed from cash/bank journal lines', coa:'direct /accounts', clients:'direct /customers', suppliers:'direct /vendors', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct /invoices', payments:'direct /invoice_payments + /receipts', products:'direct /products', stock:'direct /inventories', stores:'unavailable (no warehouse resource known)', costcenters:'unavailable (no cost-center resource known)', contracts:'attempt /quotes', employees:'unavailable', payroll:'unavailable', assets:'unavailable', tax:'attempt /taxes + VAT from invoices', treasuries:'attempt /treasuries', expenses:'direct /simple_bills', incomes:'computed from invoices', purchase_orders:'attempt /purchase_orders', taxrep:'unavailable (no tax-declaration report endpoint known for this program; VAT is taken from pulled invoices/tax table, or upload the declaration CSV)', exprep:'unavailable (no detailed-expenses report endpoint known for this program; use pulled expenses/journals, or upload the report CSV)' },
+    odoo: { journals:'direct account.move.line', tb:'computed from journals per year', bsr:'computed from journals', isr:'computed from journals', cashflow:'computed from cash/bank journal lines', coa:'direct account.account', clients:'direct res.partner', suppliers:'direct res.partner', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct account.move', payments:'direct account.payment', products:'direct product.product', stock:'direct stock.quant', stores:'direct stock.warehouse', costcenters:'direct account.analytic.account', contracts:'direct project.project', employees:'direct hr.employee', payroll:'attempt hr.payslip', assets:'attempt account.asset', tax:'direct account.tax', treasuries:'direct account.journal', expenses:'attempt hr.expense + vendor bills in journals', incomes:'computed from invoices', purchase_orders:'direct purchase.order', taxrep:'unavailable (no tax-declaration report endpoint known for this program; VAT is taken from pulled invoices/tax table, or upload the declaration CSV)', exprep:'unavailable (no detailed-expenses report endpoint known for this program; use pulled expenses/journals, or upload the report CSV)' },
+    zoho: { journals:'direct /journals', tb:'computed from journals per year', bsr:'computed from journals', isr:'computed from journals', cashflow:'computed from cash/bank journal lines', coa:'direct /chartofaccounts', clients:'direct /contacts', suppliers:'direct /contacts', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct /invoices', payments:'direct /customerpayments', products:'direct /items', stock:'attempt /inventoryadjustments + item quantities', stores:'attempt /warehouses', costcenters:'unavailable (use projects/tags)', contracts:'direct /projects', employees:'attempt /employees', payroll:'unavailable (Zoho Payroll is a separate product)', assets:'attempt /fixedassets', tax:'direct /taxes', treasuries:'direct /bankaccounts', expenses:'direct /bills + /expenses', incomes:'computed from invoices', purchase_orders:'direct /purchaseorders', taxrep:'unavailable (no tax-declaration report endpoint known for this program; VAT is taken from pulled invoices/tax table, or upload the declaration CSV)', exprep:'unavailable (no detailed-expenses report endpoint known for this program; use pulled expenses/journals, or upload the report CSV)' },
+    wafeq: { journals:'direct /journals/', tb:'computed from journals per year', bsr:'attempt /reports/balance-sheet/ then computed', isr:'attempt /reports/income-statement/ then computed', cashflow:'attempt /reports/cash-flow/ then computed', coa:'direct /accounts/', clients:'direct /contacts/', suppliers:'direct /contacts/', clistmt:'computed from invoices+payments', supstmt:'computed from bills', accstmt:'computed from journals', invoices:'direct /invoices/', payments:'direct /payments/', products:'direct /items/', stock:'attempt /inventory/', stores:'attempt /warehouses/', costcenters:'attempt /cost-centers/', contracts:'attempt /projects/', employees:'attempt /employees/', payroll:'unavailable', assets:'attempt /fixed-assets/', tax:'attempt /tax-rates/ + VAT from invoices', treasuries:'attempt /bank-accounts/', expenses:'direct /bills/', incomes:'computed from invoices', purchase_orders:'attempt /purchase-orders/', taxrep:'unavailable (no tax-declaration report endpoint known for this program; VAT is taken from pulled invoices/tax table, or upload the declaration CSV)', exprep:'unavailable (no detailed-expenses report endpoint known for this program; use pulled expenses/journals, or upload the report CSV)' },
     generic: {}
   };
-  REPORTS.forEach(r => { COV.generic[r.id] = ['tb','bsr','isr','cashflow','clistmt','supstmt','accstmt'].includes(r.id) ? 'computed from pulled data (or set a custom path)' : 'direct custom path /' + r.id; });
+  REPORTS.forEach(r => { COV.generic[r.id] = ['tb','bsr','isr','cashflow','clistmt','supstmt','accstmt'].includes(r.id) ? 'computed from pulled data (or set a custom path)' : ['taxrep','exprep'].includes(r.id) ? 'unavailable (no default path; set a custom path ' + r.id + '=/... in Settings to pull it, or upload CSV)' : 'direct custom path /' + r.id; });
   function coverageFor(prog) { return REPORTS.map(r => { const src = (COV[prog] || COV.generic)[r.id] || 'unavailable'; return Object.assign({}, r, { source: src, kind: src.split(' ')[0] }); }); }
   const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
   function flat(o, pre, out) { out = out || {}; for (const k in o) { const v = o[k], key = pre ? pre + '.' + k : k; if (isObj(v)) flat(v, key, out); else if (Array.isArray(v)) out[key] = v.length && isObj(v[0]) ? JSON.stringify(v) : v.join('; '); else out[key] = v; } return out; }
@@ -153,7 +153,7 @@
     const base = cleanBase(cfg.base || (PROGS.find(p => p.id === cfg.prog) || {}).base);
     if (!/^https:\/\//i.test(base)) throw new Error('Base URL must start with https://');
     let path = pathsFor(cfg)[id]; if (!path) return [];
-    const all = []; let page = 1;
+    const all = []; let page = 1; const seenPages = new Set(); let capped = false;
     for (; page <= 200; page++) {
       let sep = path.includes('?') ? '&' : '?';
       let q = '';
@@ -167,11 +167,19 @@
         if (cfg.prog === 'wafeq' && id === 'journals' && page === 1 && /HTTP 404/.test(e.message)) { path = '/journal-entries/'; log && log('Wafeq journals: /journals/ 404, trying /journal-entries/'); page = 0; continue; }
         throw e;
       }
-      const its = items(j); all.push(...its);
-      const more = isObj(j) && ((j.page_context && j.page_context.has_more_page) || (j.next && page < 200));
-      if (!its.length || its.length < 2 || (!more && its.length < 100 && cfg.prog !== 'zoho')) break;
-      if (cfg.prog === 'zoho' && !more) break;
+      const its = items(j);
+      if (!its.length) break;
+      // A short page (<100, even 1 row) is NOT proof of the end: some servers
+      // cap page size below the requested limit. Keep paging until an empty
+      // page, a repeated page (server ignoring page=), or a proven end flag.
+      const fp = JSON.stringify(its);
+      if (seenPages.has(fp)) { log && log(cfg.prog + ' ' + id + ': توقفت الصفحات عند صفحة مكررة بعد ' + all.length + ' صف (الخادم يكرر نفس الصفحة).'); break; }
+      seenPages.add(fp); all.push(...its);
+      if (isObj(j) && j.page_context && j.page_context.has_more_page === false) break;
+      if (isObj(j) && 'next' in j && !j.next && cfg.prog === 'wafeq') break;
+      if (page === 200) capped = true;
     }
+    if (capped) log && log('⚠ ' + cfg.prog + ' ' + id + ': وقف السحب عند سقف الأمان 200 صفحة (' + all.length + ' صف)؛ البيانات قد تكون ناقصة، ارفع CSV أو قسّم الفترة.');
     if (cfg.prog === 'wafeq' && (id === 'clients' || id === 'suppliers')) {
       const want = id === 'clients' ? /customer|client|عميل/i : /supplier|vendor|مورد/i;
       const f = all.filter(x => want.test(String(flat(x)['type'] || flat(x)['contact_type'] || '')));
@@ -209,11 +217,12 @@
       purchase_orders: ['purchase.order', [], ['name', 'partner_id', 'date_order', 'amount_total', 'state']],
       journals: ['account.move.line', [['parent_state', '=', 'posted']], ['date', 'move_id', 'account_id', 'name', 'debit', 'credit', 'partner_id', 'analytic_distribution']] };
     const m = models[id]; if (!m) return [];
-    const all = []; let offset = 0;
+    const all = []; let offset = 0; const seenPages = new Set();
     for (let i = 0; i < 200; i++) {
       const rows = await odooCall(cfg, 'object', 'execute_kw', [cfg.org, uid, cfg.key, m[0], 'search_read', [m[1]], { fields: m[2], limit: 1000, offset, order: 'id' }], fetchFn);
       if (!Array.isArray(rows) || !rows.length) break;
-      all.push(...rows); offset += rows.length; if (rows.length < 1000) break;
+      const fp = JSON.stringify(rows); if (seenPages.has(fp)) break; seenPages.add(fp);
+      all.push(...rows); offset += rows.length; // short page is not proof of end
     }
     if (id === 'journals') return all.map(x => ({ date: x.date, number: pair(x.move_id), description: x.name, account_id: pairId(x.account_id), account: pair(x.account_id), debit: x.debit, credit: x.credit, cost_center: x.analytic_distribution ? JSON.stringify(x.analytic_distribution) : '' }));
     return all;
@@ -250,7 +259,7 @@
     return out;
   }
   async function pullAll(cfg, sel, years, intake, log, fetchFn, onStatus) {
-    const mark = (id, state, rows, msg) => { try { onStatus && onStatus(id, state, rows || 0, msg || ''); } catch (e) {} };
+    const marked = {}; const mark = (id, state, rows, msg) => { marked[id] = state; try { onStatus && onStatus(id, state, rows || 0, msg || ''); } catch (e) {} };
     let uid = null, okAny = false, jrows = null; const pulled = {};
     const cov = coverageFor(cfg.prog);
     if (cfg.prog === 'odoo') { const t = await test(cfg, fetchFn); uid = t.uid; log('✓ Odoo authenticate'); }
@@ -299,11 +308,30 @@
       if (rows.length) { okAny = true; await intake([new File([toCsv(rows)], cfg.prog + '-' + id + '-computed.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' ' + id + ': محسوب من المسحوب (' + rows.length + ' سطر)'); mark(id, 'computed', rows.length, 'محسوب داخل الأداة من القيود/الفواتير، ليس تقرير البرنامج نفسه'); }
       else { log(cfg.prog + ' ' + id + ': لا بيانات لحسابه (اسحب القيود/الفواتير أولًا)'); mark(id, 'empty', 0, 'لا بيانات لحسابه'); }
     }
+    // taxrep/exprep: Daftra-only reports. For other programs say so explicitly
+    // (never silence, never a fake zero); generic pulls them only via a custom path.
+    for (const id of ['taxrep', 'exprep']) {
+      if (!sel[id] || marked[id]) continue;
+      const c = cov.find(x => x.id === id);
+      const custom = cfg.prog === 'generic' && new RegExp('(^|[,;\\n])\\s*' + id + '\\s*=').test(cfg.paths || '');
+      if (custom) {
+        try { const raw = await pullRestTable(cfg, id, fetchFn, log); const rows = mapSimple(id, raw);
+          if (rows.length) { okAny = true; pulled[id] = rows; await intake([new File([toCsv(rows)], cfg.prog + '-' + id + '.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' ' + id + ': ' + rows.length); mark(id, 'ok', rows.length, 'مسار مخصص من الإعدادات'); }
+          else { log(cfg.prog + ' ' + id + ': المسار المخصص رجّع فارغًا (لا بيانات، ليس صفرًا مؤكدًا)'); mark(id, 'empty', 0, 'المسار المخصص فارغ'); }
+        } catch (e) { const m2 = String(e.message || e); log('✗ ' + cfg.prog + ' ' + id + ': فشل المسار المخصص — ' + m2.slice(0, 120)); mark(id, /HTTP (403|404)/.test(m2) ? 'unavailable' : 'fail', 0, m2.slice(0, 120)); }
+      } else {
+        const why = (c && c.source) || 'unavailable (no known endpoint for this program)';
+        log('— ' + cfg.prog + ' ' + id + ': غير متاح من API هذا البرنامج (' + why + ') — البديل: الضريبة/المصروفات من المسحوب أو رفع CSV التقرير، ولن يظهر كصفر.');
+        mark(id, 'unavailable', 0, why);
+      }
+    }
     if (sel.tax && !pulled.tax) { const tv = (pulled.invoices || []).reduce((a, r) => a + num(r['tax_amount'] ?? r['vat_amount'] ?? r['total_tax']), 0); if (tv) { await intake([new File([toCsv([{ 'إجمالي ضريبة الفواتير المسحوبة': tv, 'المصدر': 'محسوب من فواتير المبيعات' }])], cfg.prog + '-tax-computed.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' tax: محسوب من الفواتير ' + tv); mark('tax', 'computed', 1, 'VAT من الفواتير'); } }
+    // No silence: every selected report ends with an explicit status + reason.
+    Object.keys(sel || {}).forEach(id => { if (sel[id] && !marked[id]) { const c = cov.find(x => x.id === id); const why = c ? c.source : 'unavailable (not a report of this program)'; log('— ' + cfg.prog + ' ' + id + ': لم يُسحب (' + why + ')'); mark(id, 'unavailable', 0, why); } });
     return okAny;
   }
   function script(cfg) {
-    return 'import os, requests, csv, json\n# Run on YOUR PC only. Set the key in an environment variable, never share it.\nBASE = "' + cleanBase(cfg.base || '') + '"\nKEY = os.environ["ACCOUNTING_API_KEY"]\nHEADERS = {"Accept": "application/json", "' + (cfg.prog === 'qoyod' ? 'API-KEY' : cfg.prog === 'generic' ? (cfg.header || 'Authorization') : 'Authorization') + '": ' + (cfg.prog === 'wafeq' ? '"Api-Key " + KEY' : cfg.prog === 'zoho' ? '"Zoho-oauthtoken " + KEY' : 'KEY') + '}\nPATHS = ' + JSON.stringify(pathsFor(cfg)) + '\nfor name, path in PATHS.items():\n    rows, page = [], 1\n    while page <= 200:\n        sep = "&" if "?" in path else "?"\n        r = requests.get(BASE + path + sep + "page=" + str(page), headers=HEADERS, timeout=60)\n        r.raise_for_status(); j = r.json()\n        data = j if isinstance(j, list) else (j.get("data") or j.get("items") or j.get("results") or [])\n        if not data: break\n        rows += data; page += 1\n        if len(data) < 2: break\n    if rows:\n        flat = [{k: (v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False)) for k, v in x.items()} for x in rows]\n        with open("' + cfg.prog + '-%s.csv" % name, "w", newline="", encoding="utf-8-sig") as f:\n            w = csv.DictWriter(f, fieldnames=sorted({k for x in flat for k in x})); w.writeheader(); w.writerows(flat)\n    print(name, len(rows))\n';
+    return 'import os, requests, csv, json\n# Run on YOUR PC only. Set the key in an environment variable, never share it.\nBASE = "' + cleanBase(cfg.base || '') + '"\nKEY = os.environ["ACCOUNTING_API_KEY"]\nHEADERS = {"Accept": "application/json", "' + (cfg.prog === 'qoyod' ? 'API-KEY' : cfg.prog === 'generic' ? (cfg.header || 'Authorization') : 'Authorization') + '": ' + (cfg.prog === 'wafeq' ? '"Api-Key " + KEY' : cfg.prog === 'zoho' ? '"Zoho-oauthtoken " + KEY' : 'KEY') + '}\nPATHS = ' + JSON.stringify(pathsFor(cfg)) + '\nfor name, path in PATHS.items():\n    rows, page, seen = [], 1, set()\n    while page <= 200:\n        sep = "&" if "?" in path else "?"\n        r = requests.get(BASE + path + sep + "page=" + str(page), headers=HEADERS, timeout=60)\n        r.raise_for_status(); j = r.json()\n        data = j if isinstance(j, list) else (j.get("data") or j.get("items") or j.get("results") or [])\n        if not data: break\n        fp = repr(data)\n        if fp in seen: break\n        seen.add(fp); rows += data; page += 1\n    if page > 200: print(name, "WARNING: stopped at safety cap 200 pages, data may be incomplete")\n    if rows:\n        flat = [{k: (v if not isinstance(v, (dict, list)) else json.dumps(v, ensure_ascii=False)) for k, v in x.items()} for x in rows]\n        with open("' + cfg.prog + '-%s.csv" % name, "w", newline="", encoding="utf-8-sig") as f:\n            w = csv.DictWriter(f, fieldnames=sorted({k for x in flat for k in x})); w.writeheader(); w.writerows(flat)\n    print(name, len(rows))\n';
   }
   const api = { PROGS, TABLES, REPORTS, COV, coverageFor, computedReports, pathsFor, headersFor, mapJournals, buildTB, mapSimple, pullRestTable, pullOdooTable, odooCall, test, pullAll, script, items, flat };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }

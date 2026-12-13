@@ -263,6 +263,12 @@
   window.__QPLAN = plan;
   window.__QAIX = { gk: () => Q.gk, model: async () => { Q.gModel = Q.gModel || await gPickModel(); return Q.gModel; }, GB: GB, parse: parseAi };
   function view() {
+    // Company isolation: a Qoyod key/accounts pulled under one company must
+    // not carry into another. On switch, drop them (Gemini rh_gk is an AI
+    // key, not company data, and stays until cleared in Settings).
+    const coNow = (() => { try { const a = window.__RHCO && window.__RHCO.active(); return a ? a.id : '_none'; } catch (e) { return '_none'; } })();
+    if (Q.co !== undefined && Q.co !== coNow) { Q.key = ''; Q.acc = null; Q.byCode = {}; Q.log = []; Q.tested = false; }
+    Q.co = coNow;
     if (!Q.key && window.__QOYKEY) Q.key = window.__QOYKEY() || '';
     const P = plan(); const okc = document.getElementById('qy-ok') ? 1 : 0;
     let h = '<div class="card"><h3>' + T('إرسال القيود إلى قيود', 'Send journal entries to Qoyod') + '</h3>';
@@ -286,8 +292,8 @@
     const $ = id => document.getElementById(id), rr = () => { if (window.__render) window.__render(); };
     if ($('qy-ai')) $('qy-ai').onchange = e => { Q.ai = e.target.checked; rr(); };
     if ($('qy-ain')) $('qy-ain').onchange = e => { Q.aiNum = e.target.checked; Q.aiTxt = ''; rr(); };
-    if ($('qy-gk')) $('qy-gk').onchange = e => { Q.gk = e.target.value.trim(); try { if (Q.gks) localStorage.setItem('rh_gk', Q.gk); } catch (er) { } };
-    if ($('qy-gks')) $('qy-gks').onchange = e => { Q.gks = e.target.checked; try { if (Q.gks) localStorage.setItem('rh_gk', Q.gk); else localStorage.removeItem('rh_gk'); } catch (er) { } };
+    if ($('qy-gk')) $('qy-gk').onchange = e => { Q.gk = e.target.value.trim(); try { if (Q.gk && Q.gks) localStorage.setItem('rh_gk', Q.gk); else localStorage.removeItem('rh_gk'); } catch (er) { } };
+    if ($('qy-gks')) $('qy-gks').onchange = e => { Q.gks = e.target.checked; try { if (Q.gks && Q.gk) localStorage.setItem('rh_gk', Q.gk); else localStorage.removeItem('rh_gk'); } catch (er) { } };
     if ($('qy-run')) $('qy-run').onclick = () => { Q.gk = ($('qy-gk').value || '').trim(); runAI(); };
     if ($('qy-bulk')) $('qy-bulk').onclick = () => { const B = window.__MIGB(); if (!B) return; const tl = {}; (B.T0 && B.T0.list || []).forEach(t => { tl[t.code] = 1; }); let n = 0; B.accts.forEach(a => { const ai = Q.sug[a.code]; if (ai && tl[ai] && ai !== (a.sel === 'NEW' ? null : a.sel) && a.sel !== 'SKIP') { window.__MIG.ov[a.code] = ai; n++; } }); Q.aiMsg = T('اتطبّق ' + n + ' اقتراح للذكاء.', n + ' applied.'); rr(); };
     if ($('qy-rep')) $('qy-rep').onclick = () => { const B = window.__MIGB(); if (B) dl('mapping-report.csv', finalCsv(B), 'text/csv'); };

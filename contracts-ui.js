@@ -28,17 +28,32 @@
     const S = window.__STMT; if (!S) return null;
     let D = null; try { D = S.build('cust'); } catch (e) { }
     if (!D || !D.L) return null;
-    const L = D.L, ccOf = l => D.effCc(l) ? D.effCc(l).split(' + ').filter(Boolean) : [];
-    const ccs = {}; L.forEach(l => ccOf(l).forEach(c => { ccs[c] = ccs[c] || { name: c, rev: 0, cost: 0 }; if (/^4/.test(l.code)) ccs[c].rev += l.cr - l.dr; else if (/^5/.test(l.code)) ccs[c].cost += l.dr - l.cr; }));
+    // One source, classified by substance: a true closing entry (P&L zeroed
+    // against equity / expense credits) or an opening-balance entry is not
+    // project revenue/cost even when tagged with a cost center. A mid-year
+    // cost-of-sales entry merely NAMED closing against inventory stays in.
+    const byEk0 = {}; D.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEk0[k] = byEk0[k] || []).push(l); });
+    const excludedEk = new Set();
+    Object.entries(byEk0).forEach(([k, es]) => {
+      const txt = es.map(l => String(l.es || '') + ' ' + String(l.ds || '')).join(' ');
+      const equity = es.some(l => /^3/.test(l.code) || /رأس المال|أرباح مرحلة|احتياطي|retained|equity/i.test(l.acct || ''));
+      const revDr = es.filter(l => /^4/.test(l.code)).reduce((t, l) => t + (l.dr || 0), 0);
+      const expCr = es.filter(l => /^[56]/.test(l.code)).reduce((t, l) => t + (l.cr || 0), 0);
+      const closing = /إقفال|اقفال|إغلاق|اغلاق|closing/i.test(txt) && revDr > 0.005 && (equity || expCr > 0.005);
+      const opening = /رصيد افتتاحي|أرصدة افتتاحية|قيد افتتاحي|opening balance/i.test(txt) && !/فاتورة|invoice|bill/i.test(txt);
+      if (closing || opening) excludedEk.add(k);
+    });
+    const L = D.L.filter(l => !excludedEk.has(l.ek || (l.date + '|' + l.no))), ccOf = l => D.effCc(l) ? D.effCc(l).split(' + ').filter(Boolean) : [];
+    const ccs = {}; L.forEach(l => ccOf(l).forEach(c => { ccs[c] = ccs[c] || { name: c, rev: 0, cost: 0 }; if (/^4/.test(l.code)) ccs[c].rev += l.cr - l.dr; else if (/^[56]/.test(l.code)) ccs[c].cost += l.dr - l.cr; }));
     Object.values(ccs).forEach(x => { x.rev = R2(x.rev); x.cost = R2(x.cost); });
     const custs = {}; D.rows.forEach(r => { custs[r.key] = r; });
-    return { D, L, ccs, custs, ccOf };
+    return { D, L, ccs, custs, ccOf, excludedEntries: excludedEk.size };
   }
   function yearOf(d) { return String(d || '').slice(0, 4); }
   function actualFor(c, X) {
     const map = LM.find(m => (c.cc && m.cc === c.cc) || (c.customer && normA(m.client) && normA(c.customer).indexOf(normA(m.client)) >= 0) || (c.project && m.contract === c.project));
     const ccName = c.cc || (map && map.cc) || '', client = c.customer || (map && map.client) || '';
-    const cu = client && X.custs[client] ? X.custs[client] : Object.values(X.custs).find(r => client && normA(r.key).indexOf(normA(client)) >= 0) || null;
+    const cu = client && X.custs[client] ? X.custs[client] : Object.values(X.custs).find(r => client && normA(r.key) === normA(client)) || Object.values(X.custs).find(r => client && normA(r.key).split(' - ').slice(1).join(' ') === normA(client)) || null;
     const cc = ccName && X.ccs[ccName] ? X.ccs[ccName] : null;
     // revenue: lines on the linked cost center + revenue lines with no cc in entries touching the linked client (sales invoice client-only)
     let ccRev = 0; const revLines = []; const byEk = {}; X.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEk[k] = byEk[k] || []).push(l); });
@@ -52,7 +67,7 @@
     const ownRev = cu ? cu.rev : null;
     const rev = shared && ownRev !== null ? ownRev : ccRev;
     const invoiced = cu ? cu.rev : rev, invInc = cu ? cu.dr : null, paid = cu ? cu.cr : null;
-    const costLines = ccName ? X.L.filter(l => /^5/.test(l.code) && X.ccOf(l).indexOf(ccName) >= 0) : [];
+    const costLines = ccName ? X.L.filter(l => /^[56]/.test(l.code) && X.ccOf(l).indexOf(ccName) >= 0) : [];
     const payLines = cu ? (cu.lines || []).filter(l => (l.cr || 0) > 0) : [];
     const billLines = shared && client ? revLines.filter(l => { const k = l.ek || (l.date + '|' + l.no); return (byEk[k] || []).some(q => clientMatch({ client }, q.acct, q.code)); }) : revLines;
     return { invoiced: R2(invoiced), invInc: invInc === null ? null : R2(invInc), paid: paid === null ? null : R2(paid), cost: R2(cc ? cc.cost : 0), rev: R2(rev), ccRev: R2(ccRev), ownRev: ownRev === null ? null : R2(ownRev), shared, sharedWith, ccName, client, mapped: !!map, revLines: billLines, costLines, payLines };
@@ -81,12 +96,21 @@
       rows.push(mk({ project: (map && map.contract) || cc.name, client: cu ? cu.key : (map ? map.client : ''), cc: cc.name, contract: null, contractInc: null,
         billed: cc.rev, collected: cu ? cu.cr : null, cost: cc.cost, shared: clients.length > 1, sharedWith: clients.map(r => r.key),
         revLines: X.L.filter(l => /^4/.test(l.code) && X.ccOf(l).indexOf(cc.name) >= 0),
-        costLines: X.L.filter(l => /^5/.test(l.code) && X.ccOf(l).indexOf(cc.name) >= 0),
+        costLines: X.L.filter(l => /^[56]/.test(l.code) && X.ccOf(l).indexOf(cc.name) >= 0),
         payLines: cu ? (cu.lines || []).filter(l => (l.cr || 0) > 0) : [] })); });
     rows.sort((a, b) => (b.billed + b.cost) - (a.billed + a.cost));
     const sum = k => R2(rows.reduce((t, r) => t + (r[k] || 0), 0));
-    const total = mk({ project: 'الإجمالي', client: '', cc: '', contract: rows.some(r => r.contract !== null) ? sum('contract') : null,
+    const reg = rows.filter(r => r.contract !== null && r.contract !== undefined);
+    const regBilled = R2(reg.reduce((t, r) => t + (r.billed || 0), 0)), regCost = R2(reg.reduce((t, r) => t + (r.cost || 0), 0));
+    const total = mk({ project: 'الإجمالي', client: '', cc: '', contract: reg.length ? sum('contract') : null,
       billed: sum('billed'), collected: rows.some(r => r.collected !== null) ? sum('collected') : null, cost: sum('cost') });
+    // Completion % and remaining compare contract value with the billed of
+    // REGISTERED contracts only; unregistered centers stay in billed/cost
+    // totals but must not inflate completion or eat the remaining amount.
+    total.regBilled = regBilled; total.regCost = regCost; total.regCount = reg.length;
+    total.progress = total.contract ? R2(regBilled / total.contract * 100) : null;
+    total.remaining = total.contract === null ? null : R2(total.contract - regBilled);
+    total.spendPct = total.contract ? R2(regCost / total.contract * 100) : total.spendPct;
     return { rows, total };
   }
   const noData = () => '<div class="card"><h3>لا توجد بيانات بعد</h3><div class="hint">ارفع ملف قيود اليومية (أو اسحبه من Daftra) ثم عُد إلى هنا. الأرقام الفعلية تؤخذ من قيود اليومية: الإيراد والتكلفة حسب مركز التكلفة، والفوترة والمدفوعات حسب حساب العميل.</div></div>';
@@ -118,9 +142,9 @@
     const sharedActs = X ? C.items.map(c => actualFor(c, X)).filter(a => a.shared) : [];
     if (sharedActs.length) h += '<div class="hint" style="border:2px solid #b45309;padding:6px;margin:4px 0">⚠ مركز تكلفة مشترك: ' + sharedActs.map(a => esc(a.ccName) + ' (يشاركه أيضًا: ' + a.sharedWith.map(esc).join('، ') + ')').join('؛ ') + '. الإيراد لكل عقد هو إيراد عميله نفسه فقط، والتكلفة كاملة غير موزعة.</div>';
     h += '<div class="card"><h3>العقود المسجلة</h3><div class="kpis"><div class="kpi"><small>عدد العقود</small><div>' + rows.length + '</div></div><div class="kpi ok"><small>إجمالي قيمة العقود (بدون ضريبة)</small><div>' + fmt(tot(4)) + '</div></div><div class="kpi"><small>المفوتر (بدون ضريبة)</small><div>' + fmt(tot(6)) + '</div></div><div class="kpi bad"><small>التكلفة الفعلية</small><div>' + fmt(tot(8)) + '</div></div></div>' +
-      tbl(['#', 'المشروع', 'العميل', 'مركز التكلفة', 'قيمة العقد (بدون ضريبة)', 'قيمة العقد (شاملة)', 'المفوتر (بدون ضريبة)', 'نسبة الإنجاز % (مفوتر ÷ عقد)', 'التكلفة الفعلية', 'ربح/خسارة فعلي (إيراد − تكلفة)', 'هامش متوقع (عقد − تكلفة)', 'من', 'إلى', 'الشروط'], rows, { num: [4, 5, 6, 7, 8, 9, 10], limit: 300 }) +
+      tbl(['#', 'المشروع', 'العميل', 'مركز التكلفة', 'قيمة العقد (بدون ضريبة)', 'قيمة العقد (شاملة)', 'المفوتر (بدون ضريبة)', 'نسبة الإنجاز % (مفوتر ÷ عقد)', 'التكلفة الفعلية', 'ربح/خسارة فعلي (إيراد − تكلفة)', 'هامش متوقع (عقد − تكلفة)', 'من', 'إلى', 'الشروط'], rows.concat([['', 'الإجمالي (العقود المسجلة فقط)', '', '', tot(4), tot(5), tot(6), tot(4) ? R2(tot(6) / tot(4) * 100) : '', tot(8), tot(9), tot(10), '', '', 'المتبقي من العقود: ' + fmt(R2(tot(4) - tot(6)))]]), { num: [4, 5, 6, 7, 8, 9, 10], limit: 301 }) +
       '<div class="row" style="margin-top:8px">' + C.items.map((c, i) => '<span style="margin:2px"><button class="b" data-ct-open="' + i + '">كشف: ' + esc(c.project) + '</button> <button class="b r" data-ct-del="' + i + '">حذف</button></span>').join('') + '</div>' +
-      '<div class="hint">الإيراد والتكلفة من قيود اليومية حسب مركز التكلفة (إن كان القيد موزعًا على عدة مراكز تُحسب الأسطر كاملة لكل مركز مذكور). لو مركز التكلفة مشترك بين أكثر من عميل، الإيراد المعروض للعقد هو إيراد عميله نفسه فقط من فواتيره، أما التكلفة فهي تكلفة المركز كاملة غير موزعة فقد تتكرر بين العقود ويكون الربح أقل من الحقيقي. المفوتر = إيراد حسابات 4 المرتبط بقيود العميل. لم يُختبر على بيانات دفترة الحقيقية بعد.</div></div>';
+      '<div class="hint">الإيراد والتكلفة من قيود اليومية حسب مركز التكلفة (إن كان القيد موزعًا على عدة مراكز تُحسب الأسطر كاملة لكل مركز مذكور). لو مركز التكلفة مشترك بين أكثر من عميل، الإيراد المعروض للعقد هو إيراد عميله نفسه فقط من فواتيره، أما التكلفة فهي تكلفة المركز كاملة غير موزعة فقد تتكرر بين العقود ويكون الربح أقل من الحقيقي. المفوتر = إيراد حسابات 4 المرتبط بقيود العميل، والتكلفة من حسابات 5 و6. قيود الإقفال الحقيقية (تصفير إيراد/مصروف مقابل حقوق ملكية) والافتتاحي مستبعدة حتى لو موسومة بمركز تكلفة' + (X && X.excludedEntries ? ' (استُبعد ' + X.excludedEntries + ' قيد)' : '') + '. لم يُختبر على بيانات دفترة الحقيقية بعد.</div></div>';
     return h;
   }
   function bindContracts() {
@@ -155,7 +179,7 @@
     const X = data(); if (!X) return '<div class="card"><h3>📊 لوحة التحكم</h3></div>' + noData();
     const years = [...new Set(X.L.map(l => yearOf(l.date)).filter(Boolean))].sort(); if (!C.year || (C.year !== 'all' && !years.includes(C.year))) C.year = years[years.length - 1] || 'all';
     const inY = l => C.year === 'all' || yearOf(l.date) === C.year;
-    const cc = {}; X.L.filter(inY).forEach(l => X.ccOf(l).forEach(c => { cc[c] = cc[c] || { rev: 0, cost: 0 }; if (/^4/.test(l.code)) cc[c].rev += l.cr - l.dr; else if (/^5/.test(l.code)) cc[c].cost += l.dr - l.cr; }));
+    const cc = {}; X.L.filter(inY).forEach(l => X.ccOf(l).forEach(c => { cc[c] = cc[c] || { rev: 0, cost: 0 }; if (/^4/.test(l.code)) cc[c].rev += l.cr - l.dr; else if (/^[56]/.test(l.code)) cc[c].cost += l.dr - l.cr; }));
     const list = Object.keys(cc).map(k => ({ name: k, rev: R2(cc[k].rev), cost: R2(cc[k].cost) }));
     const contractOf = n => C.items.find(c => c.cc === n) || null;
     list.forEach(p => { p.profit = R2(p.rev - p.cost); const c = contractOf(p.name); p.contract = c ? exVat(c) : null; p.cust = c && c.customer && X.custs[c.customer] ? X.custs[c.customer] : null; p.pct = null; if (C.basis === 'contract') { if (p.contract) p.pct = R2(p.rev / p.contract * 100); } else if (p.cust && p.cust.dr > 0) p.pct = R2(p.cust.cr / p.cust.dr * 100); });
@@ -168,7 +192,8 @@
       '<div class="hint">الربح هنا للمشاريع فقط (إيرادات وتكاليف الأسطر التي عليها مركز تكلفة)، وليس صافي ربح الشركة. للشركة افتح «الميزانية وقائمة الدخل».' + (C.basis === 'contract' ? ' نسبة الإنجاز تحتاج عقدًا مربوطًا بمركز التكلفة في صفحة العقود.' : '') + '</div></div>';
     h += '<div class="card"><h3>أعلى 10 مشاريع بالتكلفة</h3>' + top.map(p => '<div style="display:grid;grid-template-columns:minmax(120px,1.2fr) 2fr 100px;gap:8px;align-items:center;margin:4px 0"><span>' + esc(p.name) + '</span>' + bar(p.cost, max, '#b45309') + '<b style="text-align:left">' + fmt(p.cost) + '</b></div>').join('') + '</div>';
     h += '<div class="card"><h3>أعلى 10 مشاريع بالربح</h3>' + tbl(['المشروع / مركز التكلفة', 'الإيراد', 'التكلفة', 'الربح'], topP.map(p => [p.name, p.rev, p.cost, p.profit]), { num: [1, 2, 3], limit: 20 }) + '</div>';
-    h += '<div class="card"><h3>نسبة الإنجاز لكل مشروع</h3>' + tbl(['المشروع / مركز التكلفة', 'قيمة العقد (بدون ضريبة)', 'الإيراد الفعلي', 'نسبة الإنجاز %', 'التكلفة', 'الربح'], list.slice().sort((a, b) => (b.pct || -1) - (a.pct || -1)).map(p => [p.name, p.contract === null ? '' : p.contract, p.rev, p.pct === null ? 'بدون عقد' : p.pct, p.cost, p.profit]), { num: [1, 2, 3, 4, 5], limit: 500 }) + '<div class="hint">كل جدول فيه زر Excel وبحث. لم يُختبر على بيانات دفترة الحقيقية بعد.</div></div>';
+    const regList = list.filter(p => p.contract), regContract = R2(regList.reduce((t, p) => t + p.contract, 0)), regRev = R2(regList.reduce((t, p) => t + p.rev, 0));
+    h += '<div class="card"><h3>نسبة الإنجاز لكل مشروع</h3>' + tbl(['المشروع / مركز التكلفة', 'قيمة العقد (بدون ضريبة)', 'الإيراد الفعلي', 'نسبة الإنجاز %', 'التكلفة', 'الربح'], list.slice().sort((a, b) => (b.pct || -1) - (a.pct || -1)).map(p => [p.name, p.contract === null ? '' : p.contract, p.rev, p.pct === null ? 'بدون عقد' : p.pct, p.cost, p.profit]).concat([['الإجمالي (الإنجاز والمتبقي للمسجلة فقط: متبقي ' + fmt(R2(regContract - regRev)) + ')', regContract || '', totRev, regContract ? R2(regRev / regContract * 100) : 'بدون عقد', totCost, R2(totRev - totCost)]]), { num: [1, 2, 3, 4, 5], limit: 501 }) + '<div class="hint">كل جدول فيه زر Excel وبحث. لم يُختبر على بيانات دفترة الحقيقية بعد.</div></div>';
     return h;
   }
   function bindDash() {

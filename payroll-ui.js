@@ -29,6 +29,24 @@
     const net = r2(gross - gosiEmp - ded);
     return { basic, housing, other, ded, gross, base: r2(base), empRate, erRate, gosiEmp, gosiEr, net, cost: r2(gross + gosiEr) };
   }
+  // Explicit warnings, never silent: negative net, rates over 100%, duplicate
+  // IBAN / ID (same bank account or person paid twice is a classic error).
+  const normIban = v => String(v || '').replace(/\s/g, '').toUpperCase();
+  const normId = v => String(v || '').replace(/[\s-]/g, '').toUpperCase();
+  function warnings(emps, rates) {
+    emps = emps || D.emps; rates = rates || D.rates; const w = [];
+    [['saEmp','سعودي موظف'],['saEr','سعودي صاحب عمل'],['nsEmp','غير سعودي موظف'],['nsEr','غير سعودي صاحب عمل']].forEach(x => {
+      const v = +rates[x[0]]; if (!isFinite(v) || v < 0 || v > 100) w.push({ kind: 'rate', msg: T('نسبة GOSI (' + x[1] + ') = ' + rates[x[0]] + '% خارج 0–100%؛ راجعها قبل الاعتماد.', 'GOSI rate (' + x[0] + ') = ' + rates[x[0]] + '% is outside 0-100%.') });
+    });
+    emps.forEach(e => { const c = calc(e, rates); if (c.net < 0) w.push({ kind: 'negative-net', name: e.name, net: c.net,
+      msg: T('صافي سالب للموظف «' + e.name + '»: الصافي ' + fmt(c.net) + ' (إجمالي ' + fmt(c.gross) + ' − تأمينات ' + fmt(c.gosiEmp) + ' − خصومات ' + fmt(c.ded) + '). لا يُرفع في WPS كده؛ راجع الخصومات/النسب.', 'Negative net for "' + e.name + '": ' + fmt(c.net) + ' (gross ' + fmt(c.gross) + ' - GOSI ' + fmt(c.gosiEmp) + ' - deductions ' + fmt(c.ded) + '). Do not upload to WPS like this.') }); });
+    [['iban', normIban, 'IBAN'], ['idno', normId, T('رقم الهوية/الإقامة', 'ID/Iqama')]].forEach(x => {
+      const seen = {}; emps.forEach(e => { const k = x[1](e[x[0]]); if (k) (seen[k] = seen[k] || []).push(e.name); });
+      Object.keys(seen).forEach(k => { if (seen[k].length > 1) w.push({ kind: 'dup-' + x[0], value: k, names: seen[k],
+        msg: T(x[2] + ' مكرر (' + k + ') عند: ' + seen[k].join('، ') + ' — احتمال دفع مكرر أو خطأ إدخال، راجعه قبل الرفع.', 'Duplicate ' + x[2] + ' (' + k + ') for: ' + seen[k].join(', ') + ' - possible double payment or entry error.') }); });
+    });
+    return w;
+  }
   const totals = () => D.emps.reduce((t, e) => { const c = calc(e); ['gross', 'gosiEmp', 'gosiEr', 'net', 'cost'].forEach(k => t[k] = r2(t[k] + c[k])); return t; }, { gross: 0, gosiEmp: 0, gosiEr: 0, net: 0, cost: 0 });
   const inp = (id, label, val, type, extra) => '<label>' + label + '<input id="' + id + '" type="' + (type || 'text') + '" value="' + esc(val == null ? '' : val) + '" ' + (extra || '') + ' style="width:100%"></label>';
   function view() {
@@ -38,7 +56,7 @@
     h += '<div class="grid3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:8px">' +
       inp('pay-period', T('الشهر', 'Month'), D.period, 'month') +
       inp('pay-cap', T('سقف أجر الاشتراك (0 = بدون سقف)', 'Contributory cap (0 = none)'), D.cap, 'number', 'min="0" step="any" data-paycfg="cap"') +
-      inp('pay-saEmp', T('سعودي: نسبة الموظف %', 'Saudi employee %'), D.rates.saEmp, 'number', 'min="0" step="any" data-paycfg="saEmp"') +
+      inp('pay-saEmp', T('سعودي: نسبة الموظف %', 'Saudi employee %'), D.rates.saEmp, 'number', 'min="0" max="100" step="any" data-paycfg="saEmp"') +
       inp('pay-saEr', T('سعودي: نسبة صاحب العمل %', 'Saudi employer %'), D.rates.saEr, 'number', 'min="0" step="any" data-paycfg="saEr"') +
       inp('pay-nsEmp', T('غير سعودي: نسبة الموظف %', 'Non-Saudi employee %'), D.rates.nsEmp, 'number', 'min="0" step="any" data-paycfg="nsEmp"') +
       inp('pay-nsEr', T('غير سعودي: نسبة صاحب العمل %', 'Non-Saudi employer %'), D.rates.nsEr, 'number', 'min="0" step="any" data-paycfg="nsEr"') +
@@ -54,8 +72,9 @@
       '<label>' + T('البنك', 'Bank') + '<select id="pay-bank" style="width:100%"><option value="">—</option>' + BANKS.map(b => '<option value="' + esc(b) + '"' + (dr.bank === b ? ' selected' : '') + '>' + esc(b) + '</option>').join('') + '</select></label>' +
       inp('pay-iban', 'IBAN', dr.iban) +
       '</div><div style="margin-top:8px"><button class="btn" id="pay-add">' + T('➕ إضافة الموظف', '➕ Add employee') + '</button></div></div>';
+    const warn0 = warnings(); if (warn0.length) h += '<div class="card" style="border:2px solid #be123c;background:#fff1f2"><h3>⚠ ' + T('تنبيهات رواتب (' + warn0.length + ')', 'Payroll warnings (' + warn0.length + ')') + '</h3>' + warn0.map(x => '<div class="hint" style="font-weight:700">• ' + esc(x.msg) + '</div>').join('') + '</div>';
     if (!D.emps.length) return h + '<div class="card"><p>' + T('لا يوجد موظفون بعد. أضف موظفًا وستظهر الحسابات وملخص WPS هنا.', 'No employees yet.') + '</p></div>';
-    const rows = D.emps.map((e, i) => { const c = calc(e); return '<tr><td>' + (i + 1) + '</td><td>' + esc(e.name) + '</td><td>' + esc(e.idno) + '</td><td>' + (e.nat === 'nonsaudi' ? T('غير سعودي', 'Non-Saudi') : T('سعودي', 'Saudi')) + '</td><td>' + fmt(c.basic) + '</td><td>' + fmt(c.housing) + '</td><td>' + fmt(c.other) + '</td><td>' + fmt(c.gross) + '</td><td>' + fmt(c.base) + '</td><td>' + fmt(c.gosiEmp) + ' (' + c.empRate + '%)</td><td>' + fmt(c.ded) + '</td><td><b>' + fmt(c.net) + '</b></td><td>' + fmt(c.gosiEr) + ' (' + c.erRate + '%)</td><td>' + fmt(c.cost) + '</td><td>' + esc(e.bank) + '</td><td dir="ltr">' + esc(e.iban) + '</td><td><button data-paydel="' + i + '">' + T('حذف', 'Delete') + '</button></td></tr>'; }).join('');
+    const rows = D.emps.map((e, i) => { const c = calc(e); return '<tr><td>' + (i + 1) + '</td><td>' + esc(e.name) + '</td><td>' + esc(e.idno) + '</td><td>' + (e.nat === 'nonsaudi' ? T('غير سعودي', 'Non-Saudi') : T('سعودي', 'Saudi')) + '</td><td>' + fmt(c.basic) + '</td><td>' + fmt(c.housing) + '</td><td>' + fmt(c.other) + '</td><td>' + fmt(c.gross) + '</td><td>' + fmt(c.base) + '</td><td>' + fmt(c.gosiEmp) + ' (' + c.empRate + '%)</td><td>' + fmt(c.ded) + '</td><td><b' + (c.net < 0 ? ' style="color:#be123c"' : '') + '>' + fmt(c.net) + (c.net < 0 ? ' ⚠' : '') + '</b></td><td>' + fmt(c.gosiEr) + ' (' + c.erRate + '%)</td><td>' + fmt(c.cost) + '</td><td>' + esc(e.bank) + '</td><td dir="ltr">' + esc(e.iban) + '</td><td><button data-paydel="' + i + '">' + T('حذف', 'Delete') + '</button></td></tr>'; }).join('');
     h += '<div class="card"><h3>' + T('مسير الرواتب', 'Payroll register') + (D.period ? ' — ' + esc(D.period) : '') + '</h3><div style="overflow:auto"><table class="t"><tr>' +
       ['م', 'الموظف', 'الهوية/الإقامة', 'الجنسية', 'الأساسي', 'السكن', 'بدلات أخرى', 'الإجمالي', 'أجر الاشتراك GOSI', 'تأمينات الموظف', 'خصومات أخرى', 'الصافي', 'تأمينات صاحب العمل', 'تكلفة صاحب العمل', 'البنك', 'IBAN', ''].map(x => '<th>' + x + '</th>').join('') +
       '</tr>' + rows +
@@ -77,13 +96,16 @@
   }
   function bind() {
     ['pay-name', 'pay-idno', 'pay-nat', 'pay-basic', 'pay-housing', 'pay-other', 'pay-ded', 'pay-bank', 'pay-iban', 'pay-period'].forEach(id => { const e = $(id); if (e) { e.oninput = saveDraft; e.onchange = saveDraft; } });
-    document.querySelectorAll('[data-paycfg]').forEach(i => { i.onchange = () => { saveDraft(); const v = +i.value; if (!isFinite(v) || v < 0) { if (H().toast) H().toast(T('قيمة غير صالحة: لا تكون سالبة.', 'Invalid: cannot be negative.')); i.value = i.dataset.paycfg === 'cap' ? D.cap : D.rates[i.dataset.paycfg]; return; } if (i.dataset.paycfg === 'cap') D.cap = v; else D.rates[i.dataset.paycfg] = v; if (window.__render) window.__render(); }; });
+    document.querySelectorAll('[data-paycfg]').forEach(i => { i.onchange = () => { saveDraft(); const v = +i.value; if (!isFinite(v) || v < 0 || (i.dataset.paycfg !== 'cap' && v > 100)) { if (H().toast) H().toast(T('قيمة مرفوضة: النسبة لازم بين 0 و100% والسقف لا يكون سالبًا. رجعت للقيمة السابقة.', 'Rejected: a rate must be 0-100% and the cap cannot be negative. Previous value restored.')); i.value = i.dataset.paycfg === 'cap' ? D.cap : D.rates[i.dataset.paycfg]; return; } if (i.dataset.paycfg === 'cap') D.cap = v; else D.rates[i.dataset.paycfg] = v; if (window.__render) window.__render(); }; });
     const add = $('pay-add');
     if (add) add.onclick = () => {
       saveDraft(); const dr = D.draft;
       if (!String(dr.name).trim() || !(+dr.basic > 0) && !(+dr.housing > 0) && !(+dr.other > 0)) { if (H().toast) H().toast(T('اكتب اسم الموظف وراتبًا أكبر من صفر.', 'Enter a name and a salary above zero.')); return; }
       if ([dr.basic, dr.housing, dr.other, dr.ded].some(x => +x < 0)) { if (H().toast) H().toast(T('المبالغ لا تكون سالبة.', 'Amounts cannot be negative.')); return; }
-      D.emps.push({ name: String(dr.name).trim(), idno: String(dr.idno).trim(), nat: dr.nat, basic: +dr.basic || 0, housing: +dr.housing || 0, other: +dr.other || 0, ded: +dr.ded || 0, bank: dr.bank, iban: dr.iban });
+      const newEmp = { name: String(dr.name).trim(), idno: String(dr.idno).trim(), nat: dr.nat, basic: +dr.basic || 0, housing: +dr.housing || 0, other: +dr.other || 0, ded: +dr.ded || 0, bank: dr.bank, iban: dr.iban };
+      D.emps.push(newEmp);
+      const wNew = warnings().filter(x => x.kind !== 'rate');
+      if (wNew.length && H().toast) H().toast('⚠ ' + wNew.map(x => x.msg).join(' '));
       D.draft = { name: '', idno: '', nat: dr.nat, basic: '', housing: '', other: '', ded: '', bank: dr.bank, iban: '' };
       if (window.__render) window.__render();
     };
@@ -91,6 +113,7 @@
     const dl = $('pay-csv');
     if (dl) dl.onclick = () => {
       saveDraft();
+      const wDl = warnings(); if (wDl.length && H().toast) H().toast('⚠ ' + T('فيه ' + wDl.length + ' تنبيه رواتب (صافي سالب/تكرار/نسبة) ظاهر في الصفحة؛ الملف نزل للمراجعة بس راجعه قبل الرفع.', wDl.length + ' payroll warning(s) shown on the page; file downloaded for review, check before uploading.'));
       const miss = D.emps.filter(e => !e.iban).length;
       if (miss && H().toast) H().toast(T('تنبيه: ' + miss + ' موظف بدون IBAN في ملخص WPS.', 'Warning: ' + miss + ' employee(s) without IBAN.'));
       const a = document.createElement('a');
@@ -100,7 +123,7 @@
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
     };
   }
-  window.__PAYROLL = { calc, csv, state: D };
+  window.__PAYROLL = { calc, csv, state: D, warnings };
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   if (!E.tabs.some(t => t[0] === 'payroll')) E.tabs.push(['payroll', T('💼 الرواتب وGOSI وWPS', '💼 Payroll, GOSI & WPS')]);
   E.views.payroll = view; E.binds.payroll = bind;

@@ -99,8 +99,14 @@
   const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
   // FIFO ageing of open items: open side = debits for customers, credits for suppliers
   function ageing(ls, asOf, cust) {
-    const open = []; ls.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(l => { const inc = cust ? l.dr : l.cr, out = cust ? l.cr : l.dr; if (inc > 0) open.push({ date: l.date, amt: inc }); let rest = out; for (let i = 0; i < open.length && rest > 0; i++) { const t = Math.min(open[i].amt, rest); open[i].amt -= t; rest -= t; } if (rest > 0) open.push({ date: l.date, amt: -rest }); });
-    const b = [0, 0, 0, 0]; open.forEach(o => { const a = days(o.date, asOf); b[a <= 30 ? 0 : a <= 60 ? 1 : a <= 90 ? 2 : 3] += o.amt; }); return b.map(R2);
+    // Advance payments (credit before any invoice, or overpayment) offset the oldest open
+    // items as of the ageing date, whatever their order: buckets are never negative and
+    // sum exactly to max(balance, 0); a net advance is a credit balance, not negative overdue.
+    const items = [], sorted = ls.slice().sort((a, b) => a.date.localeCompare(b.date));
+    let credit = 0;
+    sorted.forEach(l => { const inc = cust ? l.dr : l.cr, out = cust ? l.cr : l.dr; if (inc > 0) items.push({ date: l.date, amt: inc }); credit += out; });
+    for (let i = 0; i < items.length && credit > 0; i++) { const t = Math.min(items[i].amt, credit); items[i].amt -= t; credit -= t; }
+    const b = [0, 0, 0, 0]; items.forEach(o => { if (o.amt <= 0.005) return; const a = days(o.date, asOf); b[a <= 30 ? 0 : a <= 60 ? 1 : a <= 90 ? 2 : 3] += o.amt; }); return b.map(x => R2(Math.max(x, 0)));
   }
   function build() {
     const L = lines(); if (!L) return null; const cust = ST.kind !== 'sup'; const pre = cust ? ST.pc : ST.ps;
@@ -114,7 +120,7 @@
       const open = from ? all.filter(l => l.date < from).reduce((t, l) => t + sg(l), 0) : 0, dr = per.reduce((t, l) => t + l.dr, 0), cr = per.reduce((t, l) => t + l.cr, 0), close = all.reduce((t, l) => t + sg(l), 0);
       const ag = ageing(all, asOf, cust), ccs = [...new Set(per.map(effCc).filter(Boolean).flatMap(x => x.split(' + ')))];
       let rev = 0; const seen = new Set(); per.forEach(l => { if (l.ek && !seen.has(l.ek)) { seen.add(l.ek); rev += (byEntry[l.ek] || []).filter(x => /^4/.test(x.code)).reduce((t, x) => t + (x.cr - x.dr), 0); } });
-      return { key: k, lines: per, all, open: R2(open), dr: R2(dr), cr: R2(cr), close: R2(close), ag, over60: R2(ag[2] + ag[3]), ccs, rev: R2(rev), last: all.length ? all[all.length - 1].date : '' };
+      return { key: k, lines: per, all, open: R2(open), dr: R2(dr), cr: R2(cr), close: R2(close), advance: R2(Math.max(-close, 0)), ag, over60: R2(Math.max(ag[2] + ag[3], 0)), ccs, rev: R2(rev), last: all.length ? all[all.length - 1].date : '' };
     });
     return { L, rows, cust, from, to, effCc, byEntry };
   }
@@ -150,10 +156,11 @@
     const ST0 = ST.kind; ST.kind = 'cust'; const C = build(); ST.kind = 'sup'; const S = build(); ST.kind = ST0;
     const L = C.L, cash = {}; L.filter(l => /^120[12]/.test(l.code)).forEach(l => { const k = l.code + ' - ' + l.acct; cash[k] = (cash[k] || 0) + l.dr - l.cr; });
     const cashTot = R2(Object.values(cash).reduce((t, x) => t + x, 0)), ar = R2(C.rows.reduce((t, r) => t + r.close, 0)), ap = R2(S.rows.reduce((t, r) => t + r.close, 0));
-    let h = '<div class="card"><h3>المركز النهائي</h3><div class="kpis"><div class="kpi"><small>النقد والبنوك (1201/1202)</small><div>' + fmt(cashTot) + '</div></div><div class="kpi ok"><small>مستحق لنا من العملاء</small><div>' + fmt(ar) + '</div></div><div class="kpi bad"><small>مستحق علينا للموردين</small><div>' + fmt(ap) + '</div></div><div class="kpi"><small>الصافي (نقد + عملاء − موردين)</small><div>' + fmt(R2(cashTot + ar - ap)) + '</div></div></div><div class="hint">حتى تاريخ ' + esc(C.to) + '. الأرصدة الجارية من القيود، وليست قائمة مركز مالي كاملة.</div></div>';
-    const ccs = {}; L.forEach(l => { const c = C.effCc(l) || '(بدون مركز)'; c.split(' + ').forEach(cc => { const o = ccs[cc] || (ccs[cc] = { rev: 0, cost: 0, n: 0 }); if (/^4/.test(l.code)) o.rev += l.cr - l.dr; else if (/^[5-9]/.test(l.code)) o.cost += l.dr - l.cr; o.n++; }); });
+    let h = '<div class="card"><h3>المركز النهائي (أرصدة ختامية تراكمية حتى ' + esc(C.to) + ')</h3><div class="kpis"><div class="kpi"><small>النقد والبنوك (1201/1202)</small><div>' + fmt(cashTot) + '</div></div><div class="kpi ok"><small>مستحق لنا من العملاء</small><div>' + fmt(ar) + '</div></div><div class="kpi bad"><small>مستحق علينا للموردين</small><div>' + fmt(ap) + '</div></div><div class="kpi"><small>الصافي (نقد + عملاء − موردين)</small><div>' + fmt(R2(cashTot + ar - ap)) + '</div></div></div><div class="hint">حتى تاريخ ' + esc(C.to) + '. الأرصدة الجارية من القيود، وليست قائمة مركز مالي كاملة.</div></div>';
+    const perL = L.filter(l => (!C.from || l.date >= C.from) && (!C.to || l.date <= C.to));
+    const ccs = {}; perL.forEach(l => { const c = C.effCc(l) || '(بدون مركز)'; c.split(' + ').forEach(cc => { const o = ccs[cc] || (ccs[cc] = { rev: 0, cost: 0, n: 0 }); if (/^4/.test(l.code)) o.rev += l.cr - l.dr; else if (/^[5-9]/.test(l.code)) o.cost += l.dr - l.cr; o.n++; }); });
     const custCc = {}; C.rows.forEach(r => r.ccs.forEach(c => { (custCc[c] = custCc[c] || []).push(r); }));
-    h += '<div class="card"><h3>حسب مركز التكلفة / المشروع</h3>' + tbl(['مركز التكلفة', 'إيرادات', 'تكاليف ومصروفات', 'الربح', 'عملاء مرتبطون', 'رصيد هؤلاء العملاء'], Object.keys(ccs).sort().map(k => { const o = ccs[k], cl = custCc[k] || []; return [k, R2(o.rev), R2(o.cost), R2(o.rev - o.cost), cl.length, R2(cl.reduce((t, r) => t + r.close, 0))]; }), { num: [1, 2, 3, 4, 5], limit: 500 }) + '<div class="hint">المركز يؤخذ من سطر القيد أو من أي سطر في نفس القيد، وهو وسم على مستوى القيد إن جاء من سحب دفترة. الإيرادات حسابات 4، التكاليف 5 إلى 9.</div></div>';
+    h += '<div class="card"><h3>حسب مركز التكلفة / المشروع — ' + ((C.from || ST.to) ? 'فترة ' + esc(C.from || 'من البداية') + ' → ' + esc(C.to) + ' (نفس فلتر الفترة)' : 'تراكمي: كل القيود المحمّلة (لا فلتر فترة)') + '</h3>' + tbl(['مركز التكلفة', 'إيرادات', 'تكاليف ومصروفات', 'الربح', 'عملاء مرتبطون', 'رصيد هؤلاء العملاء (ختامي تراكمي)'], Object.keys(ccs).sort().map(k => { const o = ccs[k], cl = custCc[k] || []; return [k, R2(o.rev), R2(o.cost), R2(o.rev - o.cost), cl.length, R2(cl.reduce((t, r) => t + r.close, 0))]; }), { num: [1, 2, 3, 4, 5], limit: 500 }) + '<div class="hint">المركز يؤخذ من سطر القيد أو من أي سطر في نفس القيد، وهو وسم على مستوى القيد إن جاء من سحب دفترة. الإيرادات حسابات 4، التكاليف 5 إلى 9.</div></div>';
     h += '<div class="card"><h3>حسب العميل</h3>' + tbl(['العميل', 'مراكز التكلفة', 'مبيعات الفترة (إيراد في نفس القيود)', 'مدين (فواتير)', 'دائن (محصّل)', 'الرصيد', 'متأخر > 60'], C.rows.map(r => [r.key, r.ccs.join('، '), r.rev, r.dr, r.cr, r.close, r.over60]), { num: [2, 3, 4, 5, 6], limit: 1000 }) + '</div>';
     h += '<div class="card"><h3>حسب المورد</h3>' + tbl(['المورد', 'مراكز التكلفة', 'مشتريات (دائن)', 'مدفوع (مدين)', 'الرصيد المستحق', 'متأخر > 60'], S.rows.map(r => [r.key, r.ccs.join('، '), r.cr, r.dr, r.close, r.over60]), { num: [2, 3, 4, 5], limit: 1000 }) + '</div>';
     h += '<div class="row"><button class="b g" id="jx">تحميل التقرير المدمج Excel</button></div>';
@@ -443,7 +450,7 @@
     return { f, S, C, custs, projs, pmap, rows };
   }
   function view() {
-    const D = data(); let h = '<div class="card"><h3>تنظيف وتسطيح كشف العميل وتقرير مراكز التكلفة + جدول محوري</h3><div class="hint">ارفع الملفين كما نزلا من البرنامج (كشف حساب العميل، تقرير مراكز التكلفة). البرنامج يحوّل كل ملف إلى جدول مرتب (سطر لكل حركة: العميل أو المشروع في عمود، والبند والمبلغ بجانبه)، ثم يربط المشروع بالعميل ويعرض الملخص والتفاصيل. لا تختار أعمدة.</div>';
+    const D = data(); let h = '<div class="card"><h3>تنظيف وتسطيح كشف العميل وتقرير مراكز التكلفة + جدول محوري — تراكمي كما في الملفين المرفوعين (لا يخضع لفلتر الفترة)</h3><div class="hint">ارفع الملفين كما نزلا من البرنامج (كشف حساب العميل، تقرير مراكز التكلفة). البرنامج يحوّل كل ملف إلى جدول مرتب (سطر لكل حركة: العميل أو المشروع في عمود، والبند والمبلغ بجانبه)، ثم يربط المشروع بالعميل ويعرض الملخص والتفاصيل. لا تختار أعمدة.</div>';
     const f = D.f; h += '<div class="row"><span>كشف حساب العميل: <b>' + (f.st ? '✓ ' + esc(f.st.name) : '✗ لم يُرفع') + '</b></span><span>مراكز التكلفة: <b>' + (f.cc ? '✓ ' + esc(f.cc.name) : '✗ لم يُرفع') + '</b></span></div></div>';
     if (!D.rows) return h + '<div class="card">ارفع الملفين في شريط الملفات بالأعلى.</div>';
     h += '<div class="card"><div class="row"><label>ضريبة القيمة المضافة % (لحساب الربح قبل الضريبة)<input id="flvat" type="number" value="' + FL.vat + '" style="width:70px"></label><button class="btn" id="flx">⬇ Excel (الجدولان المسطحان + الملخص + المحوري)</button></div></div>';

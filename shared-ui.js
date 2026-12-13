@@ -20,7 +20,7 @@
     const gl = document.getElementById('glink'); if (gl) gl.onclick = () => { H().S.tab = 'merge'; window.__render(); window.scrollTo(0, 0); };
     dz.onclick = () => fi.click(); fi.onchange = () => { intake([...fi.files]); fi.value = ''; };
     dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); intake([...e.dataTransfer.files]); };
-    const c = document.getElementById('gclr'); if (c) c.onclick = () => { wipe(); unload(); };
+    const c = document.getElementById('gclr'); if (c) c.onclick = async () => { const owner = cid(); unload(); const n = await wipe(owner); if (n < 0 && H().toast) H().toast(T('تعذّر مسح الملفات المحفوظة من IndexedDB؛ البيانات الظاهرة أُفرغت لكن المحفوظة قد تعود بعد التحديث.', 'Could not delete saved files from IndexedDB; the view is cleared but saved files may return after refresh.')); else if (H().toast) H().toast(T('تم مسح ' + n + ' ملف محفوظ لهذه الشركة من هذا المتصفح.', 'Deleted ' + n + ' saved file(s) for this company from this browser.')); };
   }
   // ---- keep loaded files in THIS browser only (IndexedDB); nothing is uploaded anywhere
   const cid = () => { try { const a = window.__RHCO && window.__RHCO.active(); return a ? a.id : ''; } catch (e) { return ''; } };
@@ -39,7 +39,16 @@
     const S = H().S; S.ds = []; S.recon = null; S.cmp = null; S.undo = []; S.f = {}; S.skip = null; S.cur = 0; paint(); window.__render(); }
   const DBN = 'rh-files', idb = () => new Promise((ok, no) => { try { const r = indexedDB.open(DBN, 1); r.onupgradeneeded = () => r.result.createObjectStore('f', { keyPath: 'k' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } });
   const keep = async (f, owner) => { try { const db = await idb(), buf = await f.arrayBuffer(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.name === f.name && r.co === owner) os.delete(r.k); }); os.put({ k: owner + '|' + f.name + '|' + f.size, co: owner, name: f.name, type: f.type, buf, ts: Date.now() }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
-  const wipe = async () => { const owner = cid(); try { const db = await idb(); await new Promise(ok => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll(); q.onsuccess = () => { (q.result || []).forEach(r => { if (r.co === owner || (owner === '' && r.co === undefined)) os.delete(r.k); }); }; t.oncomplete = t.onerror = ok; }); db.close(); } catch (e) { } };
+  // Delete ONLY the given company's saved files from IndexedDB (exact co match;
+  // legacy unowned files only when owner is ''). Returns count, -1 on failure:
+  // callers must not claim success on -1. Serialised on the intake queue so an
+  // in-flight load cannot re-save files after the wipe.
+  const wipeNow = async ownerArg => { const owner = ownerArg === undefined ? cid() : ownerArg; let n = 0;
+    try { const db = await idb(); await new Promise((ok, no) => { const t = db.transaction('f', 'readwrite'), os = t.objectStore('f'), q = os.getAll();
+      q.onsuccess = () => { (q.result || []).forEach(r => { if (r.co === owner || (owner === '' && r.co === undefined)) { os.delete(r.k); n++; } }); };
+      q.onerror = () => no(q.error); t.oncomplete = () => ok(); t.onerror = () => no(t.error); }); db.close(); return n; }
+    catch (e) { return -1; } };
+  const wipe = ownerArg => { const run = () => wipeNow(ownerArg); queue = queue.then(run, run); return queue; };
   async function restore() { const me = cid(), g = gen; try { const db = await idb(); const all0 = await new Promise(ok => { const q = db.transaction('f').objectStore('f').getAll(); q.onsuccess = () => ok(q.result || []); q.onerror = () => ok([]); });
     if (g !== gen || me !== cid()) { db.close(); return; } // switched mid-restore: discard, the new switch restores its own
     // Legacy files saved before companies existed belong to NO company (''),
@@ -88,7 +97,7 @@
   // Serialised: a restore/intake/pull for one company can never interleave
   // with the next company's restore.
   function intake(files, restoring) { const run = () => intakeNow(files, restoring); queue = queue.then(run, run); return queue; }
-  window.__INTAKE = { intake, loaded, unload, restore: () => restore(), company: cid, gen: () => gen };
+  window.__INTAKE = { intake, loaded, unload, restore: () => restore(), company: cid, gen: () => gen, wipe, wipeCompany: id => wipe(id), clearSaved: wipe };
   // every existing drop zone / file input in the app routes through the same store
   const route = (e, files) => { e.preventDefault(); e.stopImmediatePropagation(); intake([...files]); };
   document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('.drop,.dz'); if (z && z.id !== 'gdrop' && e.dataTransfer && e.dataTransfer.files.length) route(e, e.dataTransfer.files); }, true);
