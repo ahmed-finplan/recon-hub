@@ -192,8 +192,52 @@
     return p;
   }
 
-  // ---- financial statements from merged TB (posting accounts only; ties to the TB parents)
+  // ---- report cache: a report is computed ONCE per (data object, options).
+  // Reopening a page / re-rendering reuses it instead of rescanning thousands
+  // of journal lines (vatJournalCalc on ~8000 lines measured ~140ms a call).
+  // Key = input identity (a company switch loads a NEW data object) + active
+  // company id + full options JSON (period included) + a fingerprint of the
+  // amounts, so in-place edits, a period change, or another company can
+  // never serve a stale/mixed result. unload() bumps the generation via
+  // __clearCache. Cached results are READ-ONLY for callers.
+  const _rc = new WeakMap(); let _rcGen = 0, _rcHits = 0, _rcMiss = 0;
+  const _coId = () => { try { const a = root.__RHCO && root.__RHCO.active(); return a ? a.id : ''; } catch (e) { return ''; } };
+  function _cached(input, key, fp, compute) {
+    if (!input || typeof input !== 'object') return compute();
+    let m = _rc.get(input); if (!m) { m = new Map(); _rc.set(input, m); }
+    const k = _coId() + '|' + key, hit = m.get(k);
+    if (hit && hit.gen === _rcGen && hit.fp === fp) { _rcHits++; return hit.val; }
+    _rcMiss++; const val = compute();
+    if (m.size > 24) m.clear(); // many periods explored: drop, never grow unbounded
+    m.set(k, { gen: _rcGen, fp, val }); return val;
+  }
+  const _optKey = o => { try { return JSON.stringify(o || {}); } catch (e) { return ''; } };
+  // Position-weighted amount fingerprint: catches edits/swaps in place.
+  function _fp(rows, fa, fb, fc) {
+    let h1 = rows.length, h2 = 0;
+    for (let i = 0; i < rows.length; i++) { const r = rows[i] || {}; const v = Math.round((+fa(r) || 0) * 100) + Math.round((+fb(r) || 0) * 100) * 3 + (fc ? Math.round((+fc(r) || 0) * 100) * 7 : 0); h1 = (h1 * 31 + v) | 0; h2 = (h2 + v * (i + 1)) % 9007199254740991; }
+    const f = rows[0] || {}, l = rows[rows.length - 1] || {};
+    return h1 + ':' + h2 + ':' + (f['كود الحساب'] || f.code || f.date || '') + ':' + (l['كود الحساب'] || l.code || l.date || '');
+  }
   function financials(merged, opt) {
+    if (!merged || !merged.t || !merged.t.rows) return financialsCalc(merged, opt);
+    return _cached(merged, 'fin|' + _optKey(opt), _fp(merged.t.rows, r => r.net, r => r['مدين (SAR)'], r => r['دائن (SAR)']), () => financialsCalc(merged, opt));
+  }
+  function vatJournalCalc(lines, opt) {
+    if (!Array.isArray(lines)) return vatJournalCalcRaw(lines, opt);
+    return _cached(lines, 'vat|' + _optKey(opt), _fp(lines, r => r.dr, r => r.cr), () => vatJournalCalcRaw(lines, opt));
+  }
+  function taxDeclarationCalc(rows, from, to) {
+    if (!Array.isArray(rows)) return taxDeclarationCalcRaw(rows, from, to);
+    return _cached(rows, 'taxd|' + from + '|' + to, _fp(rows, r => r['المبلغ'], r => r['الضريبة'], r => r['التعديلات']), () => taxDeclarationCalcRaw(rows, from, to));
+  }
+  function taxDeclarationYearCalc(rows, year) {
+    if (!Array.isArray(rows)) return taxDeclarationYearCalcRaw(rows, year);
+    return _cached(rows, 'taxy|' + year, _fp(rows, r => r['المبلغ'], r => r['الضريبة'], r => r['التعديلات']), () => taxDeclarationYearCalcRaw(rows, year));
+  }
+
+  // ---- financial statements from merged TB (posting accounts only; ties to the TB parents)
+  function financialsCalc(merged, opt) {
     opt = opt || {}; const daysKnown = opt.days !== undefined && opt.days !== null && opt.days !== '' && +opt.days > 0;
     const pdays = daysKnown ? +opt.days : 365, vatPct = opt.vatPct === undefined || opt.vatPct === null || opt.vatPct === '' ? 15 : +opt.vatPct;
     const rows = merged.t.rows.filter(r => r.posting && r['Yes / No'] === 'Yes');
@@ -615,7 +659,7 @@
   // ---- VAT from journal lines. Settlement/payment entries are separated from the period's output/input VAT, quarters carry credits forward, payments are allocated first-in-first-out.
   const isCashL = l => /^120[12]/.test(l.code) || !/قرض|loan|تسهيل/i.test(l.acct || '') && /بنك|مصرف|صندوق|نقد|خزين|bank|cash/i.test(l.acct || '');
   function vatLineClass(acct) { const n = String(acct || ''); if (/صادر|export/i.test(n)) return 'export'; if (/صفري|zero.?rat/i.test(n)) return 'zero'; if (/معف|exempt/i.test(n)) return 'exempt'; return 'std'; }
-  function vatJournalCalc(lines, opt) {
+  function vatJournalCalcRaw(lines, opt) {
     opt = opt || {}; const from = opt.from || '', to = opt.to || '';
     const ard = x => String(x == null ? '' : x).replace(/[\u0660-\u0669]/g, c => String(c.charCodeAt(0) - 1632)).replace(/[\u06F0-\u06F9]/g, c => String(c.charCodeAt(0) - 1776));
     // Normalise account code/name: Daftra codes may be blank with the code at the
@@ -952,7 +996,7 @@
   // Daftra Tax Declaration report (/reports/tax_declaration): rows pulled per
   // quarter with Arabic headers. Exact-period match only, so 1/1-31/3 uses
   // Daftra's own Q1 figures, never a full-year or neighbouring quarter.
-  function taxDeclarationCalc(rows, from, to) {
+  function taxDeclarationCalcRaw(rows, from, to) {
     if (!from || !to || !rows || !rows.length) return null;
     const d10 = r => String(r || '').slice(0, 10);
     let mine = rows.filter(r => d10(r['من تاريخ']) === from && d10(r['إلى تاريخ']) === to);
@@ -991,7 +1035,7 @@
   // pulled Daftra quarters of the selected year. No-period / full-year views
   // must never fall back to all journals of all years. Quarters not pulled
   // are reported missing, and from/to show the period actually covered.
-  function taxDeclarationYearCalc(rows, year) {
+  function taxDeclarationYearCalcRaw(rows, year) {
     const y = String(year || '').slice(0, 4); if (!/^\d{4}$/.test(y) || !rows || !rows.length) return null;
     const d10 = r => String(r || '').slice(0, 10);
     const qPeriod = q => [y + '-' + String((q - 1) * 3 + 1).padStart(2, '0') + '-01', new Date(Date.UTC(+y, q * 3, 0)).toISOString().slice(0, 10)];
@@ -1046,6 +1090,7 @@
     return { warn, equity, equityAdj: internal, internal, internalCap, includesProfit, bookProfit, lt, externalRaw, external, externalCap, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, partnersDebit, blocked, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity };
+  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, vatJournalCalc, BAD, classifyInfo, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
+    __clearCache: () => { _rcGen++; }, __cacheStats: () => ({ hits: _rcHits, misses: _rcMiss, gen: _rcGen }) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);

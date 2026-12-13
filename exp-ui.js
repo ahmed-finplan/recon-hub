@@ -442,15 +442,20 @@
     m.innerHTML = '<div dir="rtl" style="background:#fff;border-radius:10px;max-width:960px;width:100%;max-height:88vh;overflow:auto;padding:12px 14px"><div style="display:flex;justify-content:space-between;gap:8px"><b style="color:#14285a;font-size:15px">' + esc(Q.title) + '</b><button class="btn" id="dd-x">✕ ' + T('إغلاق', 'Close') + '</button></div>' + (Q.note ? '<p style="font-size:13px;line-height:1.9">' + esc(Q.note) + '</p>' : '') + (Q.rows.length ? '<div style="overflow-x:auto">' + tbl((hasPn ? [T('الشريك', 'Partner')] : []).concat(rich ? [T('التاريخ', 'Date'), T('رقم القيد', 'Entry'), T('البيان', 'Description'), T('مدين', 'Debit'), T('دائن', 'Credit'), T('الصافي (+ للشريك / - عليه)', 'Net'), T('ليه اتعمل القيد ده؟', 'Why was this entry made?')] : [T('التاريخ', 'Date'), T('رقم القيد', 'Entry'), T('الوصف', 'Description'), T('الحساب المقابل', 'Counter account'), T('المبلغ', 'Amount')]), Q.rows.map(r => (hasPn ? [esc(r.pn)] : []).concat(rich ? [esc(r.d), esc(r.no), esc(r.en || '-'), r.dr ? fmt(r.dr) : '', r.cr ? fmt(r.cr) : '', fmt(r.amt), esc(r.reason)] : [esc(r.d), esc(r.no), esc(r.en || '-'), esc(r.cp || '-'), fmt(r.amt)])).concat([(hasPn ? [''] : []).concat(rich ? ['', '', '<b>' + T('المجموع الصافي (' + Q.rows.length + ' قيد)', 'Net total') + '</b>', '<b>' + fmt(r2(Q.rows.reduce((t, r) => t + (r.dr || 0), 0))) + '</b>', '<b>' + fmt(r2(Q.rows.reduce((t, r) => t + (r.cr || 0), 0))) + '</b>', '<b>' + fmt(tot) + '</b>', ''] : ['', '', '<b>' + T('المجموع (' + Q.rows.length + ' سطر)', 'Total') + '</b>', '', '<b>' + fmt(tot) + '</b>'])])) + '</div><div style="margin-top:6px;font-size:13px">' + ok + '</div>' : '') + '</div>';
     const origin=trigger || document.activeElement; document.body.appendChild(m); m.setAttribute('role','dialog'); m.setAttribute('aria-modal','true'); const close=()=>{m.remove(); if(origin?.isConnected)origin.focus({preventScroll:true});}; m.onclick=e=>{if(e.target===m)close();}; m.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();close();}else if(e.key==='Tab'){e.preventDefault();m.querySelector('#dd-x')?.focus();}}; const x=document.getElementById('dd-x'); if(x){x.onclick=close;x.focus({preventScroll:true});}
   };
-  const pAll = x => ddL(fmt(x.aCr), x.p.name + ': ' + T('إيداع نقدي', 'cash deposits'), lr(x.det.filter(d => d.ty === 'dep'), d => d.cr), x.aCr);
-  const pDep = x => ddL(fmt(x.aCr), x.p.name + ': ' + T('إيداع نقدي (بنك/نقدية)', 'cash deposits'), lr(x.det.filter(d => d.ty === 'dep'), d => d.cr), x.aCr);
-  const pWd = x => ddL(fmt(x.aDr), x.p.name + ': ' + T('سحب نقدي (بنك/نقدية)', 'cash withdrawals'), lr(x.det.filter(d => d.ty === 'wd'), d => d.dr), x.aDr);
+  // One journal line can settle several things at once (expense + custody against a partner
+  // credit, bank + expense reversal against a partner debit). det keeps the gross line for
+  // balances; splits carry the allocated part per counterpart account/type, and every
+  // category total/drill below is built from splits so no single type swallows the rest.
+  const splitRows = (x, tys) => (x.det || []).reduce((a, d) => a.concat((d.splits && d.splits.length ? d.splits : [{ ty: d.ty, amt: d.cr - d.dr, cp: d.cp }]).filter(q => !tys || tys.includes(q.ty)).map(q => ({ d: d.d, no: d.no, en: d.en, ds: d.ds, ek: d.ek, ty: q.ty, cp: q.cp || d.cp || '', dr: q.amt < 0 ? -q.amt : 0, cr: q.amt > 0 ? q.amt : 0, amt: q.amt, why: q.why || d.why || '', al: [{ acct: q.cp || d.cp || '', amt: Math.abs(q.amt) }], oc: d.oc }))), []);
+  const pAll = x => ddL(fmt(x.aCr), x.p.name + ': ' + T('إيداع نقدي', 'cash deposits'), lr(splitRows(x, ['dep']), d => d.cr), x.aCr);
+  const pDep = x => ddL(fmt(x.aCr), x.p.name + ': ' + T('إيداع نقدي (بنك/نقدية)', 'cash deposits'), lr(splitRows(x, ['dep']), d => d.cr), x.aCr);
+  const pWd = x => ddL(fmt(x.aDr), x.p.name + ': ' + T('سحب نقدي (بنك/نقدية)', 'cash withdrawals'), lr(splitRows(x, ['wd']), d => d.dr), x.aDr);
   const pNcDr = x => ddL(fmt(x.ncDr), x.p.name + ': ' + T('حركات غير نقدية مصنفة (مدين)', 'classified non-cash debits'), lr(x.det.filter(d => d.nc && d.dr > 0.005), d => d.dr), x.ncDr);
   const pNcCr = x => ddL(fmt(x.ncCr), x.p.name + ': ' + T('حركات غير نقدية مصنفة (دائن)', 'classified non-cash credits'), lr(x.det.filter(d => d.nc && d.cr > 0.005), d => d.cr), x.ncCr);
   const pOpen = x => x.openNone ? ddL(T('لا يوجد رصيد افتتاحي في البيانات المحملة', 'No opening balance in the loaded data'), x.p.name + ': ' + T('الرصيد الافتتاحي', 'opening'), [], null, T('لا يوجد رصيد افتتاحي في البيانات المحملة: مفيش قيود قبل بداية الفترة، ولا قيد «الرصيد الافتتاحي»، ولا رصيد أول مدة في ميزان المراجعة لهذا الحساب. عشان كده الختامي = حركة الفترة بس. لو فيه رصيد افتتاحي في دفترة، اسحب القيود من أول تاريخ أو ارفع ميزان مراجعة فيه «مدين قبل/دائن قبل».', 'No opening balance in the loaded data.'))
     : ddL(fmt(x.openDisp), x.p.name + ': ' + T('الرصيد الافتتاحي', 'opening') + ' (' + x.openSrc + ')', lr((x.preDet || []).concat(x.openDet || []), d => d.cr - d.dr), x.tbOnly ? null : x.openDisp, T('الرصيد الافتتاحي مصدره: ', 'Opening source: ') + x.openSrc + '. ' + (x.tbOnly ? T('الافتتاحي ده من ميزان المراجعة ومش موجود كقيد في القيود المحملة، ففيه سطر «فرق افتتاحي من الميزان» في المطابقة. راجع إن قيد الافتتاحي ناقص من السحب.', 'From the trial balance; no opening entry in the loaded journal.') : T('دي القيود اللي كوّنته واحد واحد.', 'These are the entries making it up.')) + (x.tbClose != null ? ' ' + T('رصيد الحساب في ميزان المراجعة المحمّل (ختامي): ', 'Trial-balance closing: ') + fmt(x.tbClose) + '.' : ''));
   const pClose = x => ddL(fmt(x.p.close), x.p.name + ': ' + T('الرصيد الختامي = الافتتاحي + حركة الفترة', 'closing'), lr(x.det, d => d.cr - d.dr), Math.round((x.p.close - x.p.open) * 100) / 100, 'الختامي ' + fmt(x.p.close) + ' = الافتتاحي ' + fmt(x.openDisp) + ' (' + x.openSrc + ') + الحركة الحقيقية ' + fmt(x.realNet) + ' + صافي قيود الإقفال المستبعدة من الحركة ' + fmt(x.closeNet) + (x.tbOnly ? ' + فرق افتتاحي من الميزان ' + fmt(-x.openDisp) : '') + '.');
-  const catDrill = (x, tys, label, display, expected) => ddL(fmt(display), x.p.name + ': ' + label + ' — ' + T('القيود المكونة للمبلغ', 'entries making up this amount'), lr(x.det.filter(d => tys.includes(d.ty)), d => d.cr - d.dr), expected, T('دي كل القيود اللي كوّنت الرقم، بالتاريخ ورقم القيد والبيان والمدين والدائن وسبب كل قيد. المجموع الصافي (دائن موجب، مدين سالب) لازم يطابق الرقم اللي دوست عليه.', 'Every entry making up this amount, with date, entry no., description, debit, credit and the reason for each entry.'));
+  const catDrill = (x, tys, label, display, expected) => ddL(fmt(display), x.p.name + ': ' + label + ' — ' + T('القيود المكونة للمبلغ', 'entries making up this amount'), lr(splitRows(x, tys), d => d.cr - d.dr), expected, T('دي كل القيود اللي كوّنت الرقم، بالتاريخ ورقم القيد والبيان والمدين والدائن وسبب كل قيد. المجموع الصافي (دائن موجب، مدين سالب) لازم يطابق الرقم اللي دوست عليه.', 'Every entry making up this amount, with date, entry no., description, debit, credit and the reason for each entry.'));
   const realDrill = (x, display, expected, side) => ddL(fmt(display), x.p.name + ': ' + T(side === 'dr' ? 'إجمالي المدين الحقيقي — القيود المكونة للمبلغ' : side === 'cr' ? 'إجمالي الدائن الحقيقي — القيود المكونة للمبلغ' : 'الحركة الحقيقية — القيود المكونة للمبلغ', 'real movement entries'), lr(x.det.filter(d => !d.oc && (side === 'dr' ? d.dr > 0.005 : side === 'cr' ? d.cr > 0.005 : true)), d => side === 'dr' ? d.dr : side === 'cr' ? d.cr : d.cr - d.dr), expected, T('الحركة الحقيقية مستبعد منها قيود الإقفال والرصيد الافتتاحي. السبب مكتوب جنب كل قيد.', 'Real movement excludes closing/opening entries.'));
   const ocDrill = (x, display, expected, side) => ddL(fmt(display), x.p.name + ': ' + T('إقفال مستبعد من الحركة — القيود المكونة للمبلغ', 'excluded closing entries'), lr(x.det.filter(d => d.ty === 'close' && (side === 'dr' ? d.dr > 0.005 : side === 'cr' ? d.cr > 0.005 : true)), d => side === 'dr' ? d.dr : side === 'cr' ? d.cr : d.cr - d.dr), expected, T('قيود إقفال نهاية السنة بس، مستبعدة من مجاميع الحركة عشان ما تنفخش المدين والدائن. قيد «الرصيد الافتتاحي» مش هنا: هو الرصيد الافتتاحي نفسه ومعروض فوق بمصدره وتاريخه.', 'Year-end closing entries only; the opening-balance entry is shown as the opening balance above.'));
   const verifiedCash = l => /^1/.test(l?.code || '') && (/^(cash|cash equivalents|bank|نقدية|بنك|نقد وما في حكمه)$/i.test(l.reportCashClass || '') || (!String(l.reportCashClass || '').trim() && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(l.acct || '') && !/عملاء|عميل|مدين|ذمم|قرض|receivable|loan/i.test(l.acct || '')));
@@ -556,48 +561,78 @@
   function partnerData(D) {
     const r2 = v => Math.round(v * 100) / 100, P = D.partners || {}, keys = Object.keys(P), lines = {};
     (D.L || []).forEach(l => { if (isPartner(l) && !isCust(l)) { const k = D.accountKey(l); (lines[k] = lines[k] || []).push(l); } });
-    const TRX = /إقفال|اقفال|إغلاق|اغلاق|ترحيل|تحويل|نقل رصيد|رصيد افتتاحي|رصيد مرحل|closing|transfer|opening|carry/i, EP = {}; (D.reportRows || D.L || []).filter(nz).forEach(l => { const k0 = D.jkey(l), e = EP[k0] = EP[k0] || { n: 0, a: {}, cash: false, oth: false, ls: [] }; e.ls.push({ acct: l.acct, code: l.code, reportCashClass:l.reportCashClass, dr: l.dr || 0, cr: l.cr || 0 }); if (isPartner(l) && !isCust(l)) { if (!e.a[l.code || l.acct]) { e.a[l.code || l.acct] = 1; e.n++; } } else if (verifiedCash(l)) e.cash = true; else if (!/^3/.test(String(l.code || ''))) e.oth = true; });
+    const TRX = /إقفال|اقفال|إغلاق|اغلاق|ترحيل|تحويل|نقل رصيد|رصيد افتتاحي|رصيد مرحل|closing|transfer|opening|carry/i, EP = {}; (D.reportRows || D.L || []).filter(nz).forEach(l => { const k0 = D.jkey(l), e = EP[k0] = EP[k0] || { n: 0, a: {}, cash: false, oth: false, ls: [] }; e.ls.push({ acct: l.acct, code: l.code, es: String(l.es || '').trim(), date: l.date, reportCashClass:l.reportCashClass, dr: l.dr || 0, cr: l.cr || 0 }); if (isPartner(l) && !isCust(l)) { if (!e.a[l.code || l.acct]) { e.a[l.code || l.acct] = 1; e.n++; } } else if (verifiedCash(l)) e.cash = true; else if (!/^3/.test(String(l.code || ''))) e.oth = true; });
     const isTr = (l, e) => { e = e || {}; return !e.cash && (TRX.test(String(l.es || '') + ' ' + String(l.ds || '')) || e.n > 1 || (!e.oth && e.n >= 1)); };
     const rows = keys.map(k => { const p = P[k], Ls = (lines[k] || []).slice().sort((a, b) => String(a.date) < String(b.date) ? -1 : String(a.date) > String(b.date) ? 1 : String(a.no || '') < String(b.no || '') ? -1 : 1); let run = p.open; const det = Ls.map(l => { const cr = l.cr || 0, dr = l.dr || 0; run = r2(run + cr - dr); const ek = D.jkey(l), tr = isTr(l, EP[ek]), ee = EP[ek] || {}, net = r2(cr - dr), opp = (ee.ls || []).filter(q => q.code && String(q.code) !== String(l.code || '') && (net > 0 ? q.dr > 0 && !q.cr : q.cr > 0 && !q.dr));
       const known = l.reportKey && l.code && Math.abs(net) > 0.005 && ee.ls?.length === 2 && opp.length === 1 && opp[0].acct && Math.abs((net > 0 ? opp[0].dr : opp[0].cr) - Math.abs(net)) < 0.005;
       const ocTy = ((D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) || (/(?:قيد\s+(?:ال)?إقفال|إقفال\s+(?:السنة|نهاية|الحسابات)|closing\s+entry)/i.test(String(l.es||'')+' '+String(l.ds||'')) && /-12-(?:2[8-9]|3[01])$|-01-01$/.test(String(l.date||'')))) ? 'close' : /الرصيد الافتتاحي|قيد افتتاحي|افتتاحي|رصيد أول المدة|opening/i.test(String(l.es || '') + ' ' + String(l.ds || '')) ? 'open' : '';
-      const cps = (ee.ls || []).filter(q => String(q.code) !== String(l.code || '')), oppCps = cps.filter(q => net > 0 ? q.dr > 0 : q.cr > 0);
-      const cp = known ? opp[0].acct : oppCps.length ? oppCps.map(q => (q.code ? q.code + ' - ' : '') + q.acct).join(' + ') : T('غير محدد', 'Unassigned'), al = [{ acct: cp, amt: Math.abs(net) }];
+      const cpsAll = (ee.ls || []).filter(q => !(String(q.code) === String(l.code || '') && q.acct === l.acct));
+      // Same entry number reused for two different entries (same date, different entry
+      // name, different partner): each partner line only takes counterparts from ITS entry.
+      const myEs = String(l.es || '').trim(), sameEs = myEs ? cpsAll.filter(q => q.es === myEs) : [];
+      const cps = sameEs.length ? sameEs : cpsAll, oppCps = cps.filter(q => net > 0 ? q.dr > 0 : q.cr > 0);
+      const cp = known ? opp[0].acct : oppCps.length ? oppCps.map(q => (q.code ? q.code + ' - ' : '') + q.acct).join(' + ') : T('غير محدد', 'Unassigned');
       const txt = String(l.es || '') + ' ' + String(l.ds || '') + ' ' + cps.map(q => q.acct).join(' ');
-      const hasCash = cps.some(q => verifiedCash(q) || (/^1/.test(String(q.code || '')) && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(q.acct || '') && !/عملاء|عميل|مدين|ذمم|قرض/i.test(q.acct || '')));
-      const hasExp = cps.some(q => /^[56]/.test(String(q.code || '')) || /مصروف|مصاريف|تكلفة/.test(q.acct || ''));
-      const hasSup = cps.some(q => /^2211/.test(String(q.code || ''))), hasCli = cps.some(q => /^12041/.test(String(q.code || '')));
-      const hasCustA = cps.some(q => /^1205/.test(String(q.code || '')) || /عهد/.test(q.acct || ''));
-      const hasCapA = cps.some(q => /رأس المال|راس المال/.test(q.acct || '') && !hasJari(q.acct));
-      let ty;
-      if (ocTy) ty = ocTy;
-      else if (/رأس المال غير المسدد|راس المال غير المسدد|إثبات رأس المال|اثبات رأس المال|رأس مال غير مسدد|unpaid capital/i.test(txt) || (hasCapA && dr > 0.005)) ty = 'capital';
-      else if (/توزيع.*أرباح|توزيعات الأرباح|توزيع ارباح|حصة.*أرباح|أرباح موزعة|profit distribution|dividend/i.test(txt)) ty = 'profit';
-      else if ((/تقفيل|تصفية|تسوية|إقفال عهدة|اقفال عهدة/.test(txt) && /عهد|عميل|عملاء|فاتورة/.test(txt)) || ((hasCustA || hasCli) && /تقفيل|تصفية|تسوية/.test(txt))) ty = 'settle';
-      else if (/راتب|رواتب/.test(txt) && dr > 0.005) ty = 'wd';
-      else if (cr > 0.005 && (/مصروف|مصاريف|سداد فاتورة|فاتورة مشتريات|مشتريات|دفعت بواسطة|دفعه الشريك|دفعها الشريك|بواسطة الشريك|تحويل راتب|تعقيب|استشارات|يومية عمال|نقل مواد/.test(txt) || hasExp || hasSup)) ty = 'paid';
-      else if (dr > 0.005 && /مصروف على الشريك|عكس مصروف/.test(txt)) ty = 'paid';
-      else if (hasCash || /إيداع|ايداع|سحب|تحويل من الشريك|تحويل إلى الشريك|تحويل الى الشريك|دفعة نقدية|deposit|withdraw/i.test(txt)) ty = cr > 0.005 ? 'dep' : 'wd';
-      else if (hasCustA || hasCli) ty = 'settle';
-      else if (hasExp || hasSup) ty = 'paid';
-      else if (tr) ty = 'tr';
-      else ty = 'other';
-      const nc = !ocTy && ty !== 'dep' && ty !== 'wd';
-      const why = ty === 'dep' ? 'إيداع نقدي: مقابلها بنك/نقدية (' + cp + ') فزاد رصيد الشريك عند الشركة.'
-        : ty === 'wd' ? 'سحب نقدي: مقابلها بنك/نقدية (' + cp + ') فنقص رصيد الشريك عند الشركة.'
-        : ty === 'paid' ? (cr > 0.005 ? 'مصروف أو فاتورة دفعها الشريك من جيبه (المقابل: ' + cp + ')، فالشركة مدينة له بالمبلغ.' : 'مصروف اتحمّل على الشريك أو عكس مصروف (المقابل: ' + cp + ')، فنقص رصيده.')
-        : ty === 'profit' ? 'توزيع أرباح: نصيب الشريك من الربح اتسجل في جاريه (المقابل: ' + cp + ').'
-        : ty === 'settle' ? 'تقفيل عهدة أو فاتورة عميل على حساب الشريك (المقابل: ' + cp + ').'
-        : ty === 'capital' ? 'رأس مال غير مسدد: الشريك مدين للشركة بحصته في رأس المال اللي لسه ما دفعهاش (المقابل: ' + cp + ').'
+      // Classify EACH counterpart account on its own: a compound entry is split across its
+      // opposite-side accounts (allocated by amount, shared pro-rata when several partner
+      // lines sit on the same side), never dumped whole into the first matching type.
+      const splitTy = q => {
+        const code = String(q.code || ''), acct = String(q.acct || '');
+        if (/رأس ?(?:ال)?مال|راس ?(?:ال)?مال|capital/i.test(acct) && !/شريك|شركاء|partner/i.test(acct)) return 'capital';
+        if (isPartner(q) && !isCust(q)) return 'tr';
+        if (/أرباح\s+(?:مرحلة|محتجزة|مبقاة)|ملخص\s+(?:الأرباح|الارباح)|retained\s+earnings|profit\s+summary/i.test(acct)) return 'profit';
+        if (verifiedCash(q) || (/^1/.test(code) && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(acct) && !/عملاء|عميل|مدين|ذمم|قرض/i.test(acct))) return net > 0 ? 'dep' : 'wd';
+        if (/^1205/.test(code) || /^12041/.test(code) || /عهد/.test(acct) || (/^1/.test(code) && /عميل|عملاء|customer|receivable/i.test(acct))) return 'settle';
+        if (/^[56]/.test(code) || /مصروف|مصاريف|تكلفة/.test(acct)) return 'paid';
+        if (net > 0 && (/^2/.test(code) || /مورد|supplier|ضريب|مدخلات|vat|tax/i.test(acct))) return 'paid'; // partner settled a liability/tax for the company
+        if (/^4/.test(code)) return net < 0 ? 'settle' : 'other'; // partner took revenue/collections
+        if (/^3/.test(code)) return 'tr';
+        return 'other';
+      };
+      const whyOf = (ty, qcp) => ty === 'dep' ? 'إيداع نقدي: مقابلها بنك/نقدية (' + qcp + ') فزاد رصيد الشريك عند الشركة.'
+        : ty === 'wd' ? 'سحب نقدي: مقابلها بنك/نقدية (' + qcp + ') فنقص رصيد الشريك عند الشركة.'
+        : ty === 'paid' ? (net > 0 ? 'مصروف أو فاتورة أو التزام دفعها الشريك من جيبه (المقابل: ' + qcp + ')، فالشركة مدينة له بالمبلغ.' : 'مصروف اتحمّل على الشريك أو عكس مصروف (المقابل: ' + qcp + ')، فنقص رصيده.')
+        : ty === 'profit' ? 'توزيع أرباح: نصيب الشريك من الربح اتسجل في جاريه (المقابل: ' + qcp + ').'
+        : ty === 'settle' ? 'تقفيل عهدة أو فاتورة عميل على حساب الشريك (المقابل: ' + qcp + ').'
+        : ty === 'capital' ? 'رأس مال: مقابلها حساب رأس المال (' + qcp + ')، فالجزء ده من حركة الجاري سببه رأس المال مش نقدية.'
         : ty === 'close' ? 'قيد إقفال نهاية سنة: ترحيل رصيد، مش حركة حقيقية، فمستبعد من مجاميع الحركة.'
         : ty === 'open' ? 'رصيد افتتاحي: ده رصيد أول المدة نفسه، معروض كرصيد افتتاحي بمصدره وتاريخه، مش حركة فترة.'
-        : ty === 'tr' ? 'ترحيل/تحويل بين الحسابات (المقابل: ' + cp + ')، راجع بيانه.'
-        : 'حركة أخرى (المقابل: ' + cp + ')، بيانها مش واضح كفاية للتصنيف، راجعها.';
-      return { line: l, ek, d: l.date, no: String(l.no || ''), en: String(l.es || '').trim(), ds: String(l.ds || '').trim(), dr, cr, bal: run, tr: !!ocTy || ty === 'tr', nc, ty, oc: !!ocTy, al, cp, why } });
+        : ty === 'tr' ? 'ترحيل/تحويل بين الحسابات (المقابل: ' + qcp + ')، راجع بيانه.'
+        : 'حركة أخرى (المقابل: ' + qcp + ')، بيانها مش واضح كفاية للتصنيف، راجعها.';
+      let splits;
+      if (ocTy || !oppCps.length || Math.abs(net) < 0.005) {
+        let ty0 = ocTy || 'other';
+        if (!ocTy) {
+          if (/رأس المال غير المسدد|راس المال غير المسدد|إثبات رأس المال|اثبات رأس المال|رأس مال غير مسدد|unpaid capital/i.test(txt)) ty0 = 'capital';
+          else if (/توزيع.*أرباح|توزيعات الأرباح|توزيع ارباح|حصة.*أرباح|أرباح موزعة|profit distribution|dividend/i.test(txt)) ty0 = 'profit';
+          else if (/إيداع|ايداع|سحب|تحويل من الشريك|تحويل إلى الشريك|تحويل الى الشريك|دفعة نقدية|deposit|withdraw/i.test(txt)) ty0 = net > 0 ? 'dep' : 'wd';
+          else if (tr) ty0 = 'tr';
+        }
+        splits = [{ ty: ty0, amt: net, cp, why: whyOf(ty0, cp) }];
+      } else {
+        const sameSide = (ee.ls || []).filter(q => isPartner(q) && !isCust(q) && (!sameEs.length || q.es === myEs)).reduce((t, q) => t + (net > 0 ? (q.cr || 0) : (q.dr || 0)), 0);
+        const share = sameSide > 0.005 ? Math.abs(net) / sameSide : 1;
+        const raw = oppCps.map(q => ({ q, amt: (net > 0 ? q.dr : q.cr) * share }));
+        const rawT = raw.reduce((t, x) => t + x.amt, 0), scale = rawT > 0.005 ? Math.abs(net) / rawT : 0, merged = {};
+        raw.forEach(x => { const ty0 = splitTy(x.q), qcp = (x.q.code ? x.q.code + ' - ' : '') + x.q.acct, k = ty0 + '|' + qcp;
+          const o = merged[k] = merged[k] || { ty: ty0, amt: 0, cp: qcp, why: whyOf(ty0, qcp) + (oppCps.length > 1 ? ' القيد مركّب: المبلغ موزّع على أطراف القيد كل طرف بحسابه.' : '') };
+          o.amt += Math.sign(net) * x.amt * scale; });
+        splits = Object.keys(merged).map(k => merged[k]);
+        splits.forEach(q => q.amt = r2(q.amt));
+        const diff = r2(net - splits.reduce((t, q) => t + q.amt, 0));
+        if (Math.abs(diff) > 0.004 && splits.length) splits.sort((a, b) => Math.abs(b.amt) - Math.abs(a.amt))[0].amt = r2(splits[0].amt + diff);
+        splits = splits.filter(q => Math.abs(q.amt) > 0.004);
+        if (!splits.length) splits = [{ ty: 'other', amt: net, cp, why: whyOf('other', cp) }];
+      }
+      const ty = splits.slice().sort((a, b) => Math.abs(b.amt) - Math.abs(a.amt))[0].ty;
+      const nc = splits.some(q => q.ty !== 'dep' && q.ty !== 'wd' && q.ty !== 'open' && q.ty !== 'close');
+      const al = splits.map(q => ({ acct: q.cp, amt: Math.abs(q.amt) }));
+      const why = splits.map(q => q.why).join(' ');
+      return { line: l, ek, d: l.date, no: String(l.no || ''), en: String(l.es || '').trim(), ds: String(l.ds || '').trim(), dr, cr, bal: run, tr: !!ocTy || ty === 'tr', nc, ty, splits, oc: !!ocTy, al, cp, why } });
       { const cnt = {}; det.forEach(d => { const k = JSON.stringify([d.ek,d.ds,d.dr,d.cr]); cnt[k] = (cnt[k] || 0) + 1; }); det.forEach(d => { d.dup = cnt[JSON.stringify([d.ek,d.ds,d.dr,d.cr])]; }); }
       det.forEach((d, i) => { const am = d.dr || d.cr, opp = d.oc ? [] : det.filter((e2, j) => j !== i && !e2.oc && ((d.dr && e2.cr) || (d.cr && e2.dr)) && Math.abs((e2.dr || e2.cr) - am) < 0.005); d.mir = am > 0.005 && opp.length > 0; d.mir90 = opp.some(e2 => Math.abs(Date.parse(e2.d) - Date.parse(d.d)) <= 90 * 864e5); d.mirFar = d.mir && !d.mir90; });
-      const rtP = []; { const dp = det.filter(d => d.ty === 'dep'), wp = det.filter(d => d.ty === 'wd'), used = new Set(); dp.forEach(a => { const m = wp.find(b => !used.has(b) && Math.abs(b.dr - a.cr) < 0.005 && Math.abs(Date.parse(b.d) - Date.parse(a.d)) <= 90 * 864e5); if (m) { used.add(m); a.rt = m.rt = true; rtP.push([a, m]); } }); }
-      const rtAmt = r2(rtP.reduce((t, p) => t + p[0].cr, 0)), trDr = r2(det.filter(d => d.oc).reduce((t, d) => t + d.dr, 0)), trCr = r2(det.filter(d => d.oc).reduce((t, d) => t + d.cr, 0)), big = det.slice().sort((a, b) => Math.max(b.dr, b.cr) - Math.max(a.dr, a.cr)).slice(0, 10), dupN = det.filter(d => d.dup > 1).length, nEnt = new Set(det.map(d => d.ek)).size, mirN = det.filter(d => d.mir).length, mirDr = r2(det.filter(d => d.mir).reduce((t, d) => t + d.dr, 0)), mirCr = r2(det.filter(d => d.mir).reduce((t, d) => t + d.cr, 0)); const ncCr = r2(det.filter(d => d.nc).reduce((t, d) => t + d.cr, 0)), ncDr = r2(det.filter(d => d.nc).reduce((t, d) => t + d.dr, 0)), aCr = r2(det.filter(d => d.ty === 'dep').reduce((t, d) => t + d.cr, 0)), aDr = r2(det.filter(d => d.ty === 'wd').reduce((t, d) => t + d.dr, 0)), realDr = r2(det.filter(d => !d.oc).reduce((t, d) => t + d.dr, 0)), realCr = r2(det.filter(d => !d.oc).reduce((t, d) => t + d.cr, 0)), realNet = r2(realCr - realDr), cats = (() => { const C = {}; det.forEach(d => { const c = C[d.ty] = C[d.ty] || { dr: 0, cr: 0, net: 0, n: 0 }; c.dr = r2(c.dr + d.dr); c.cr = r2(c.cr + d.cr); c.net = r2(c.net + d.cr - d.dr); c.n++; }); return C; })(), ocCr = r2(det.filter(d => d.oc).reduce((t, d) => t + d.cr, 0)), ocDr = r2(det.filter(d => d.oc).reduce((t, d) => t + d.dr, 0)), ocNet = r2(ocCr - ocDr), mirFarN = det.filter(d => d.mirFar).length, dupOC = (() => { const cl = det.filter(d => d.ty === 'close'), op = det.filter(d => d.ty === 'open'); const hit = cl.find(a => op.some(b => Math.sign(a.cr - a.dr) === Math.sign(b.cr - b.dr) && Math.abs(Math.abs(a.cr - a.dr) - Math.abs(b.cr - b.dr)) < 0.005)); return hit ? Math.abs(hit.cr - hit.dr) : 0; })(); return { k, p, det, rtAmt, rtP, trDr, trCr, ncCr, ncDr, aCr, aDr, realDr, realCr, realNet, cats, ocCr, ocDr, ocNet, dupOC, mirFarN, big, dupN, nEnt, mirN, mirDr, mirCr, ...(() => {
+      const rtP = []; { const dp = splitRows({ det }, ['dep']), wp = splitRows({ det }, ['wd']), used = new Set(); dp.forEach(a => { const m = wp.find(b => !used.has(b) && Math.abs(b.dr - a.cr) < 0.005 && Math.abs(Date.parse(b.d) - Date.parse(a.d)) <= 90 * 864e5); if (m) { used.add(m); a.rt = m.rt = true; rtP.push([a, m]); } }); }
+      const rtAmt = r2(rtP.reduce((t, p) => t + p[0].cr, 0)), trDr = r2(det.filter(d => d.oc).reduce((t, d) => t + d.dr, 0)), trCr = r2(det.filter(d => d.oc).reduce((t, d) => t + d.cr, 0)), big = det.slice().sort((a, b) => Math.max(b.dr, b.cr) - Math.max(a.dr, a.cr)).slice(0, 10), dupN = det.filter(d => d.dup > 1).length, nEnt = new Set(det.map(d => d.ek)).size, mirN = det.filter(d => d.mir).length, mirDr = r2(det.filter(d => d.mir).reduce((t, d) => t + d.dr, 0)), mirCr = r2(det.filter(d => d.mir).reduce((t, d) => t + d.cr, 0)); const ncSplits = splitRows({ det }).filter(q => q.ty !== 'dep' && q.ty !== 'wd' && q.ty !== 'open' && q.ty !== 'close'), ncCr = r2(ncSplits.reduce((t, d) => t + d.cr, 0)), ncDr = r2(ncSplits.reduce((t, d) => t + d.dr, 0)), aCr = r2(splitRows({ det }, ['dep']).reduce((t, d) => t + d.cr, 0)), aDr = r2(splitRows({ det }, ['wd']).reduce((t, d) => t + d.dr, 0)), realDr = r2(det.filter(d => !d.oc).reduce((t, d) => t + d.dr, 0)), realCr = r2(det.filter(d => !d.oc).reduce((t, d) => t + d.cr, 0)), realNet = r2(realCr - realDr), cats = (() => { const C = {}; splitRows({ det }).forEach(d => { const c = C[d.ty] = C[d.ty] || { dr: 0, cr: 0, net: 0, n: 0 }; c.dr = r2(c.dr + d.dr); c.cr = r2(c.cr + d.cr); c.net = r2(c.net + d.cr - d.dr); c.n++; }); return C; })(), ocCr = r2(det.filter(d => d.oc).reduce((t, d) => t + d.cr, 0)), ocDr = r2(det.filter(d => d.oc).reduce((t, d) => t + d.dr, 0)), ocNet = r2(ocCr - ocDr), mirFarN = det.filter(d => d.mirFar).length, dupOC = (() => { const cl = det.filter(d => d.ty === 'close'), op = det.filter(d => d.ty === 'open'); const hit = cl.find(a => op.some(b => Math.sign(a.cr - a.dr) === Math.sign(b.cr - b.dr) && Math.abs(Math.abs(a.cr - a.dr) - Math.abs(b.cr - b.dr)) < 0.005)); return hit ? Math.abs(hit.cr - hit.dr) : 0; })(); return { k, p, det, rtAmt, rtP, trDr, trCr, ncCr, ncDr, aCr, aDr, realDr, realCr, realNet, cats, ocCr, ocDr, ocNet, dupOC, mirFarN, big, dupN, nEnt, mirN, mirDr, mirCr, ...(() => {
       const openDet = det.filter(d => d.ty === 'open'), closeDet = det.filter(d => d.ty === 'close');
       const openEntryNet = r2(openDet.reduce((t, d) => t + d.cr - d.dr, 0)), closeNet = r2(closeDet.reduce((t, d) => t + d.cr - d.dr, 0));
       const preDet = (D.opnAll || []).filter(l => isPartner(l) && !isCust(l) && D.accountKey(l) === k).map(l => ({ d: l.date, no: String(l.no || ''), en: String(l.es || '').trim(), ds: String(l.ds || '').trim(), dr: l.dr || 0, cr: l.cr || 0, isOpenE: /الرصيد الافتتاحي|قيد افتتاحي|^افتتاحي$|opening/i.test(String(l.es || '') + ' ' + String(l.ds || '')), why: /الرصيد الافتتاحي|قيد افتتاحي|^افتتاحي$|opening/i.test(String(l.es || '') + ' ' + String(l.ds || '')) ? 'قيد رصيد افتتاحي قبل بداية الفترة، وهو جزء من الرصيد الافتتاحي.' : 'قيد قبل بداية الفترة المختارة، داخل في الرصيد الافتتاحي.' }));
@@ -649,7 +684,7 @@
     }).join('');
     const body = PD.rows.map(x => [esc(x.p.name), pOpen(x), pDep(x), pWd(x), catDrill(x, ['paid'], T('مصروفات دفعها الشريك (صافي)', 'paid expenses (net)'), catNet(x, 'paid'), catNet(x, 'paid')), catDrill(x, ['profit'], T('توزيعات أرباح (صافي)', 'distributions (net)'), catNet(x, 'profit'), catNet(x, 'profit')), catDrill(x, ['settle', 'capital', 'other', 'tr'], T('تقفيل/رأس مال/أخرى (صافي)', 'settlement/capital/other (net)'), Math.round((catNet(x, 'settle') + catNet(x, 'capital') + catNet(x, 'other') + catNet(x, 'tr')) * 100) / 100, Math.round((catNet(x, 'settle') + catNet(x, 'capital') + catNet(x, 'other') + catNet(x, 'tr')) * 100) / 100), ocDrill(x, x.closeNet, x.closeNet), pClose(x), '<b style="color:' + (x.p.close > 0.005 ? '#b45309' : x.p.close < -0.005 ? '#c2185b' : '#0b6e4f') + '">' + whoOwes(x.p.close) + '</b>']);
     const catTot = ty => Math.round(PD.rows.reduce((t, x) => t + catNet(x, ty), 0) * 100) / 100;
-    const totDrill = (tys, label, expected, display) => ddL(fmt(display == null ? expected : display), T('الإجمالي: ', 'Total: ') + label + ' — ' + T('القيود المكونة للمبلغ', 'entries making up this amount'), PD.rows.reduce((a, x) => a.concat(lr(x.det.filter(d => tys.includes(d.ty)), d => d.cr - d.dr, x.p.name)), []), expected, T('كل القيود اللي كوّنت الإجمالي، وسبب كل قيد مكتوب جنبه.', 'Every entry making up the total, with its reason.'));
+    const totDrill = (tys, label, expected, display) => ddL(fmt(display == null ? expected : display), T('الإجمالي: ', 'Total: ') + label + ' — ' + T('القيود المكونة للمبلغ', 'entries making up this amount'), PD.rows.reduce((a, x) => a.concat(lr(splitRows(x, tys), d => d.cr - d.dr, x.p.name)), []), expected, T('كل القيود اللي كوّنت الإجمالي، وسبب كل قيد مكتوب جنبه.', 'Every entry making up the total, with its reason.'));
     body.push(['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(PD.tot.open) + '</b>', '<b>' + totDrill(['dep'], T('أضاف (إيداع نقدي)', 'cash in'), PD.tot.aCr) + '</b>', '<b>' + totDrill(['wd'], T('سحب (سحب نقدي)', 'cash out'), -PD.tot.aDr, PD.tot.aDr) + '</b>', '<b>' + totDrill(['paid'], T('مصروفات دفعها الشريك (صافي)', 'paid expenses (net)'), catTot('paid')) + '</b>', '<b>' + totDrill(['profit'], T('توزيعات أرباح (صافي)', 'distributions (net)'), catTot('profit')) + '</b>', '<b>' + totDrill(['settle', 'capital', 'other', 'tr'], T('تقفيل/رأس مال/أخرى (صافي)', 'settlement/capital/other (net)'), Math.round((catTot('settle') + catTot('capital') + catTot('other') + catTot('tr')) * 100) / 100) + '</b>', '<b>' + totDrill(['close'], T('إقفال مستبعد (صافي)', 'excluded closing (net)'), PD.tot.closeNet) + '</b>', '<b>' + fmt(PD.tot.close) + '</b>', '<b>' + whoOwes(PD.tot.close) + '</b>']);
     const search = '<div style="margin:6px 0"><input type="search" placeholder="' + T('ابحث عن شريك بالكتابة…', 'Search partner…') + '" oninput="var q=this.value;document.querySelectorAll(\'[data-partner-card]\').forEach(function(e){e.style.display=e.getAttribute(\'data-partner-card\').indexOf(q)>=0?\'\':\'none\';});" style="min-width:240px;padding:6px 8px"></div>';
     return '<h2 style="color:#14285a;margin:14px 0 4px">★ ' + T('جاري الشركاء', 'Partners current accounts') + '</h2><div style="font-size:12.5px;line-height:1.9;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:8px 10px;margin:6px 0">' + T('بطاقة بسيطة لكل شريك تحت: افتتاحي، أضاف، سحب، مصروفات دفعها، توزيعات، ختامي وملاحظة. قيد الرصيد الافتتاحي معروض كرصيد افتتاحي بمصدره وتاريخه، وقيود الإقفال بس مستبعدة من الحركة فمش بتنفخ الأرقام.', 'A simple card per partner below. Closing/opening entries are excluded from movement.') + '</div>' + search + '<div style="display:flex;flex-wrap:wrap;gap:10px">' + cards + '</div>' + unclHtml + '<details style="margin:8px 0;border:1px solid #cbd5e1;border-radius:8px;padding:6px 8px"><summary style="cursor:pointer;font-weight:700;color:#14285a">' + T('جدول المقارنة بين الشركاء (تفاصيل)', 'Partner comparison table (details)') + '</summary><div style="overflow-x:auto">' + tbl([T('الشريك', 'Partner'), T('افتتاحي', 'Opening'), T('أضاف (إيداع نقدي)', 'Cash in'), T('سحب (سحب نقدي)', 'Cash out'), T('مصروفات دفعها (صافي)', 'Paid expenses (net)'), T('توزيعات أرباح (صافي)', 'Distributions (net)'), T('تقفيل/رأس مال/أخرى (صافي)', 'Settlement/capital/other (net)'), T('إقفال مستبعد (صافي)', 'Excluded closing (net)'), T('ختامي', 'Closing'), T('مين مدين لمين', 'Who owes whom')], body) + '</div>' + (PD.tot.rt > 0.005 ? '<div style="font-size:12.5px;line-height:1.9;background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:8px 10px;margin:6px 0"><b>' + T('دوران في الإيداع والسحب النقدي: ', 'Cash round trips: ') + '</b>' + T('مبالغ دخلت وخرجت نقديًا بنفس القيمة خلال 90 يومًا بإجمالي ' + fmt(PD.tot.rt) + '، بتنفخ الإيداع والسحب من غير ما تغيّر الرصيد.', 'Equal cash in/out within 90 days.') + '</div>' : '') + '</details>' + (noMov ? '' : movBlock(PD, D));
@@ -657,7 +692,7 @@
   const TYL = { dep: ['إيداع نقدي', 'إيداع نقدي'], wd: ['سحب نقدي', 'سحب نقدي'], paid: ['مصروف دفعه الشريك', 'عكس مصروف / مصروف على الشريك'], profit: ['توزيع أرباح', 'توزيع أرباح (مدين)'], settle: ['تقفيل عهدة/عميل', 'تقفيل عهدة/عميل (مدين)'], capital: ['رأس مال غير مسدد', 'رأس مال غير مسدد'], open: ['رصيد افتتاحي', 'رصيد افتتاحي'], close: ['قيد إقفال مستبعد من الحركة', 'قيد إقفال مستبعد من الحركة'], tr: ['ترحيل / تحويل بين الحسابات', 'ترحيل / تحويل بين الحسابات'], other: ['حركة أخرى تحتاج مراجعة', 'حركة أخرى تحتاج مراجعة'] };
   function stmtModel(x, D) {
     const r2 = v => Math.round(v * 100) / 100, G = {}, order = [];
-    x.det.forEach(d => {
+    splitRows(x).forEach(d => {
       let sec, lab, key;
       sec = d.ty === 'open' ? 'open' : d.ty === 'close' ? 'oc' : d.ty; lab = (TYL[d.ty] || TYL.other)[d.cr > 0.005 ? 0 : 1];
       const cpn = d.cp || 'غير محدد'; key = sec + '|' + lab; if (!G[key]) { G[key] = { sec, lab, cp: cpn, n: 0, cr: 0, dr: 0, it: [], sm: {} }; order.push(key); }
@@ -868,9 +903,9 @@
   function depSummaryHtml(D) {
     let DC = null; try { DC = depCalc(D); } catch (e) { DC = null; }
     if (!DC || !DC.accts.length) return '<p style="font-size:13px;color:#555;margin:0">' + T('لم أجد أصولًا ثابتة قابلة للإهلاك في القيود المحمّلة داخل الفترة. لو اشتريت أصلًا، تأكد أن حسابه أصول ثابتة (كود يبدأ بـ 1 واسم واضح مثل سيارات/معدات) وأن قيد الشراء داخل الفترة أو قبلها.', 'No depreciable fixed assets found in the loaded journal for this period.') + '</p><p>' + esc(depHold()) + '</p>';
-    const rows = DC.accts.map(o => { const mon = o.life > 0 ? o.cost / (o.life * 12) : 0; return [esc(o.key), fmt(o.cost), o.life || '-', fmt(mon), fmt(o.closeAcc), fmt(Math.max(0, o.cost - o.closeAcc)), fmt(o.recorded), fmt(o.missing)]; });
+    const rows = DC.accts.map(o => { const mon = o.life > 0 ? o.cost / (o.life * 12) : 0; return [esc(o.key) + (o.dispCost > 0.005 ? '<div style="font-size:11px;color:#8a6d00">' + T('استُبعد منها ' + fmt(o.dispCost) + ' من أصل ' + fmt(o.costOrig), 'disposed ' + fmt(o.dispCost)) + '</div>' : ''), fmt(o.cost), o.life || '-', fmt(mon), fmt(o.closeAcc), fmt(o.cost - o.closeAcc), fmt(o.recorded), fmt(o.missing)]; });
     const tot = k => DC.accts.reduce((t, o) => t + (o[k] || 0), 0);
-    rows.push(['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(tot('cost')) + '</b>', '', '<b>' + fmt(DC.accts.reduce((t, o) => t + (o.life > 0 ? o.cost / (o.life * 12) : 0), 0)) + '</b>', '<b>' + fmt(tot('closeAcc')) + '</b>', '<b>' + fmt(Math.max(0, tot('cost') - tot('closeAcc'))) + '</b>', '<b>' + fmt(tot('recorded')) + '</b>', '<b>' + fmt(tot('missing')) + '</b>']);
+    rows.push(['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(tot('cost')) + '</b>', '', '<b>' + fmt(DC.accts.reduce((t, o) => t + (o.life > 0 ? o.cost / (o.life * 12) : 0), 0)) + '</b>', '<b>' + fmt(tot('closeAcc')) + '</b>', '<b>' + fmt(tot('cost') - tot('closeAcc')) + '</b>', '<b>' + fmt(tot('recorded')) + '</b>', '<b>' + fmt(tot('missing')) + '</b>']);
     return tbl([T('الأصل', 'Asset'), T('التكلفة', 'Cost'), T('العمر (سنة)', 'Life (yrs)'), T('القسط الشهري', 'Monthly'), T('المجمع المفروض', 'Accumulated due'), T('صافي القيمة الدفترية', 'NBV'), T('المسجّل', 'Recorded'), T('غير مسجّل', 'Not recorded')], rows) + '<p style="font-size:12px;color:#555;line-height:1.8">' + esc(depHold()) + '</p>';
   }
 
@@ -1172,24 +1207,77 @@
   E.tabs.push(['expr', '🧾 تقرير المصروفات']); E.views.expr = view; E.binds.expr = bind;
   // ---- partner settlement / liquidation report (تصفية الشركاء)
   const SP = { v: 'acct', pct: {} };
-  const spKey = n => { const s = String(n || '').replace(/[\u064B-\u065F\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').toLowerCase().replace(/(^|\s)(ال)?جاري(?=\s|$)|راس ?(?:ال)?مال|حساب|الشركاء|الشريك|شريك|partners?|current|capital|account|owner|مالك|[-:\/()]/g, ' ').replace(/\s+/g, ' ').trim(); return s || 'الشريك'; };
+  const spKey = n => String(n || '').replace(/[\u064B-\u065F\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').toLowerCase().replace(/(^|\s)(ال)?جاري(?=\s|$)|راس ?(?:ال)?مال|حساب|الشركاء|الشريك|شريك|partners?|current|capital|account|owner|مالك|[-:\/()]/g, ' ').replace(/\s+/g, ' ').trim(); // '' = generic account (رأس المال / جاري الشركاء) with no named owner
   const spIsCap = n => /رأس ?(?:ال)?مال|راس ?(?:ال)?مال|capital/i.test(String(n || ''));
   function settleData(D) {
-    const PD = partnerData(D), r2 = PD.r2, F2 = fin(D), P = {};
-    PD.rows.forEach(x => { const k = spKey(x.p.name); const o = P[k] = P[k] || { k, name: String(x.p.name).replace(/(^|\s)(ال)?جاري(?=\s|$)|رأس ?(?:ال)?مال|راس ?(?:ال)?مال|capital|current/gi, '').replace(/\s+/g, ' ').trim() || k, caps: [], curs: [] }; (spIsCap(x.p.name) ? o.caps : o.curs).push(x); });
-    const rows = Object.keys(P).map(k => P[k]); const n = rows.length;
-    rows.forEach(o => { o.cap = r2(o.caps.reduce((t, x) => t + x.p.close, 0)); o.cur = r2(o.curs.reduce((t, x) => t + x.p.close, 0)); o.dep = r2(o.curs.reduce((t, x) => t + x.aCr, 0)); o.wd = r2(o.curs.reduce((t, x) => t + x.aDr, 0)); o.open = r2(o.caps.concat(o.curs).reduce((t, x) => t + x.p.open, 0)); });
-    const capT = r2(rows.reduce((t, o) => t + Math.max(o.cap, 0), 0)); let acc = 0;
-    rows.forEach((o, i) => { const def = capT > 0 ? r2(100 * Math.max(o.cap, 0) / capT) : r2(100 / (n || 1)); o.defPct = i === n - 1 ? r2(100 - acc) : def; acc += def; o.pct = SP.pct[o.k] != null ? SP.pct[o.k] : o.defPct; o.edited = SP.pct[o.k] != null; });
+    const PD = partnerData(D), r2 = PD.r2, F2 = fin(D), P = {}, ambiguous = [];
+    const addRow = (k, x, isCap) => { const o = P[k] = P[k] || { k, name: k ? (String(x.p.name).replace(/(^|\s)(ال)?جاري(?=\s|$)|رأس ?(?:ال)?مال|راس ?(?:ال)?مال|capital|current/gi, '').replace(/\s+/g, ' ').trim() || k) : T('رأس المال (غير موزع على شريك)', 'Capital (not allocated to a partner)'), caps: [], curs: [], unalloc: !k };
+      (isCap ? o.caps : o.curs).push(x); return o; };
+    PD.rows.forEach(x => addRow(spKey(x.p.name), x, spIsCap(x.p.name)));
+    // Capital accounts whose name carries no partner word (رأس المال - أحمد, رأس المال العام)
+    // never reach partnerData, so settlement used to drop the capital entirely. Pull every
+    // capital account from the loaded lines and give it to its named owner; a generic
+    // capital account stays its own unallocated row instead of swallowing the profit share.
+    { const known = new Set(PD.rows.map(x => x.k)), byEnt = {}, groups = {};
+      (D.reportRows || (D.opnAll || []).concat(D.L || [])).forEach(l => { const ek = D.jkey ? D.jkey(l) : l.no; (byEnt[ek] = byEnt[ek] || []).push(l); });
+      const inP = l => (!D.from || l.date >= D.from) && (!D.to || l.date <= D.to);
+      (D.opnAll || []).concat(D.L || []).forEach(l => {
+        if (!spIsCap(l.acct) || isCust(l)) return;
+        const k = D.accountKey(l); if (known.has(k)) return;
+        const g = groups[k] = groups[k] || { p: { name: l.acct, code: l.code, open: 0, close: 0 }, det: [], aCr: 0, aDr: 0, openDisp: 0 };
+        const net = (l.cr || 0) - (l.dr || 0);
+        if (!inP(l)) { g.p.open = r2(g.p.open + net); g.openDisp = g.p.open; }
+        else {
+          const es = byEnt[D.jkey ? D.jkey(l) : l.no] || [], opp = es.filter(q => !(String(q.code) === String(l.code) && q.acct === l.acct) && (net > 0 ? (q.dr || 0) > 0 : (q.cr || 0) > 0));
+          const cashOpp = opp.filter(q => verifiedCash(q) || (/^1/.test(String(q.code || '')) && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(q.acct || '')));
+          const oppT = opp.reduce((t, q) => t + (net > 0 ? q.dr : q.cr), 0), cashT = cashOpp.reduce((t, q) => t + (net > 0 ? q.dr : q.cr), 0);
+          const cashAmt = oppT > 0.005 ? Math.abs(net) * cashT / oppT : 0;
+          const ty = cashAmt > 0.005 && Math.abs(cashAmt - Math.abs(net)) < 0.01 ? (net > 0 ? 'dep' : 'wd') : 'other';
+          if (net > 0) g.aCr = r2(g.aCr + cashAmt); else g.aDr = r2(g.aDr + cashAmt);
+          g.det.push({ d: l.date, no: String(l.no || ''), en: String(l.es || '').trim(), ds: String(l.ds || '').trim(), dr: l.dr || 0, cr: l.cr || 0, ty, cp: opp.map(q => q.acct).join(' + '), why: 'حساب رأس مال: ' + (cashAmt > 0.005 ? 'الجزء النقدي منه ' + fmt(r2(cashAmt)) + ' مقابل بنك/نقدية.' : 'حركته مش نقدية (ترحيل/إثبات).'),
+            splits: [{ ty, amt: net, cp: opp.map(q => (q.code ? q.code + ' - ' : '') + q.acct).join(' + ') }] });
+        }
+        g.p.close = r2(g.p.close + net);
+      });
+      Object.keys(groups).forEach(k => addRow(spKey(groups[k].p.name), groups[k], true));
+    }
+    // Merge a short name into the one longer name that contains it (رأس مال أحمد with
+    // جاري الشريك أحمد محمد). If it fits two different partners it stays separate and is
+    // flagged, never guessed into one of them.
+    { const keys = Object.keys(P).filter(k => k), toks = k => k.split(' ').filter(Boolean);
+      keys.slice().forEach(k => { if (!P[k]) return; const tk = toks(k);
+        const supers = keys.filter(o => o !== k && P[o] && tk.every(t => toks(o).includes(t)) && toks(o).length > tk.length);
+        if (supers.length === 1) { const dst = P[supers[0]]; dst.caps = dst.caps.concat(P[k].caps); dst.curs = dst.curs.concat(P[k].curs); delete P[k]; }
+        else if (supers.length > 1) ambiguous.push(k);
+      }); }
+    const rows = Object.keys(P).map(k => P[k]);
+    rows.forEach(o => { o.cap = r2(o.caps.reduce((t, x) => t + x.p.close, 0)); o.cur = r2(o.curs.reduce((t, x) => t + x.p.close, 0));
+      o.dep = r2(o.caps.concat(o.curs).reduce((t, x) => t + (x.aCr || 0), 0)); o.wd = r2(o.caps.concat(o.curs).reduce((t, x) => t + (x.aDr || 0), 0));
+      o.open = r2(o.caps.concat(o.curs).reduce((t, x) => t + (x.openDisp != null ? x.openDisp : x.p.open), 0)); });
+    // Default profit % follows NAMED capital only; unallocated capital gets 0% until Ahmed
+    // allocates it (or edits the %), so one generic account cannot take everyone's share.
+    const named = rows.filter(o => !o.unalloc), capT = r2(named.reduce((t, o) => t + Math.max(o.cap, 0), 0)); let acc = 0;
+    named.forEach((o, i) => { const def = capT > 0 ? r2(100 * Math.max(o.cap, 0) / capT) : r2(100 / (named.length || 1));
+      o.defPct = i === named.length - 1 ? r2(100 - acc) : def; acc = r2(acc + def); });
+    rows.forEach(o => { if (o.unalloc) o.defPct = 0; o.pct = SP.pct[o.k] != null ? SP.pct[o.k] : o.defPct; o.edited = SP.pct[o.k] != null; });
     const pctSum = r2(rows.reduce((t, o) => t + (+o.pct || 0), 0)), ni = r2(F2.ni);
-    rows.forEach(o => { o.share = r2(ni * (+o.pct || 0) / 100); o.claim = r2(o.cap + o.cur + o.share); });
+    rows.forEach(o => { o.shareRaw = ni * (o.edited ? (+o.pct || 0) / 100 : o.unalloc ? 0 : capT > 0 ? Math.max(o.cap, 0) / capT : 1 / (named.length || 1)); o.share = r2(o.shareRaw); }); // exact capital fraction, not the rounded % shown
+    if (Math.abs(pctSum - 100) < 0.005 && rows.length) { // shares must add back to the result to the cent
+      let diff = Math.round((ni - rows.reduce((t, o) => t + o.share, 0)) * 100);
+      const order = rows.slice().sort((a, b) => Math.abs((b.shareRaw - b.share) * 100) - Math.abs((a.shareRaw - a.share) * 100));
+      for (let i = 0; diff !== 0 && i < order.length * 4; i++) { const o = order[i % order.length], step = diff > 0 ? 0.01 : -0.01; o.share = r2(o.share + step); diff += diff > 0 ? -1 : 1; }
+    }
+    rows.forEach(o => { o.claim = r2(o.cap + o.cur + o.share); });
     const tot = { cap: r2(rows.reduce((t, o) => t + o.cap, 0)), cur: r2(rows.reduce((t, o) => t + o.cur, 0)), dep: r2(rows.reduce((t, o) => t + o.dep, 0)), wd: r2(rows.reduce((t, o) => t + o.wd, 0)), share: r2(rows.reduce((t, o) => t + o.share, 0)), claim: r2(rows.reduce((t, o) => t + o.claim, 0)), pay: r2(rows.reduce((t, o) => t + Math.max(o.claim, 0), 0)), recv: r2(rows.reduce((t, o) => t + Math.max(-o.claim, 0), 0)) };
-    // proposed entries (draft, never posted): clear every partner account to zero against cash/bank
+    const unallocCap = r2(rows.filter(o => o.unalloc).reduce((t, o) => t + o.cap, 0));
+    // proposed entries (draft, never posted): clear every partner account to zero against cash/bank.
+    // Unallocated capital is not paid to anyone until it is allocated to a named partner.
     const CASH = T('النقدية / البنك (اختر الحساب من دليلك)', 'Cash / bank (choose from your chart)'), PL = T('ملخص الأرباح والخسائر (اختر الحساب من دليلك)', 'Profit and loss summary (choose from your chart)');
     const alloc = []; if (Math.abs(ni) > 0.004 && Math.abs(pctSum - 100) < 0.005) { const ls = []; rows.forEach(o => { if (Math.abs(o.share) < 0.005) return; const a = (o.curs[0] || o.caps[0]); const nm = a ? a.p.name + ' (' + a.p.code + ')' : o.name; ls.push(o.share > 0 ? { acct: nm, dr: 0, cr: o.share } : { acct: nm, dr: -o.share, cr: 0 }); }); const sumCr = r2(ls.reduce((t, l) => t + l.cr, 0)), sumDr = r2(ls.reduce((t, l) => t + l.dr, 0)); if (sumDr > sumCr) ls.unshift({ acct: PL, dr: 0, cr: r2(sumDr - sumCr) }); else if (sumCr > sumDr) ls.unshift({ acct: PL, dr: r2(sumCr - sumDr), cr: 0 }); alloc.push({ title: T('قيد ١: توزيع ربح/خسارة الفترة على الشركاء', 'Entry 1: allocate period profit/loss to partners'), lines: ls }); }
-    const clr = []; if (Math.abs(pctSum - 100) < 0.005) rows.forEach(o => { const ls = []; let net = 0; o.caps.concat(o.curs).forEach((x, i) => { let b = x.p.close; if (o.curs.length ? (o.curs[0] === x) : (i === 0)) b = r2(b + o.share); if (Math.abs(b) < 0.005) return; ls.push(b > 0 ? { acct: x.p.name + ' (' + x.p.code + ')', dr: b, cr: 0 } : { acct: x.p.name + ' (' + x.p.code + ')', dr: 0, cr: -b }); net = r2(net + b); }); if (Math.abs(net) >= 0.005) ls.push(net > 0 ? { acct: CASH, dr: 0, cr: net } : { acct: CASH, dr: -net, cr: 0 }); if (ls.length) clr.push({ title: T('قيد تصفية: ', 'Settlement entry: ') + o.name + ' (' + (o.claim > 0.005 ? T('الشركة تدفع للشريك', 'company pays partner') : o.claim < -0.005 ? T('الشريك يسدد للشركة', 'partner pays company') : T('متسوّى', 'settled')) + ')', lines: ls }); });
-    return { rows, tot, ni, pctSum, r2, PD, entries: alloc.concat(clr), F2 };
+    const clr = []; if (Math.abs(pctSum - 100) < 0.005) rows.forEach(o => { if (o.unalloc && !o.edited) return; const ls = []; let net = 0; o.caps.concat(o.curs).forEach((x, i) => { let b = x.p.close; if (o.curs.length ? (o.curs[0] === x) : (i === 0)) b = r2(b + o.share); if (Math.abs(b) < 0.005) return; ls.push(b > 0 ? { acct: x.p.name + ' (' + x.p.code + ')', dr: b, cr: 0 } : { acct: x.p.name + ' (' + x.p.code + ')', dr: 0, cr: -b }); net = r2(net + b); }); if (Math.abs(net) >= 0.005) ls.push(net > 0 ? { acct: CASH, dr: 0, cr: net } : { acct: CASH, dr: -net, cr: 0 }); if (ls.length) clr.push({ title: T('قيد تصفية: ', 'Settlement entry: ') + o.name + ' (' + (o.claim > 0.005 ? T('الشركة تدفع للشريك', 'company pays partner') : o.claim < -0.005 ? T('الشريك يسدد للشركة', 'partner pays company') : T('متسوّى', 'settled')) + ')', lines: ls }); });
+    return { rows, tot, ni, pctSum, r2, PD, entries: alloc.concat(clr), F2, unallocCap, ambiguous };
   }
+  window.__SETTLE = { data: () => settleData(data()) };
   const spStat = c => c > 0.005 ? T('الشركة تدفع للشريك', 'Company pays partner') : c < -0.005 ? T('الشريك يسدد للشركة', 'Partner pays company') : T('متسوّى', 'Settled');
   const spCol = c => c > 0.005 ? '#b45309' : c < -0.005 ? '#c2185b' : '#0b6e4f';
   function settleEntriesHtml(S) {
@@ -1202,10 +1290,12 @@
     let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('تصفية الشركاء: ', 'Partner settlement: ') + (acct ? T('تفصيل المحاسب', 'accountant detail') : T('ملخص لصاحب المال', 'owner summary')) + '</h1><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(D.from) + ' → ' + esc(D.to) + '</div>' + warnBox(D);
     if (!S.rows.length) return h + '<p style="font-size:13px;color:#555">' + T('مفيش حسابات شركاء ظاهرة في القيود (اسم الحساب لازم يحتوي شريك/شركاء/مالك، ورأس المال يحتوي رأس المال).', 'No partner accounts found.') + '</p>' + foot() + '</div>';
     const ok = Math.abs(S.pctSum - 100) < 0.005;
+    if (Math.abs(S.unallocCap || 0) > 0.005) h += '<div style="background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:12.5px;line-height:1.9"><b>' + T('تنبيه: رأس مال غير موزع على شريك بمبلغ ' + fmt(S.unallocCap) + '. ', 'Unallocated capital: ' + fmt(S.unallocCap) + '. ') + '</b>' + T('ظهر في كشف التصفية كسطر مستقل بنسبته صفر من الربح، ومش داخل في قيود التصفية المقترحة، لحد ما يتوزع على الشركاء من عقد الشراكة أو تعدّل نسبته بنفسك. لو الحساب ده أب لحسابات رأس مال الشركاء الفرعية ففيه ازدواج محتمل: راجع دليل الحسابات قبل الاعتماد.', 'Shown as its own line at 0% profit share and excluded from the proposed entries until allocated. If it is a parent of the partners capital sub-accounts there may be double counting.') + '</div>';
+    if (S.ambiguous && S.ambiguous.length) h += '<div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:8px 10px;margin:6px 0;font-size:12.5px;line-height:1.9"><b>' + T('تنبيه: اسم شريك مختصر ينطبق على أكثر من شريك (' + S.ambiguous.map(esc).join('، ') + ') ففضل سطر مستقل وماتدمجش مع حد. راجع أسماء الحسابات.', 'Ambiguous short partner name kept separate.') + '</b></div>';
     h += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0">' + card(T('ربح / خسارة الفترة', 'Period result'), fmt(S.ni), S.ni >= 0 ? '#0b6e4f' : '#c2185b') + card(T('إجمالي مستحقات الشركاء', 'Total partner claims'), fmt(S.tot.claim), '#1f77b4') + card(T('تدفعه الشركة للشركاء', 'Company pays'), fmt(S.tot.pay), '#b45309') + card(T('يسدده الشركاء للشركة', 'Partners repay'), fmt(S.tot.recv), '#c2185b') + '</div>';
     h += '<div style="background:#f1f5f9;border-radius:8px;padding:10px;font-size:13.5px;line-height:2;margin:8px 0"><b>' + T('الخلاصة بالكلام العادي:', 'In plain words:') + '</b><ul style="margin:4px 0;padding-inline-start:20px">' + S.rows.map(o => '<li><b>' + esc(o.name) + ':</b> ' + T('رأس المال ' + fmt(o.cap) + '، الجاري ' + fmt(o.cur) + '، نصيبه من ' + (S.ni >= 0 ? 'الربح ' : 'الخسارة ') + fmt(o.share) + ' ← إجمالي ' + fmt(o.claim) + ' (' + spStat(o.claim) + ')', 'Capital ' + fmt(o.cap) + ', current ' + fmt(o.cur) + ', share ' + fmt(o.share) + ' = ' + fmt(o.claim)) + '</li>').join('') + '</ul></div>';
     h += '<h2 style="color:#14285a;margin:14px 0 4px">★ ' + T('كشف التصفية', 'Settlement statement') + '</h2>' + (ok ? '' : '<p style="color:#c2185b;font-weight:700">' + T('نسب الأرباح مجموعها ' + S.pctSum + '% مش 100%.', 'Shares total ' + S.pctSum + '%, not 100%.') + '</p>');
-    const body = S.rows.map(o => [esc(o.name), ddL(fmt(o.cap), o.name + ': ' + T('رأس المال', 'capital'), lr([].concat.apply([], o.caps.map(x => x.det.map(d => Object.assign({}, d, { en: (d.en || d.ds || '') })))), d => d.cr - d.dr), Math.round((o.cap - o.caps.reduce((t, x) => t + x.p.open, 0)) * 100) / 100, 'رصيد رأس المال ' + fmt(o.cap) + ' = الافتتاحي + حركة الفترة (الجدول).'), ddL(fmt(o.cur), o.name + ': ' + T('الجاري (ختامي)', 'current'), lr([].concat.apply([], o.curs.map(x => x.det)), d => d.cr - d.dr), Math.round((o.cur - o.curs.reduce((t, x) => t + x.p.open, 0)) * 100) / 100, 'الجاري الختامي ' + fmt(o.cur) + ' = الافتتاحي + حركة الفترة (الجدول).'), ddL(fmt(o.dep), o.name + ': ' + T('أضاف (إيداع نقدي) — القيود المكونة للمبلغ', 'cash in entries'), lr([].concat.apply([], o.curs.map(x => x.det.filter(d => d.ty === 'dep'))), d => d.cr), o.dep), ddL(fmt(o.wd), o.name + ': ' + T('سحب (سحب نقدي) — القيود المكونة للمبلغ', 'cash out entries'), lr([].concat.apply([], o.curs.map(x => x.det.filter(d => d.ty === 'wd'))), d => d.dr), o.wd), '<span class="sp-pc">' + (+o.pct) + '%</span>' + (o.edited ? '' : ' <small>' + T('(تقديري، على رأس المال)', '(estimate, by capital)') + '</small>'), fmt(o.share), '<b>' + fmt(o.claim) + '</b>', '<b style="color:' + spCol(o.claim) + '">' + spStat(o.claim) + '</b>']);
+    const body = S.rows.map(o => [esc(o.name), ddL(fmt(o.cap), o.name + ': ' + T('رأس المال', 'capital'), lr([].concat.apply([], o.caps.map(x => x.det.map(d => Object.assign({}, d, { en: (d.en || d.ds || '') })))), d => d.cr - d.dr), Math.round((o.cap - o.caps.reduce((t, x) => t + (x.openDisp != null ? x.openDisp : x.p.open), 0)) * 100) / 100, 'رصيد رأس المال ' + fmt(o.cap) + ' = الافتتاحي + حركة الفترة (الجدول).'), ddL(fmt(o.cur), o.name + ': ' + T('الجاري (ختامي)', 'current'), lr([].concat.apply([], o.curs.map(x => x.det)), d => d.cr - d.dr), Math.round((o.cur - o.curs.reduce((t, x) => t + (x.openDisp != null ? x.openDisp : x.p.open), 0)) * 100) / 100, 'الجاري الختامي ' + fmt(o.cur) + ' = الافتتاحي + حركة الفترة (الجدول).'), ddL(fmt(o.dep), o.name + ': ' + T('أضاف (إيداع نقدي) — القيود المكونة للمبلغ', 'cash in entries'), lr([].concat.apply([], o.caps.concat(o.curs).map(x => splitRows(x, ['dep']))), d => d.cr), o.dep), ddL(fmt(o.wd), o.name + ': ' + T('سحب (سحب نقدي) — القيود المكونة للمبلغ', 'cash out entries'), lr([].concat.apply([], o.caps.concat(o.curs).map(x => splitRows(x, ['wd']))), d => d.dr), o.wd), '<span class="sp-pc">' + (+o.pct) + '%</span>' + (o.edited ? '' : ' <small>' + T('(تقديري، على رأس المال)', '(estimate, by capital)') + '</small>'), fmt(o.share), '<b>' + fmt(o.claim) + '</b>', '<b style="color:' + spCol(o.claim) + '">' + spStat(o.claim) + '</b>']);
     body.push(['<b>' + T('الإجمالي', 'Total') + '</b>', '<b>' + fmt(S.tot.cap) + '</b>', '<b>' + fmt(S.tot.cur) + '</b>', '<b>' + fmt(S.tot.dep) + '</b>', '<b>' + fmt(S.tot.wd) + '</b>', '<b>' + S.pctSum + '%</b>', '<b>' + fmt(S.tot.share) + '</b>', '<b>' + fmt(S.tot.claim) + '</b>', '']);
     h += tw([T('الشريك', 'Partner'), T('رأس المال', 'Capital'), T('الجاري (ختامي)', 'Current acct'), T('أضاف (إيداع نقدي)', 'Cash in'), T('سحب (سحب نقدي)', 'Cash out'), T('نسبة الربح', 'Profit %'), T('نصيبه من الربح/الخسارة', 'Profit/loss share'), T('إجمالي المستحق', 'Total claim'), T('المطلوب', 'Action')], body);
     h += '<div style="font-size:12px;color:#555;line-height:1.8;margin:6px 0">' + T('إجمالي المستحق = رأس المال + رصيد الجاري + نصيب الربح (أو - الخسارة). الموجب تدفعه الشركة للشريك والسالب يسدده الشريك للشركة. نصيب الربح هنا محاكاة تقديرية غير معتمدة: النسب الافتراضية على قدر رأس المال (أو بالتساوي لو مفيش رأس مال ظاهر) والنسب المعتمدة بتيجي من عقد الشراكة وقرار التوزيع، عدّلها من خانات النسب. رأس المال حق ملكية ومش بالضرورة واجب السداد فورًا، فـ"إجمالي المستحق" هو أرصدة الحسابات + نصيب الربح، وليس صافي أصول التصفية الفعلي. لو الربح اتوزع فعلًا في دفاترك على جاري الشركاء فنصيب الربح هنا هيتكرر، راجع قبل الاعتماد.', 'Total claim = capital + current account + profit share. Default shares follow capital (equal if none) and are an assumption: edit them.') + '</div>';
@@ -1214,7 +1304,7 @@
     h += '<h3 style="color:#14285a;margin:12px 0 4px">' + T('تسوية الأرقام', 'Tie-out') + '</h3>' + tw([T('البند', 'Item'), T('المبلغ', 'Amount')], [[T('رأس المال + الجاري (ختامي)', 'Capital + current'), fmt(S.r2(S.tot.cap + S.tot.cur))], [T('+ ربح/خسارة الفترة الموزّع', '+ allocated result'), fmt(S.tot.share)], [T('= إجمالي المستحقات', '= total claims'), fmt(S.tot.claim)], [T('فرق التسوية (المفروض صفر لما النسب 100%)', 'Check (zero when shares are 100%)'), fmt(S.r2(S.tot.claim - S.tot.cap - S.tot.cur - S.ni))], [T('الصافي النقدي (تدفع - تستلم)', 'Net cash (pay - receive)'), fmt(S.r2(S.tot.pay - S.tot.recv))]]);
     { let cash = 0; (D.L || []).forEach(l => { if (/^1/.test(String(l.code || '')) && /بنك|مصرف|نقد|صندوق|خزين|bank|cash|treasury/i.test(l.acct || '') && !isPartner(l) && !isCust(l) && (!D.to || String(l.date) <= D.to)) cash += (l.dr || 0) - (l.cr || 0); }); cash = S.r2(cash); const li = S.r2(S.F2.li.t), av = S.r2(cash - li), need = S.r2(S.tot.pay - S.tot.recv), gap = S.r2(av - need);
       h += '<h3 style="color:#14285a;margin:12px 0 4px">' + T('اختبار القدرة على السداد قبل التصفية', 'Liquidity test before settlement') + '</h3>' + tw([T('البند', 'Item'), T('المبلغ', 'Amount')], [[T('النقدية والبنوك (من القيود المحمّلة)', 'Cash and bank'), fmt(cash)], [T('- الالتزامات لغير الشركاء (تُسدد قبل الشركاء)', '- Liabilities to others'), fmt(li)], [T('= المتاح للشركاء قبل بيع أي أصل', '= available to partners'), '<b>' + fmt(av) + '</b>'], [T('الصافي المستحق للشركاء (تدفع - تستلم)', 'Net owed to partners'), fmt(need)], ['<b>' + (gap >= 0 ? T('فائض بعد السداد', 'Surplus') : T('عجز: الأصول غير النقدية لازم تتباع أو الشركاء يسددوا', 'Shortfall')) + '</b>', '<b style="color:' + (gap >= 0 ? '#0b6e4f' : '#c2185b') + '">' + fmt(gap) + '</b>']]) + '<div style="font-size:11.5px;color:#555">' + T('ده اختبار سيولة نقدية فورية بس، مش حكم على إمكانية التصفية: مش داخل فيه الذمم القابلة للتحصيل ولا المخزون ولا بيع الأصول ولا مصروفات التصفية ولا الزكاة والضريبة. الأرقام من قيود الفترة المحمّلة فقط (من غير أرصدة افتتاحية لو مش محمّلة) فالنقدية قد تكون ناقصة. التصفية الفعلية: تحصيل وبيع الأصول، سداد الدائنين، ثم الشركاء. مراجعة محاسب قانوني مطلوبة.', 'Loaded-period figures only; opening balances may be missing.') + '</div>'; }
-    h += '<h3 style="color:#14285a;margin:12px 0 4px">' + T('حسابات كل شريك', 'Accounts per partner') + '</h3>' + tw([T('الشريك', 'Partner'), T('الحساب', 'Account'), T('النوع', 'Type'), T('افتتاحي', 'Opening'), T('أضاف (إيداع نقدي)', 'Cash in'), T('سحب (سحب نقدي)', 'Cash out'), T('ختامي', 'Closing')], S.rows.reduce((a, o) => a.concat(o.caps.map(x => [esc(o.name), esc(x.p.name + ' (' + x.p.code + ')'), T('رأس مال', 'Capital'), fmt(x.p.open), fmt(x.aCr), fmt(x.aDr), fmt(x.p.close)]), o.curs.map(x => [esc(o.name), esc(x.p.name + ' (' + x.p.code + ')'), T('جاري', 'Current'), fmt(x.p.open), fmt(x.aCr), fmt(x.aDr), fmt(x.p.close)])), []));
+    h += '<h3 style="color:#14285a;margin:12px 0 4px">' + T('حسابات كل شريك', 'Accounts per partner') + '</h3>' + tw([T('الشريك', 'Partner'), T('الحساب', 'Account'), T('النوع', 'Type'), T('افتتاحي', 'Opening'), T('أضاف (إيداع نقدي)', 'Cash in'), T('سحب (سحب نقدي)', 'Cash out'), T('ختامي', 'Closing')], S.rows.reduce((a, o) => a.concat(o.caps.map(x => [esc(o.name), esc(x.p.name + ' (' + x.p.code + ')'), T('رأس مال', 'Capital'), fmt(x.openDisp != null ? x.openDisp : x.p.open), fmt(x.aCr), fmt(x.aDr), fmt(x.p.close)]), o.curs.map(x => [esc(o.name), esc(x.p.name + ' (' + x.p.code + ')'), T('جاري', 'Current'), fmt(x.openDisp != null ? x.openDisp : x.p.open), fmt(x.aCr), fmt(x.aDr), fmt(x.p.close)])), []));
     S.rows.forEach(o => o.curs.concat(o.caps).forEach(x => { const R = S.PD.rows.find(r => r.p === x.p); if (!R) return; h += '<details style="margin:6px 0;border:1px solid #cbd5e1;border-radius:8px;padding:6px 8px"><summary style="cursor:pointer;font-weight:700;color:#14285a">' + esc(o.name) + ' | ' + esc(x.p.name) + ' | ' + T('ختامي ', 'Closing ') + fmt(x.p.close) + '</summary>' + tw([T('التاريخ', 'Date'), T('رقم القيد', 'Entry'), T('اسم القيد', 'Entry name'), T('بيان السطر', 'Line text'), T('مدين', 'Debit'), T('دائن', 'Credit'), T('الرصيد', 'Balance')], [['', '', '<b>' + T('رصيد افتتاحي', 'Opening') + '</b>', '', '', '', '<b>' + fmt(x.p.open) + '</b>']].concat(R.det.map(d => [esc(d.d), esc(d.no), esc(d.en || '-'), esc(d.ds || '-'), d.dr ? fmt(d.dr) : '', d.cr ? fmt(d.cr) : '', fmt(d.bal)]))) + '</details>'; }));
     h += '<h2 style="color:#14285a;margin:14px 0 4px">★ ' + T('قيود التصفية المقترحة (مسودة)', 'Proposed settlement entries (draft)') + '</h2>' + settleEntriesHtml(S);
     return h + foot() + '</div>';
@@ -1224,7 +1314,7 @@
     const a = hd('تصفية الشركاء: كشف التصفية'); a.push(['الشريك', 'رأس المال', 'الجاري (ختامي)', 'أضاف (إيداع نقدي)', 'سحب (سحب نقدي)', 'نسبة الربح %', 'نصيبه من الربح/الخسارة', 'إجمالي المستحق', 'المطلوب']);
     S.rows.forEach(o => a.push([o.name, o.cap, o.cur, o.dep, o.wd, +o.pct, o.share, o.claim, o.claim > 0.005 ? 'الشركة تدفع للشريك' : o.claim < -0.005 ? 'الشريك يسدد للشركة' : 'متسوّى']));
     a.push(['الإجمالي', S.tot.cap, S.tot.cur, S.tot.dep, S.tot.wd, S.pctSum, S.tot.share, S.tot.claim, '']); a.push([], ['ربح/خسارة الفترة', S.ni], ['تدفعه الشركة', S.tot.pay], ['يسدده الشركاء', S.tot.recv]);
-    const b = hd('تصفية الشركاء: الحسابات'); b.push(['الشريك', 'الحساب', 'الكود', 'النوع', 'افتتاحي', 'دائن (إيداع)', 'مدين (سحب)', 'ختامي']); S.rows.forEach(o => o.caps.concat(o.curs).forEach(x => b.push([o.name, x.p.name, String(x.p.code), spIsCap(x.p.name) ? 'رأس مال' : 'جاري', x.p.open, x.aCr, x.aDr, x.p.close])));
+    const b = hd('تصفية الشركاء: الحسابات'); b.push(['الشريك', 'الحساب', 'الكود', 'النوع', 'افتتاحي', 'دائن (إيداع)', 'مدين (سحب)', 'ختامي']); S.rows.forEach(o => o.caps.concat(o.curs).forEach(x => b.push([o.name, x.p.name, String(x.p.code), spIsCap(x.p.name) ? 'رأس مال' : 'جاري', (x.openDisp != null ? x.openDisp : x.p.open), x.aCr, x.aDr, x.p.close])));
     const c = hd('تصفية الشركاء: قيود مقترحة (مسودة، لا ترحيل)'); c.push(['القيد', 'الحساب', 'مدين', 'دائن']); S.entries.forEach(e => { e.lines.forEach(l => c.push([e.title, l.acct, l.dr || '', l.cr || ''])); c.push([]); });
     return [['SettleStatement', a, [26, 16, 16, 16, 16, 12, 20, 18, 24]], ['SettleAccounts', b, [26, 36, 12, 12, 14, 14, 14, 14]], ['SettleEntries', c, [48, 46, 16, 16]]];
   }
@@ -1307,6 +1397,92 @@
   const DEPG = [['wip', /تحت التنفيذ|under construction|\bwip\b/i], ['land', /اراضي|أراضي|\bland\b/i], ['phone', /تليفون|تلفون|هاتف|جوال|mobile|phone/i], ['car', /سيار|مركب|vehicle|\bcar\b|truck|شاحن/i], ['printer', /طابع|طباع|printer/i], ['computer', /حاسب|كمبيوتر|لابتوب|computer|laptop|server|سيرفر/i], ['furniture', /اثاث|أثاث|furniture|ديكور|تجهيز/i], ['building', /مباني|مبنى|عقار|building/i], ['equipment', /معدات|آلات|اجهز|أجهز|تكييف|مكيف|equipment|machin|device/i]];
   const depGroup = t => { const g = DEPG.find(x => x[1].test(String(t || ''))); return g ? g[0] : ''; };
   const depMi = d => { const p = String(d).slice(0, 7).split('-'); return (+p[0]) * 12 + (+p[1]) - 1; };
+  // ---- disposal + accumulated-balance engine shared by depCalc/dpData/fuData ----
+  // A credit on a fixed-asset account removes that much cost (sale/disposal/scrap/return):
+  // the removed portion stops depreciating, its accumulated depreciation leaves with it,
+  // and the entry's proceeds vs net book value give the gain/loss on disposal.
+  const isOpenTxt = l => /الرصيد الافتتاحي|قيد افتتاحي|رصيد أول المدة|opening balance|opening entry/i.test(String(l.es || '') + ' ' + String(l.ds || ''));
+  const gainLossOf = l => /أرباح.*(بيع|استبعاد)|خسائر.*(بيع|استبعاد)|ربح بيع|خسارة بيع|gain on (sale|disposal)|loss on (sale|disposal)/i.test(String(l.acct || ''));
+  const entryGroups = A => { const by = {}; (A || []).forEach(l => { const k = l.ek || ((l.no || ('r' + l.row)) + '|' + l.date); (by[k] = by[k] || []).push(l); }); return by; };
+  function disposalEvents(A, to) {
+    const by = entryGroups(A), out = [];
+    (A || []).forEach(l => { if (!isFix(l) || l.date > to) return; const n = (l.dr || 0) - (l.cr || 0); if (n > -0.004) return;
+      const es = by[l.ek || ((l.no || ('r' + l.row)) + '|' + l.date)] || [l];
+      const accRemoved = es.filter(isAcc).reduce((t, q) => t + Math.max(0, (q.dr || 0) - (q.cr || 0)), 0);
+      const gainBooked = es.filter(gainLossOf).reduce((t, q) => t + (q.cr || 0) - (q.dr || 0), 0);
+      const proceeds = es.filter(q => q !== l && !isFix(q) && !isAcc(q) && !gainLossOf(q) && ((q.dr || 0) - (q.cr || 0)) > 0.004 && (/^1/.test(String(q.code || '')) || /^2/.test(String(q.code || '')) || isPartner(q) || isCust(q))).reduce((t, q) => t + (q.dr || 0) - (q.cr || 0), 0);
+      const txt = es.map(q => String(q.es || '') + ' ' + String(q.ds || '')).join(' ');
+      out.push({ date: l.date, no: String(l.no || ''), code: l.code, acct: l.acct, key: l.code + ' - ' + l.acct, cost: -n, accRemoved, proceeds, gainBooked,
+        hasGainLine: es.some(gainLossOf), kind: /بيع|استبعاد|تخريد|شطب|sale|dispos|scrap/i.test(txt) || accRemoved > 0.004 || es.some(gainLossOf) ? 'disposal' : 'costReduction', matched: 0, allocs: [] });
+    });
+    return out.sort((a, b) => a.date < b.date ? -1 : 1);
+  }
+  function matchDisposals(items, events, keyOf) {
+    items.forEach(it => { it.costOrig = it.cost; it.remainCost = it.cost; it.dispEvents = []; });
+    const sorted = items.slice().sort((a, b) => a.date < b.date ? -1 : 1);
+    events.forEach((ev, evIx) => { ev.id = evIx; let left = ev.cost;
+      const cand = sorted.filter(it => keyOf(it) === ev.key && it.date <= ev.date && it.remainCost > 0.004)
+        .sort((a, b) => (Math.abs(b.remainCost - left) < 0.01) - (Math.abs(a.remainCost - left) < 0.01));
+      cand.forEach(it => { if (left <= 0.004) return; const alloc = Math.min(it.remainCost, left);
+        it.remainCost = Math.round((it.remainCost - alloc) * 100) / 100; left = Math.round((left - alloc) * 100) / 100;
+        const rec = { date: ev.date, no: ev.no, cost: alloc, evId: ev.id }; it.dispEvents.push(rec); ev.allocs.push({ item: it, cost: alloc }); ev.matched += alloc; });
+      ev.unmatched = Math.round(left * 100) / 100;
+    });
+    return events;
+  }
+  // Straight-line figures for one item after disposals. Depreciation runs from the start
+  // month; a disposed portion earns depreciation up to the month before disposal (the
+  // disposal month itself only when disposal is at month end, day >= 28), never after.
+  function depItemCalc(it, m0, m1, from) {
+    const life = it.life || 0, on = it.depOn && life > 0, sm = depMi(it.start || it.date);
+    const lastDepM = d => depMi(d) - (+String(d).slice(8, 10) >= 28 ? 0 : 1);
+    const accPortion = (portion, m) => { if (!on || portion <= 0) return 0; const months = Math.max(0, Math.min(m - sm + 1, life * 12)); return Math.min(portion, portion / (life * 12) * months); };
+    const accThrough = m => accPortion(it.remainCost, m) + (it.dispEvents || []).reduce((t, e) => t + accPortion(e.cost, Math.min(m, lastDepM(e.date))), 0);
+    it.dispCost = (it.dispEvents || []).reduce((t, e) => t + e.cost, 0);
+    it.dispCostPer = (it.dispEvents || []).filter(e => !from || e.date >= from).reduce((t, e) => t + e.cost, 0);
+    it.dispAcc = (it.dispEvents || []).filter(e => !from || e.date >= from).reduce((t, e) => t + accPortion(e.cost, lastDepM(e.date)), 0);
+    it.dispAccAll = (it.dispEvents || []).reduce((t, e) => t + accPortion(e.cost, lastDepM(e.date)), 0);
+    (it.dispEvents || []).forEach(e => { e.accCalc = accPortion(e.cost, lastDepM(e.date)); });
+    const aliveAtOpen = it.remainCost + it.dispCostPer;
+    it.openAcc = m0 === null ? 0 : accPortion(aliveAtOpen, m0 - 1);
+    it.closeAcc = accPortion(it.remainCost, m1);
+    it.charge = it.closeAcc + it.dispAcc - it.openAcc;
+    it.nbv = it.remainCost - it.closeAcc;
+    it.expMonth = m => Math.max(0, accThrough(m) - accThrough(m - 1));
+    it.accThrough = accThrough;
+    it.mPer = 0; if (m0 !== null) for (let m = m0; m <= m1 && m - m0 < 1200; m++) if (it.expMonth(m) > 0.004) it.mPer++;
+    it.disposedFull = it.costOrig > 0.004 && it.remainCost <= 0.004 && it.dispCost > 0.004;
+    it.dispDate = it.dispEvents && it.dispEvents.length ? it.dispEvents[it.dispEvents.length - 1].date : '';
+    it.dispLastM = it.dispDate ? lastDepM(it.dispDate) : null;
+    it.full = on && it.remainCost > 0.004 && it.closeAcc >= it.remainCost - 0.005;
+    return it;
+  }
+  // Accumulated depreciation per account, opening-entry aware: an opening entry RESTATES
+  // the balance, it does not add on top of the movement it summarises. Only the excess
+  // over the balance already recorded counts, once, as opening (or as a period catch-up
+  // when in-period movement already exists). Disposal debits leave as `disp`, not as
+  // negative period charge, so open + charge - disp = closing always.
+  function accBalances(A, from, to) {
+    const by = entryGroups(A), map = {};
+    const isDispEntry = l => { const es = by[l.ek || ((l.no || ('r' + l.row)) + '|' + l.date)] || []; return es.some(q => isFix(q) && (q.cr || 0) - (q.dr || 0) > 0.004); };
+    (A || []).filter(l => isAcc(l) && l.date <= to).slice().sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : (a.row || 0) - (b.row || 0)).forEach(l => {
+      const k = l.code + ' - ' + l.acct, g = map[k] = map[k] || { name: l.acct, code: l.code, key: k, open: 0, charge: 0, disp: 0, dispPrev: 0, close: 0, by: {}, bal: 0, seenPer: false, openDup: 0 };
+      const amt = (l.cr || 0) - (l.dr || 0), inPer = !from || l.date >= from;
+      if (isOpenTxt(l)) {
+        const delta = amt - g.bal; g.openDup += amt - delta;
+        if (!inPer || l.date === from || !g.seenPer) { g.open += delta; const oy = String(+String(l.date).slice(0, 4) - (String(l.date).slice(5, 7) === '01' ? 1 : 0)); g.by[oy] = (g.by[oy] || 0) + delta; }
+        else { g.charge += delta; g.by[String(l.date).slice(0, 4)] = (g.by[String(l.date).slice(0, 4)] || 0) + delta; }
+        g.bal = amt; return;
+      }
+      if (amt < -0.004 && isDispEntry(l)) { if (inPer) g.disp += -amt; else { g.open += amt; g.dispPrev += -amt; } }
+      else if (!inPer) { g.open += amt; g.by[String(l.date).slice(0, 4)] = (g.by[String(l.date).slice(0, 4)] || 0) + amt; }
+      else { g.charge += amt; g.by[String(l.date).slice(0, 4)] = (g.by[String(l.date).slice(0, 4)] || 0) + amt; }
+      if (inPer) g.seenPer = true;
+      g.bal += amt;
+    });
+    Object.keys(map).forEach(k => { const g = map[k]; g.close = g.open + g.charge - g.disp; });
+    return map;
+  }
   function depCalc(D) {
     const r2 = v => Math.round(v * 100) / 100, net = l => (l.dr || 0) - (l.cr || 0);
     let A = null; try { A = window.__STMT && window.__STMT.lines(); } catch (e) { A = null; }
@@ -1318,69 +1494,98 @@
     A.forEach(l => { if (!isFix(l) || !/^\d{4}-\d{2}/.test(String(l.date))) return; const n = net(l); if (n <= 0.004) return;
       const t = l.acct + ' ' + (l.ds || ''), grp = depGroup(t), life = lifeOf(t);
       items.push({ key: l.code + ' - ' + l.acct, code: l.code, acct: l.acct, desc: l.ds || '', date: l.date, no: l.no || '', cost: n, grp, life, dep: life > 0 && !(cap > 0 && n < cap) }); });
-    const accAt = (it, m) => { if (!it.dep || !it.life) return 0; const el = m - depMi(it.date) + 1; return Math.min(it.cost, Math.max(0, it.cost / (it.life * 12) * el)); };
-    items.forEach(it => { it.future = depMi(it.date) > m1; it.closeAcc = it.future ? 0 : accAt(it, m1); it.openAcc = (m0 !== null && depMi(it.date) < m0) ? accAt(it, m0 - 1) : 0; it.charge = it.closeAcc - it.openAcc;
-      it.months = it.dep ? Math.max(0, Math.min(m1, depMi(it.date) + it.life * 12 - 1) - Math.max(m0 === null ? depMi(it.date) : m0, depMi(it.date)) + 1) : 0; it.recorded = 0; });
-    const live = items.filter(i => !i.future);
-    // recorded: accumulated-depreciation credits up to period end; if none, depreciation expense
-    let recLines = A.filter(l => isAcc(l) && l.date <= to).map(l => ({ amt: (l.cr || 0) - (l.dr || 0), txt: l.acct + ' ' + (l.ds || ''), date: l.date }));
-    if (!recLines.some(x => x.amt > 0.005)) recLines = A.filter(l => isDepE(l) && l.date <= to).map(l => ({ amt: net(l), txt: l.acct + ' ' + (l.ds || ''), date: l.date }));
+    const dispEvents = matchDisposals(items, disposalEvents(A, to), it => it.key);
+    items.forEach(it => { it.future = depMi(it.date) > m1; it.depOn = it.dep; depItemCalc(it, m0, m1, from); it.months = it.mPer; it.recorded = 0; });
+    // live = bought by period end and not already fully disposed before the period;
+    // an asset disposed DURING the period stays, with remaining cost/accumulated removed.
+    const live = items.filter(i => !i.future && !(i.disposedFull && i.dispDate < from));
+    // Recorded = closing accumulated balance per account (opening entries counted once,
+    // disposal removals subtracted), allocated to the RIGHT asset group. Over-recording
+    // on one asset never scales down another asset's missing depreciation.
+    const accBal = accBalances(A, from, to), accList = Object.keys(accBal).map(k => accBal[k]);
     let recordedTotal = 0, unmatched = 0, matchedTotal = 0;
-    recLines.forEach(x => { if (!(x.amt > 0.004)) return; recordedTotal += x.amt; const g = depGroup(x.txt);
-      const gmap = { equipment: ['equipment', 'phone', 'computer', 'printer'], computer: ['computer', 'printer'] }; let cand = g ? live.filter(i => (gmap[g] || [g]).indexOf(i.grp) >= 0) : live.slice();
-      if (!cand.length) { unmatched += x.amt; return; } matchedTotal += x.amt; // e.g. phone depreciation with no phone asset: never dump it on the car
-      const tw = cand.reduce((t, i) => t + Math.max(0, i.closeAcc), 0) || cand.reduce((t, i) => t + i.cost, 0) || cand.length;
-      cand.forEach(i => { i.recorded += x.amt * ((tw === cand.length ? 1 : Math.max(0, i.closeAcc) || i.cost) / tw); }); });
+    const allocRec = (amt, txt) => { recordedTotal += amt; const g = depGroup(txt);
+      const gmap = { equipment: ['equipment', 'phone', 'computer', 'printer'], computer: ['computer', 'printer'] };
+      const cand = g ? live.filter(i => (gmap[g] || [g]).indexOf(i.grp) >= 0) : live.slice();
+      const tw = cand.reduce((t, i) => t + Math.max(0, i.accThrough(m1)), 0);
+      if (!cand.length || tw <= 0.004) { unmatched += amt; return; }
+      matchedTotal += amt;
+      cand.forEach(i => { i.recorded += amt * Math.max(0, i.accThrough(m1)) / tw; }); };
+    if (accList.length) accList.forEach(g => allocRec(g.close, g.name));
+    else A.filter(l => isDepE(l) && l.date <= to).forEach(l => allocRec(net(l), l.acct + ' ' + (l.ds || '')));
     const byAcct = {};
-    live.forEach(it => { const o = byAcct[it.key] = byAcct[it.key] || { key: it.key, code: it.code, acct: it.acct, grp: it.grp, life: it.life, cost: 0, closeAcc: 0, openAcc: 0, charge: 0, recorded: 0, months: 0 };
-      o.cost += it.cost; o.closeAcc += it.closeAcc; o.openAcc += it.openAcc; o.charge += it.charge; o.recorded += it.recorded; o.months = Math.max(o.months, it.months); if (it.life) o.life = it.life; });
+    live.forEach(it => { const o = byAcct[it.key] = byAcct[it.key] || { key: it.key, code: it.code, acct: it.acct, grp: it.grp, life: it.life, cost: 0, costOrig: 0, dispCost: 0, closeAcc: 0, openAcc: 0, charge: 0, recorded: 0, months: 0 };
+      o.cost += it.remainCost; o.costOrig += it.costOrig; o.dispCost += it.dispCostPer; o.closeAcc += it.closeAcc; o.openAcc += it.openAcc; o.charge += it.charge; o.recorded += it.recorded; o.months = Math.max(o.months, it.months); if (it.life) o.life = it.life; });
     const accts = Object.keys(byAcct).map(k => byAcct[k]);
-    accts.forEach(o => { o.missing = Math.max(0, o.closeAcc - o.recorded); });
-    const totalClose = live.reduce((t, i) => t + i.closeAcc, 0), totalMissing = Math.max(0, totalClose - matchedTotal);
-    const sumMiss = accts.reduce((t, o) => t + o.missing, 0);
-    if (sumMiss > totalMissing + 0.005 && sumMiss > 0) accts.forEach(o => { o.missing = o.missing * totalMissing / sumMiss; });
-    const monthly = {}; // expected charge per month 'YYYY-MM' inside the period
+    accts.forEach(o => { o.missing = Math.max(0, o.closeAcc - o.recorded); o.over = Math.max(0, o.recorded - o.closeAcc); });
+    const totalClose = live.reduce((t, i) => t + i.closeAcc, 0);
+    const totalMissing = accts.reduce((t, o) => t + o.missing, 0); // sum of per-asset gaps, never netted/scaled
+    const monthly = {}; // expected charge per month 'YYYY-MM' inside the period (stops at disposal)
     if (m0 !== null) for (let m = m0; m <= m1; m++) { const k = Math.floor(m / 12) + '-' + String(m % 12 + 1).padStart(2, '0');
-      monthly[k] = r2(live.reduce((t, i) => t + (i.dep && depMi(i.date) <= m ? Math.max(0, accAt(i, m) - (depMi(i.date) <= m - 1 ? accAt(i, m - 1) : 0)) : 0), 0)); }
+      monthly[k] = r2(live.reduce((t, i) => t + i.expMonth(m), 0)); }
     // per-asset monthly recorded (depreciation expense entries, strict group match) for follow-up detail
-    const depAssets = accts.map(o => ({ key: o.key, acct: o.acct, grp: o.grp, life: o.life, cost: r2(o.cost), closeAcc: r2(o.closeAcc), recorded: r2(o.recorded), missing: r2(o.missing), months: {} }));
+    const depAssets = accts.map(o => ({ key: o.key, acct: o.acct, grp: o.grp, life: o.life, cost: r2(o.cost), costOrig: r2(o.costOrig), dispCost: r2(o.dispCost), closeAcc: r2(o.closeAcc), recorded: r2(o.recorded), missing: r2(o.missing), over: r2(o.over), months: {}, expected: {} }));
     A.filter(l => isDepE(l) && (!from || l.date >= from) && l.date <= to).forEach(l => { const g = depGroup(l.acct + ' ' + (l.ds || '')); if (!g) return;
-      const cand = depAssets.filter(o => o.grp === g); if (!cand.length) return; const m = String(l.date).slice(0, 7), tw = cand.reduce((t, o) => t + o.closeAcc, 0) || cand.length;
-      cand.forEach(o => { o.months[m] = r2((o.months[m] || 0) + net(l) * ((tw === cand.length ? 1 : o.closeAcc) / tw)); }); });
-    live.forEach(it => { const o = depAssets.find(x => x.key === it.key); if (!o) return; o.expected = o.expected || {};
+      const cand = depAssets.filter(o => o.grp === g); if (!cand.length) return; const m = String(l.date).slice(0, 7);
+      const wOf = o => Math.max(0, live.filter(i => i.key === o.key).reduce((t, i) => t + i.expMonth(depMi(m)), 0));
+      const tw = cand.reduce((t, o) => t + wOf(o), 0);
+      cand.forEach(o => { const w = tw > 0.004 ? wOf(o) / tw : 1 / cand.length; o.months[m] = r2((o.months[m] || 0) + net(l) * w); }); });
+    live.forEach(it => { const o = depAssets.find(x => x.key === it.key); if (!o) return;
       if (m0 !== null) for (let m = m0; m <= m1; m++) { const k = Math.floor(m / 12) + '-' + String(m % 12 + 1).padStart(2, '0');
-        const v = it.dep && depMi(it.date) <= m ? Math.max(0, accAt(it, m) - (depMi(it.date) <= m - 1 ? accAt(it, m - 1) : 0)) : 0; if (v) o.expected[k] = r2((o.expected[k] || 0) + v); } });
-    return { items: live, accts, depAssets, monthly, totalClose: r2(totalClose), recordedTotal: r2(recordedTotal), unmatched: r2(unmatched), totalMissing: r2(totalMissing), from, to };
+        const v = it.expMonth(m); if (v > 0.004) o.expected[k] = r2((o.expected[k] || 0) + v); } });
+    // gain/loss per disposal event: proceeds - net book value of the disposed portion
+    dispEvents.forEach(ev => { ev.dispAccCalc = ev.allocs.reduce((t, a) => { const e = a.item.dispEvents.find(x => x.evId === ev.id); return t + (e ? e.accCalc || 0 : 0); }, 0);
+      ev.nbvDisp = ev.matched - ev.dispAccCalc;
+      ev.gainCalc = ev.unmatched > 0.004 ? null : ev.proceeds - ev.nbvDisp; });
+    return { items: live, accts, depAssets, monthly, totalClose: r2(totalClose), recordedTotal: r2(recordedTotal), unmatched: r2(unmatched), totalMissing: r2(totalMissing), from, to, dispEvents: dispEvents.map(ev => ({ ...ev, allocs: ev.allocs.map(a => ({ key: a.item.key, cost: a.cost })) })), accBal };
   }
+  window.__DEPCALC = () => depCalc(dataAudit());
   function depChecks(D) {
     const L = D.L || [], out = [], r2 = v => Math.round(v * 100) / 100, net = l => (l.dr || 0) - (l.cr || 0);
     const key = l => (l.no || ('سطر ' + l.row)) + ' | ' + l.date + ' | ' + l.code + ' - ' + l.acct;
     // 1) bought as an expense
     let capT = 1000; try { if (typeof DPS !== 'undefined' && DPS && DPS.cap != null) capT = Math.max(0, +DPS.cap); } catch (e) { }
     const recur = {}; L.forEach(l => { if (isExp(l) && net(l) > 0) { const k = l.code + '|' + Math.round(net(l)); recur[k] = (recur[k] || 0) + 1; } });
-    const g1 = {}; L.forEach(l => { if (!isExp(l) || isDepE(l) || net(l) < Math.max(1000, capT)) return; if ((recur[l.code + '|' + Math.round(net(l))] || 0) >= 3 && !BUYW.test(l.ds || '')) return; const ev = assetEvidence(l); if (ev) { const k = key(l); const o = g1[k] = g1[k] || { amt: 0, ev, ds: l.ds || '' }; o.amt += net(l); } });
+    const g1 = {}; L.forEach(l => { if (!isExp(l) || isDepE(l) || gainLossOf(l) || net(l) < Math.max(1000, capT)) return; if ((recur[l.code + '|' + Math.round(net(l))] || 0) >= 3 && !BUYW.test(l.ds || '')) return; const ev = assetEvidence(l); if (ev) { const k = key(l); const o = g1[k] = g1[k] || { amt: 0, ev, ds: l.ds || '' }; o.amt += net(l); } });
     Object.keys(g1).forEach(k => out.push({ lvl: 'warn', sev: T('متوسطة', 'Medium'), t: T('أصل محتمل مسجل كمصروف', 'Possible asset booked as expense'), d: k, a: r2(g1[k].amt), ev: g1[k].ev, n: T('الدليل: كلمة «' + g1[k].ev + '» في بيان القيد' + (g1[k].ds ? ' («' + g1[k].ds + '»)' : '') + ' والمبلغ فوق حد الرسملة، لكنه مسجل في حساب مصروف. لو ده شراء أصل فعلًا يُسجَّل في الأصول الثابتة ويُهلَك على عمره؛ لو مصروف تشغيل تجاهل التنبيه.', 'Evidence: keyword in narration, amount above capitalisation threshold, booked as expense.') }));
     // 2) bought under a non-fixed-asset balance sheet account
     const g2 = {}; L.forEach(l => { if (!/^1/.test(l.code) || isFix(l) || isAcc(l) || isCust(l) || isPartner(l) || net(l) < Math.max(1000, capT)) return; if (/بنك|مصرف|نقد|صندوق|خزين|عملاء|عميل|ذمم|ضريب|مخزون|bank|cash|receivable|vat|tax|inventory/i.test(l.acct)) return; const ev = assetEvidence(l); if (ev) { const k = key(l); const o = g2[k] = g2[k] || { amt: 0, ev, ds: l.ds || '' }; o.amt += net(l); } });
     Object.keys(g2).forEach(k => out.push({ lvl: 'warn', sev: T('متوسطة', 'Medium'), t: T('أصل محتمل تحت حساب غير الأصول الثابتة', 'Possible asset under a non-fixed-asset account'), d: k, a: r2(g2[k].amt), ev: g2[k].ev, n: T('الدليل: كلمة «' + g2[k].ev + '» في بيان القيد. الشراء ظاهر لكن ليس تحت حساب أصول ثابتة معروف؛ انقله إلى حساب الأصول الثابتة المناسب لو كان أصلًا فعلًا.', 'Evidence keyword in narration; not under a recognised fixed-asset account.') }));
-    // 3) fixed assets and depreciation
-    const fix = {}, acc = {}; let depE = 0, accCr = 0, accNet = 0; L.forEach(l => { if (isFix(l)) { const k = l.code + ' - ' + l.acct; fix[k] = (fix[k] || 0) + net(l); } else if (isAcc(l)) { const k = l.code + ' - ' + l.acct; acc[k] = (acc[k] || 0) + net(l); accCr += (l.cr || 0) - (l.dr || 0); accNet += net(l); } else if (isDepE(l)) depE += net(l); });
+    // 3) fixed assets and depreciation: balances to period end from ALL loaded lines
+    // (an asset bought before the period still needs depreciation), accumulated from the
+    // opening-aware balance engine (opening counted once, disposal removals separate).
+    const DC = depCalc(D);
+    let Aall = []; try { Aall = window.__STMT.lines(); } catch (e) { Aall = L; }
+    const fix = {}; let depE = 0;
+    (Aall || []).forEach(l => { if (l.date > (D.to || '9999-12-31')) return; if (isFix(l)) { const k = l.code + ' - ' + l.acct; fix[k] = (fix[k] || 0) + net(l); } });
+    L.forEach(l => { if (isDepE(l)) depE += net(l); });
+    const accBal = DC.accBal || {}, accList = Object.keys(accBal).map(k => accBal[k]);
+    const accCr = accList.reduce((t, g) => t + g.charge, 0), accClose = accList.reduce((t, g) => t + g.close, 0);
     Object.keys(fix).filter(k => fix[k] > 0.005 && !/^1[1-5]/.test(k) && !(fixPfx() && k.startsWith(fixPfx()))).forEach(k => out.push({ lvl: 'warn', t: T('أصل ثابت بكود خارج مجموعة 11', 'Fixed asset with a code outside group 11'), d: k, a: r2(fix[k]), n: T('الحساب اتعرّف أصل ثابت من اسمه مش من كوده. اتحسب في جدول الإهلاك وإيضاح الأصول الثابتة، فراجع الكود أو انقله لمجموعة الأصول الثابتة.', 'Recognised as a fixed asset by name, not by code.') }));
-    const fixT = r2(Object.keys(fix).reduce((t, k) => t + Math.max(0, fix[k]), 0));
-    if (fixT > 0 && depE <= 0 && accCr <= 0) out.push({ lvl: 'bad', t: T('أصول ثابتة بدون أي إهلاك مسجل في الفترة', 'Fixed assets with no depreciation recorded'), d: Object.keys(fix).filter(k => fix[k] > 0).join('، '), a: fixT, n: T('لا يوجد قيد إهلاك (مصروف إهلاك / مجمع إهلاك) داخل الفترة المحمّلة. قد يكون مسجلًا في فترة أخرى لم تُحمَّل.', 'No depreciation entry inside the loaded period.') });
-    if (depE > 0 && accCr <= 0) out.push({ lvl: 'bad', t: T('مصروف إهلاك بدون مجمع إهلاك', 'Depreciation expense with no accumulated depreciation'), d: T('مصروف الإهلاك ', 'Expense ') + fmt(depE), a: r2(depE), n: T('الإهلاك يجب أن يقابله دائن في حساب "مجمع الإهلاك" وليس في حساب آخر.', 'The credit must go to an accumulated depreciation account.') });
-    Object.keys(acc).forEach(k => { if (acc[k] > 0.005) out.push({ lvl: 'bad', t: T('مجمع الإهلاك رصيده مدين (إشارة معكوسة)', 'Accumulated depreciation has a debit balance (wrong sign)'), d: k, a: r2(acc[k]), n: T('مجمع الإهلاك حساب دائن بطبيعته. رصيد مدين يعني أن القيد معكوس.', 'It should normally carry a credit balance.') }); });
-    if (fixT > 0 && accCr > fixT + 0.005) out.push({ lvl: 'bad', t: T('مجمع الإهلاك أكبر من تكلفة الأصول', 'Accumulated depreciation exceeds asset cost'), d: T('المجمع ', 'Accumulated ') + fmt(accCr) + T(' مقابل تكلفة ', ' vs cost ') + fmt(fixT), a: r2(accCr - fixT), n: T('لا يمكن أن يزيد المجمع عن التكلفة. راجع المبلغ.', 'Cannot exceed cost.') });
-    // 4) per entry: wrong credit account / unequal amounts
+    const fixT = r2(Object.keys(fix).reduce((t, k) => t + fix[k], 0));
+    const chargeDue = DC.accts.reduce((t, o) => t + o.charge, 0);
+    if (chargeDue > 0.5 && depE <= 0 && accCr <= 0) out.push({ lvl: 'bad', t: T('أصول ثابتة بدون أي إهلاك مسجل في الفترة', 'Fixed assets with no depreciation recorded'), d: DC.accts.filter(o => o.charge > 0.005).map(o => o.key).join('، '), a: r2(chargeDue), n: T('الإهلاك المفروض في الفترة ' + fmt(chargeDue) + ' ولا يوجد قيد إهلاك (مصروف إهلاك / مجمع إهلاك) داخل الفترة المحمّلة. قد يكون مسجلًا في فترة أخرى لم تُحمَّل.', 'No depreciation entry inside the loaded period.') });
+    if (depE > 0 && accCr <= 0 && !accList.length) out.push({ lvl: 'bad', t: T('مصروف إهلاك بدون مجمع إهلاك', 'Depreciation expense with no accumulated depreciation'), d: T('مصروف الإهلاك ', 'Expense ') + fmt(depE), a: r2(depE), n: T('الإهلاك يجب أن يقابله دائن في حساب "مجمع الإهلاك" وليس في حساب آخر.', 'The credit must go to an accumulated depreciation account.') });
+    accList.forEach(g => { if (g.close < -0.005) out.push({ lvl: 'bad', t: T('مجمع الإهلاك رصيده مدين (إشارة معكوسة)', 'Accumulated depreciation has a debit balance (wrong sign)'), d: g.key, a: r2(-g.close), n: T('مجمع الإهلاك حساب دائن بطبيعته، ورصيده الختامي مدين ' + fmt(-g.close) + '. ده بيحصل لو قيد معكوس، أو لو استُبعد أصل وشلت مجمعه قبل ما تسجل إهلاكه لحد تاريخ الاستبعاد.', 'Credit-nature account with a debit closing balance: reversed entry, or disposal removed before booking depreciation to the disposal date.') }); });
+    if (fixT > 0 && accClose > fixT + 0.005) out.push({ lvl: 'bad', t: T('مجمع الإهلاك أكبر من تكلفة الأصول', 'Accumulated depreciation exceeds asset cost'), d: T('المجمع ', 'Accumulated ') + fmt(accClose) + T(' مقابل تكلفة متبقية ', ' vs remaining cost ') + fmt(fixT), a: r2(accClose - fixT), n: T('لا يمكن أن يزيد المجمع عن تكلفة الأصول المتبقية بعد الاستبعادات. راجع المبلغ.', 'Cannot exceed remaining cost.') });
+    // 4) disposals: cost and accumulated removed, gain/loss agreed to proceeds - NBV
+    (DC.dispEvents || []).filter(ev => !D.from || ev.date >= D.from).forEach(ev => {
+      const where = T('قيد ', 'Entry ') + (ev.no || '-') + ' | ' + ev.date + ' | ' + ev.key;
+      if (ev.unmatched > 0.004) out.push({ lvl: 'bad', t: T('استبعاد أصل أكبر من تكلفته المسجلة', 'Disposal exceeds recorded cost'), d: where, a: r2(ev.unmatched), n: T('الدائن على حساب الأصل ' + fmt(ev.cost) + ' لكن التكلفة المطابقة لأصول مسجلة في نفس الحساب ' + fmt(ev.matched) + ' بس، ففيه ' + fmt(ev.unmatched) + ' مش مربوط بأصل. راجع قيد الشراء أو مبلغ الاستبعاد قبل الاعتماد.', 'Credit on the asset account exceeds matched purchase cost.') });
+      if (ev.kind === 'disposal' && ev.matched > 0.004 && Math.abs(ev.accRemoved - ev.dispAccCalc) > 0.01) out.push({ lvl: 'warn', t: T('مجمع إهلاك الأصل المستبعد مش مطابق للمحسوب', 'Disposed asset accumulated depreciation differs'), d: where, a: r2(Math.abs(ev.accRemoved - ev.dispAccCalc)), n: T('شلت من المجمع ' + fmt(ev.accRemoved) + ' والمحسوب لحد تاريخ الاستبعاد ' + fmt(ev.dispAccCalc) + ' (تكلفة مستبعدة ' + fmt(ev.matched) + '). الفرق ' + fmt(ev.accRemoved - ev.dispAccCalc) + ': سجّل إهلاك لحد الاستبعاد الأول أو صحح مبلغ الشطب.', 'Accumulated removed differs from computed to disposal date.') });
+      if (ev.gainCalc !== null && ev.kind === 'disposal' && (ev.hasGainLine || ev.proceeds > 0.004) && Math.abs(ev.gainBooked - ev.gainCalc) > 0.01) out.push({ lvl: 'bad', t: ev.hasGainLine ? T('ربح/خسارة استبعاد الأصل مش مطابقة', 'Gain/loss on disposal differs') : T('ربح/خسارة استبعاد الأصل مش مسجلة', 'Gain/loss on disposal not recorded'), d: where, a: r2(Math.abs(ev.gainBooked - ev.gainCalc)), n: T('المتحصلات ' + fmt(ev.proceeds) + ' - صافي القيمة الدفترية المستبعدة ' + fmt(ev.nbvDisp) + ' (تكلفة ' + fmt(ev.matched) + ' - مجمع ' + fmt(ev.dispAccCalc) + ') = ' + (ev.gainCalc >= 0 ? 'ربح ' : 'خسارة ') + fmt(Math.abs(ev.gainCalc)) + '، والمسجل في القيد ' + fmt(ev.gainBooked) + ' (الموجب ربح والسالب خسارة).', 'Proceeds minus net book value disposed differs from the booked gain/loss.') });
+    });
+    // 5) per entry: wrong credit account / unequal amounts (disposal entries excluded:
+    // crediting the asset account there is the disposal itself, not depreciation)
     const ent = {}; L.forEach(l => { const k = l.ek || l.no; (ent[k] = ent[k] || []).push(l); });
     Object.keys(ent).forEach(k => { const es = ent[k], de = es.filter(isDepE).reduce((t, l) => t + net(l), 0); if (de <= 0) return; const toAcc = es.filter(isAcc).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0), toFix = es.filter(isFix).reduce((t, l) => t + (l.cr || 0) - (l.dr || 0), 0), no = es[0].no || ('سطر ' + es[0].row);
       if (toFix > 0.005 && toAcc <= 0.005) out.push({ lvl: 'bad', t: T('الإهلاك مُقيَّد على حساب الأصل نفسه وليس مجمع الإهلاك', 'Depreciation credited to the asset account itself'), d: T('قيد ', 'Entry ') + no + ' | ' + es[0].date, a: r2(toFix), n: T('الأفضل إبقاء تكلفة الأصل كما هي وتسجيل الإهلاك في "مجمع الإهلاك".', 'Better to keep cost and use an accumulated depreciation account.') });
       else if (toAcc > 0.005 && Math.abs(toAcc - de) > 0.01) out.push({ lvl: 'bad', t: T('مبلغ مصروف الإهلاك لا يساوي مجمع الإهلاك في نفس القيد', 'Depreciation expense differs from accumulated in the same entry'), d: T('قيد ', 'Entry ') + no + ' | ' + es[0].date, a: r2(Math.abs(toAcc - de)), n: T('المصروف ' + fmt(de) + ' والمجمع ' + fmt(toAcc) + '.', 'Expense ' + fmt(de) + ' vs accumulated ' + fmt(toAcc) + '.') }); });
     // proposal: matches the depreciation schedule (computed accumulated minus recorded,
     // recorded allocated to the right asset); partial recording proposes the missing difference
-    const DC = depCalc(D), months = (D.from && D.to) ? Math.max(1, depMi(D.to) - depMi(D.from) + 1) : 1;
-    const prop = DC.accts.filter(o => o.missing > 0.005).map(o => { const nm = o.acct; return { asset: o.key, cost: Math.round(o.cost * 100) / 100, life: o.life, months: o.months || months, amt: Math.round(o.missing * 100) / 100, recorded: Math.round(o.recorded * 100) / 100, expected: Math.round(o.closeAcc * 100) / 100, dr: T('مصروف إهلاك ' + nm, 'Depreciation expense - ' + nm), cr: T('مجمع إهلاك ' + nm, 'Accumulated depreciation - ' + nm) }; });
-    return { items: out, prop, fixT, depE: r2(depE), accCr: r2(accCr), months };
+    const months = (D.from && D.to) ? Math.max(1, depMi(D.to) - depMi(D.from) + 1) : 1;
+    const prop = DC.accts.filter(o => o.missing > 0.005).map(o => { const nm = o.acct; return { asset: o.key, cost: Math.round(o.costOrig * 100) / 100, remainCost: Math.round(o.cost * 100) / 100, dispCost: Math.round(o.dispCost * 100) / 100, life: o.life, months: o.months || months, amt: Math.round(o.missing * 100) / 100, recorded: Math.round(o.recorded * 100) / 100, expected: Math.round(o.closeAcc * 100) / 100, dr: T('مصروف إهلاك ' + nm, 'Depreciation expense - ' + nm), cr: T('مجمع إهلاك ' + nm, 'Accumulated depreciation - ' + nm) }; });
+    return { items: out, prop, fixT, depE: r2(depE), accCr: r2(accCr), accClose: r2(accClose), chargeDue: r2(chargeDue), dispEvents: DC.dispEvents, months };
   }
   window.__DEPCHK = depChecks;
   function depSection(D) {
@@ -1393,7 +1598,7 @@
         + '<div class="row" data-noflt="1" style="margin:6px 0"><input type="search" placeholder="' + T('ابحث في الملاحظات: اكتب نوع الملاحظة أو الحساب...', 'Filter notes: type note type or account...') + '" style="flex:1;min-width:220px;padding:8px" oninput="var q=this.value.trim();this.closest(\'section,div\').parentElement.querySelectorAll(\'.dep-note-row\').forEach(function(r){r.style.display=(!q||r.textContent.indexOf(q)>=0)?\'\':\'none\'})"></div>'
         + '<div class="audit-scroll"><table class="audit-tbl"><thead><tr><th>' + T('الملاحظة', 'Finding') + '</th><th>' + T('الخطورة', 'Severity') + '</th><th>' + T('رقم القيد / الحساب', 'Entry no. / account') + '</th><th>' + T('المبلغ', 'Amount') + '</th><th>' + T('رأي المراجع والدليل', 'Reviewer note & evidence') + '</th></tr></thead><tbody>'
         + R.items.map(x => '<tr class="dep-note-row"><td><b style="color:' + lc[x.lvl] + '">' + esc(x.t) + '</b></td><td>' + esc(x.sev || (x.lvl === 'bad' ? T('عالية', 'High') : T('متوسطة', 'Medium'))) + '</td><td>' + esc(x.d) + '</td><td>' + fmt(x.a) + '</td><td>' + esc(x.n) + '</td></tr>').join('') + '</tbody></table></div>'; }
-      R.prop.forEach(p => { b += '<div style="margin-top:10px;border:1px dashed #14285a;border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.9"><b>' + T('هل تعمل إهلاك؟', 'Record depreciation?') + '</b> ' + T('الأصل: ', 'Asset: ') + esc(p.asset) + T(' (التكلفة ', ' (cost ') + fmt(p.cost) + ')<br>' + T('قيد مقترح عن ', 'Proposed entry for ') + p.months + T(' شهر: مدين ', ' month(s): debit ') + esc(p.dr) + ' ' + fmt(p.amt) + T(' / دائن ', ' / credit ') + esc(p.cr) + ' ' + fmt(p.amt) + '<br><small>' + T('افتراضات: قسط ثابت، عمر ' + p.life + ' سنوات، بدون قيمة متبقية. قل لي العمر الصحيح لأعدّل المبلغ. لن أسجّل أي شيء بدون موافقتك الصريحة.', 'Assumptions: straight line, ' + p.life + ' years, no residual value. Nothing is posted without your explicit yes.') + '</small></div>'; });
+      R.prop.forEach(p => { b += '<div style="margin-top:10px;border:1px dashed #14285a;border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.9"><b>' + T('هل تعمل إهلاك؟', 'Record depreciation?') + '</b> ' + T('الأصل: ', 'Asset: ') + esc(p.asset) + T(' (التكلفة ', ' (cost ') + fmt(p.cost) + (p.dispCost > 0.005 ? T('، استُبعد منها ' + fmt(p.dispCost) + ' فالمتبقي ' + fmt(p.remainCost) + '، والإهلاك محسوب لحد تاريخ الاستبعاد بس ومش مطلوب بعده', ', disposed ' + fmt(p.dispCost)) : '') + ')<br>' + T('قيد مقترح عن ', 'Proposed entry for ') + p.months + T(' شهر: مدين ', ' month(s): debit ') + esc(p.dr) + ' ' + fmt(p.amt) + T(' / دائن ', ' / credit ') + esc(p.cr) + ' ' + fmt(p.amt) + '<br><small>' + T('افتراضات: قسط ثابت، عمر ' + p.life + ' سنوات، بدون قيمة متبقية. قل لي العمر الصحيح لأعدّل المبلغ. لن أسجّل أي شيء بدون موافقتك الصريحة.', 'Assumptions: straight line, ' + p.life + ' years, no residual value. Nothing is posted without your explicit yes.') + '</small></div>'; });
     }
     return sec(T('فحص الأصول الثابتة والإهلاك', 'Fixed assets and depreciation check'), b + '<div style="font-size:11px;color:#555;margin-top:6px;line-height:1.7">' + T('الفحص يعتمد على أسماء الحسابات والبيان داخل الفترة المحمّلة فقط. هذه تنبيهات للمراجعة وليست أخطاء مؤكدة.', 'The check relies on account names and narration inside the loaded period only. These are review flags, not confirmed errors.') + '</div>');
   }
@@ -1722,52 +1927,61 @@
     const S = window.__STMT; if (!S || !S.lines || !D) return null; let L0; try { L0 = S.lines(); } catch (e) { return null; } if (!L0) return null;
     L0 = L0.filter(l => /^\d{4}-\d{2}/.test(String(l.date))); const from = F.from || D.from || '', to = F.to || D.to || '';
     if (!from || !to) return null; const m0 = mi(from), m1 = mi(to), net = l => (l.dr || 0) - (l.cr || 0), r2 = v => Math.round(v * 100) / 100;
-    const items = [], disp = []; let bookedOpen = 0, bookedPer = 0; const bookedM = {}, fixLed = {}, accG = {}; const stripA = n => String(n || '').replace(/مجمع|إهلاك|اهلاك|استهلاك|accumulated|depreciation|deprec|[-–:()\/]/gi, ' ').replace(/\s+/g, ' ').trim();
+    const items = [], disp = []; const bookedM = {}, fixLed = {}, accG = {}; const stripA = n => String(n || '').replace(/مجمع|إهلاك|اهلاك|استهلاك|accumulated|depreciation|deprec|[-–:()\/]/gi, ' ').replace(/\s+/g, ' ').trim();
     L0.forEach(l => {
       if (isFix(l) && l.date <= to) { const k = l.code + ' - ' + l.acct; fixLed[k] = (fixLed[k] || 0) + net(l); }
-      if (isAcc(l)) { const g = accG[l.acct] = accG[l.acct] || { name: l.acct, key: stripA(l.acct), open: 0, per: 0, by: {} }; const c = (l.cr || 0) - (l.dr || 0); if (l.date <= to) g.by[String(l.date).slice(0, 4)] = (g.by[String(l.date).slice(0, 4)] || 0) + c; if (l.date < from) g.open += c; else if (l.date <= to) g.per += c; }
       if (isFix(l)) { const n = net(l), t = l.acct + ' ' + (l.ds || ''); if (n > 0.004) { const cls = (DPCLS.find(x => x[1].test(t)) || [lifeOf(l.acct) ? 'أصول ثابتة أخرى' : ''])[0]; items.push({ key: [l.no || l.row, l.date, l.code, n].join('|'), ek: l.ek, date: l.date, no: l.no || ('سطر ' + l.row), acct: l.code + ' - ' + l.acct, desc: l.ds || '', cost: n, cls }); } else if (n < -0.004) disp.push({ date: l.date, no: l.no || ('سطر ' + l.row), acct: l.code + ' - ' + l.acct, v: -n }); }
-      else if (isAcc(l)) { const c = (l.cr || 0) - (l.dr || 0); if (l.date < from) bookedOpen += c; else if (l.date <= to) bookedPer += c; }
       if (isDepE(l)) { const k = String(l.date).slice(0, 7); bookedM[k] = (bookedM[k] || 0) + net(l); }
     });
-    const accAt = (it, m) => { const life = it.life != null ? it.life : dpLife(it.cls); if (!life || it.state !== 'dep') return 0; const el = m - mi(it.start || it.date) + 1; return Math.min(it.cost, Math.max(0, it.cost / (life * 12) * el)); };
+    // booked accumulated: opening entry counted once, disposal removals separate
+    const accBal = accBalances(L0, from, to);
+    Object.keys(accBal).forEach(k => { const g = accBal[k]; accG[g.name] = { name: g.name, key: stripA(g.name), open: g.open, per: g.charge, disp: g.disp, close: g.close, by: g.by, openDup: g.openDup }; });
+    const bookedOpen = Object.keys(accBal).reduce((t, k) => t + accBal[k].open, 0),
+      bookedPer = Object.keys(accBal).reduce((t, k) => t + accBal[k].charge, 0),
+      bookedDisp = Object.keys(accBal).reduce((t, k) => t + accBal[k].disp, 0),
+      openDup = Object.keys(accBal).reduce((t, k) => t + accBal[k].openDup, 0);
+    const dispEvents = matchDisposals(items, disposalEvents(L0, to), it => it.acct);
     const mths = []; for (let m = m0; m <= m1; m++) mths.push(m);
     items.forEach(it => { const life = (DPS.alife && DPS.alife[it.key] != null && DPS.alife[it.key] !== '') ? Math.max(0, +DPS.alife[it.key] || 0) : dpLife(it.cls), dec = DPS.dec[it.key]; it.life = life; DPS.avail = DPS.avail || {}; it.start = /^\d{4}-\d{2}/.test(DPS.avail[it.key] || '') ? DPS.avail[it.key] : it.date; it.proxy = it.start === it.date && !DPS.avail[it.key];
       it.state = !life ? 'no' : dec || (DPS.cap > 0 && it.cost < DPS.cap ? 'no' : 'dep');
       it.why = !life ? T('لا يُهلك (' + it.cls + ')', 'Not depreciated') : (dec === 'no' ? T('استبعدته أنت', 'Excluded by you') : dec === 'dep' ? T('أهلكته بقرارك', 'Depreciated by your decision') : (it.state === 'no' ? T('أقل من حد الرسملة ' + fmt(DPS.cap) + ': يُعامل كمصروف محتمل، راجعه', 'Below capitalisation limit') : ''));
       it.inOpen = mi(it.date) < m0; it.inPer = !it.inOpen && mi(it.date) <= m1; it.future = mi(it.date) > m1;
-      it.openAcc = it.inOpen ? accAt(it, m0 - 1) : 0; it.closeAcc = it.future ? 0 : accAt(it, m1); it.charge = it.closeAcc - it.openAcc; it.full = it.state === 'dep' && it.life && it.closeAcc >= it.cost - 0.005; it.nbv = it.future ? 0 : it.cost - it.closeAcc;
+      it.depOn = it.state === 'dep'; depItemCalc(it, m0, m1, from);
+      if (it.future) { it.closeAcc = 0; it.charge = 0; it.nbv = 0; }
       const sm = mi(it.start); it.annual = it.state === 'dep' && life ? it.cost / life : 0; it.monthly = it.annual / 12; it.endm = life ? sm + life * 12 - 1 : null;
-      it.mPer = it.state === 'dep' && life ? Math.max(0, Math.min(m1, it.endm) - Math.max(m0, sm) + 1) : 0; const plen = m1 - m0 + 1;
+      if (it.disposedFull && it.dispLastM !== null && it.endm !== null) it.endm = Math.min(it.endm, it.dispLastM);
+      const plen = m1 - m0 + 1;
       it.due = it.state !== 'dep' ? 'no' : it.future ? 'no' : it.mPer > 0 ? 'yes' : 'no'; it.availLater = mi(it.start) > mi(it.date);
       const pxN = it.proxy ? T(' (تاريخ الجاهزية تقديري = تاريخ الشراء، عدّله لو التركيب أو التشغيل متأخر)', ' (availability date estimated = purchase date)') : '', avM = miStr(sm);
-      it.dueWhy = (it.state !== 'dep' ? (it.why || T('لا يُهلك', 'Not depreciated')) : it.future ? T('اشتُري في ' + it.date + ' بعد نهاية الفترة، فيبدأ الإهلاك من شهر ' + avM + ' (السنة القادمة)', 'Bought after the period end') : sm > m1 ? T('اشتُري في ' + it.date + ' لكنه جاهز للاستخدام في ' + it.start + ' بعد نهاية الفترة: يظهر كإضافة ولا إهلاك عليه هذه الفترة، ويبدأ من ' + avM, 'Not yet available for use') : it.mPer === 0 ? T('مهلك بالكامل قبل الفترة (انتهى عمره)', 'Fully depreciated before the period') : it.mPer === plen ? T('نعم: ' + it.mPer + ' شهر كاملة', 'Full period') : sm >= m0 ? T('نعم: من شهر الجاهزية ' + avM + ' فقط، ' + it.mPer + ' من ' + plen + ' شهر (تناسبي)', 'Prorated from availability month') : T('نعم: ' + it.mPer + ' شهر وانتهى عمره الإنتاجي خلالها', 'Life ends in period')) + (it.state === 'dep' && !it.future && sm >= m0 ? pxN : '');
+      it.dueWhy = (it.dispCostPer > 0.004 && it.state === 'dep' ? T('استُبعد ' + fmt(it.dispCostPer) + ' من تكلفته بتاريخ ' + it.dispDate + ': الإهلاك محسوب لحد الاستبعاد بس (' + it.mPer + ' شهر في الفترة) ومفيش إهلاك مطلوب بعد الاستبعاد، والتكلفة والمجمع المتبقيين ' + fmt(it.remainCost) + ' / ' + fmt(it.closeAcc), 'Disposed in period; depreciation only to disposal') : it.state !== 'dep' ? (it.why || T('لا يُهلك', 'Not depreciated')) : it.future ? T('اشتُري في ' + it.date + ' بعد نهاية الفترة، فيبدأ الإهلاك من شهر ' + avM + ' (السنة القادمة)', 'Bought after the period end') : sm > m1 ? T('اشتُري في ' + it.date + ' لكنه جاهز للاستخدام في ' + it.start + ' بعد نهاية الفترة: يظهر كإضافة ولا إهلاك عليه هذه الفترة، ويبدأ من ' + avM, 'Not yet available for use') : it.mPer === 0 ? T('مهلك بالكامل قبل الفترة (انتهى عمره)', 'Fully depreciated before the period') : it.mPer === plen ? T('نعم: ' + it.mPer + ' شهر كاملة', 'Full period') : sm >= m0 ? T('نعم: من شهر الجاهزية ' + avM + ' فقط، ' + it.mPer + ' من ' + plen + ' شهر (تناسبي)', 'Prorated from availability month') : T('نعم: ' + it.mPer + ' شهر وانتهى عمره الإنتاجي خلالها', 'Life ends in period')) + (it.state === 'dep' && !it.future && sm >= m0 ? pxN : '');
     });
+    dispEvents.forEach(ev => { ev.dispAccCalc = ev.allocs.reduce((t, x) => { const e = x.item.dispEvents.find(q => q.evId === ev.id); return t + (e ? e.accCalc || 0 : 0); }, 0);
+      ev.nbvDisp = ev.matched - ev.dispAccCalc; ev.gainCalc = ev.unmatched > 0.004 ? null : ev.proceeds - ev.nbvDisp; });
     const grpKeys = Object.keys(accG).map(k => accG[k]), nm = a => String(a).replace(/^\S+\s-\s/, ''), gOf = it => grpKeys.find(g => g.key && (nm(it.acct).includes(g.key) || g.key.includes(nm(it.acct)) || (it.cls && (it.cls.includes(g.key) || g.key.includes(it.cls)))));
     items.forEach(it => { const g = gOf(it); it.grp = g ? g.name : ''; });
-    grpKeys.forEach(g => { g.items = items.filter(i => !i.future && i.grp === g.name); g.sumCh = g.items.reduce((t, i) => t + i.charge, 0); });
+    grpKeys.forEach(g => { g.items = items.filter(i => !i.future && !(i.disposedFull && i.dispDate < from) && i.grp === g.name); g.sumCh = g.items.reduce((t, i) => t + i.charge, 0); });
     const yMin = items.length ? Math.min(...items.map(i => Math.floor(mi(i.date) / 12))) : 0, yMax = Math.floor(m1 / 12), years = []; for (let y = yMin; y <= yMax; y++) years.push(y);
-    items.forEach(it => { it.ye = {}; const sm = mi(it.start); years.forEach(y => { let e = 0; if (it.state === 'dep' && it.life) { const a1 = Math.max(sm, y * 12), b1 = Math.min(it.endm, y * 12 + 11, m1); e = b1 >= a1 ? (b1 - a1 + 1) * it.monthly : 0; } it.ye[y] = e; }); });
-    grpKeys.forEach(g => { g.yExp = {}; years.forEach(y => { g.yExp[y] = items.filter(i => !i.future && i.grp === g.name).reduce((t, i) => t + (i.ye[y] || 0), 0); }); });
+    items.forEach(it => { it.ye = {}; years.forEach(y => { let e = 0; for (let m = y * 12; m <= Math.min(y * 12 + 11, m1); m++) e += it.expMonth(m); it.ye[y] = e; }); });
+    grpKeys.forEach(g => { g.yExp = {}; years.forEach(y => { g.yExp[y] = g.items.reduce((t, i) => t + (i.ye[y] || 0), 0); }); });
     items.forEach(it => { const g = it.grp ? accG[it.grp] : null; it.yr = {}; years.forEach(y => { const gs = g ? g.yExp[y] : 0, rec = g ? (g.by[String(y)] || 0) : null; it.yr[y] = { exp: it.ye[y], rec: g ? (gs > 0 ? rec * it.ye[y] / gs : 0) : null, alloc: !!g && g.items.length > 1 }; }); });
     items.forEach(it => { const g = it.grp ? accG[it.grp] : null; it.recAlloc = !!g && g.items.length > 1; it.recPer = g && !it.future ? (g.sumCh > 0 ? g.per * it.charge / g.sumCh : (g.items.length ? g.per / g.items.length : 0)) : null; it.recDiff = it.recPer == null ? null : it.charge - it.recPer; });
-    const live = items.filter(i => !i.future), cls = {};
-    live.forEach(i => { const o = cls[i.cls] = cls[i.cls] || { cls: i.cls, life: i.life, openCost: 0, add: 0, openAcc: 0, charge: 0, closeAcc: 0 }; if (i.inOpen) o.openCost += i.cost; else o.add += i.cost; o.openAcc += i.openAcc; o.charge += i.charge; o.closeAcc += i.closeAcc; });
+    const live = items.filter(i => !i.future && !(i.disposedFull && i.dispDate < from)), cls = {};
+    live.forEach(i => { const o = cls[i.cls] = cls[i.cls] || { cls: i.cls, life: i.life, openCost: 0, add: 0, disp: 0, dispAcc: 0, openAcc: 0, charge: 0, closeAcc: 0 }; if (i.inOpen) o.openCost += i.remainCost + i.dispCostPer; else o.add += i.costOrig; o.disp += i.dispCostPer; o.dispAcc += i.dispAcc; o.openAcc += i.openAcc; o.charge += i.charge; o.closeAcc += i.closeAcc; });
     const dispT = disp.filter(x => x.date >= from && x.date <= to).reduce((t, x) => t + x.v, 0), dispPrev = disp.filter(x => x.date < from).reduce((t, x) => t + x.v, 0);
-    const T0 = { openCost: 0, add: 0, openAcc: 0, charge: 0, closeAcc: 0 }; Object.keys(cls).forEach(k => Object.keys(T0).forEach(f => T0[f] += cls[k][f]));
-    const monthly = mths.map(m => { const calc = live.reduce((t, i) => t + (i.state === 'dep' && i.life && mi(i.start) <= m ? Math.max(0, accAt(i, m) - (mi(i.start) <= m - 1 ? accAt(i, m - 1) : 0)) : 0), 0), bk = bookedM[miStr(m)] || 0; return { m: miStr(m), calc, bk, diff: calc - bk }; });
-    const closeBooked = bookedOpen + bookedPer, unbookedClose = T0.closeAcc - closeBooked;
-    return { items: live, future: items.filter(i => i.future), cls: Object.keys(cls).map(k => cls[k]), T: T0, disp, dispT, dispPrev, bookedOpen, bookedPer, closeBooked, unbookedClose, openGap: T0.openAcc - bookedOpen, perGap: T0.charge - bookedPer, monthly, years, from, to, fixLed, accG: grpKeys, nItems: items.length, full: live.filter(i => i.full).length, small: live.filter(i => i.state === 'no' && i.life).length, hasAssets: items.length > 0 };
+    const T0 = { openCost: 0, add: 0, disp: 0, dispAcc: 0, openAcc: 0, charge: 0, closeAcc: 0 }; Object.keys(cls).forEach(k => Object.keys(T0).forEach(f => T0[f] += cls[k][f])); T0.closeCost = T0.openCost + T0.add - T0.disp; Object.keys(cls).forEach(k => cls[k].closeCost = cls[k].openCost + cls[k].add - cls[k].disp);
+    const monthly = mths.map(m => { const calc = live.reduce((t, i) => t + i.expMonth(m), 0), bk = bookedM[miStr(m)] || 0; return { m: miStr(m), calc, bk, diff: calc - bk }; });
+    const closeBooked = bookedOpen + bookedPer - bookedDisp, unbookedClose = T0.closeAcc - closeBooked;
+    return { items: live, future: items.filter(i => i.future), cls: Object.keys(cls).map(k => cls[k]), T: T0, disp, dispEvents: dispEvents.map(ev => ({ ...ev, allocs: ev.allocs.map(a => ({ key: a.item.acct, cost: a.cost })) })), dispT, dispPrev, bookedOpen, bookedPer, bookedDisp, openDup, closeBooked, unbookedClose, openGap: T0.openAcc - bookedOpen, perGap: T0.charge - bookedPer, monthly, years, from, to, fixLed, accG: grpKeys, nItems: items.length, full: live.filter(i => i.full).length, small: live.filter(i => i.state === 'no' && i.life).length, hasAssets: items.length > 0 };
   }
   function dpHtml(D, edit) {
     const P = dpData(D); if (!P) return '';
     let h = '<div style="margin:16px 0"><h2 style="color:#14285a;margin:0 0 4px">' + T('إيضاح: جدول الإهلاك (الأصول الثابتة)', 'Note: Depreciation schedule (fixed assets)') + '</h2><div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(P.from) + ' → ' + esc(P.to) + '</div>';
     if (!P.hasAssets) return h + '<p>' + T('لم أجد في الدفتر المحمّل أي شراء أصول ثابتة. لا يوجد جدول إهلاك.', 'No fixed-asset purchases found.') + '</p></div>';
-    const tb = P.T, nb = tb.openCost + tb.add - tb.openAcc - tb.charge;
+    const tb = P.T, nb = tb.closeCost - tb.closeAcc;
     const vw = DPS.view || '', qq = String(DPS.q || '').trim().toLowerCase();
     h += '<div style="font-size:12px;line-height:1.9;background:#eef6ff;border:1px solid #93c5fd;border-radius:8px;padding:8px 10px;margin:6px 0"><b>' + T('الجدول ده بيعرض إيه؟ ', 'What this shows: ') + '</b>' + T('كل فئة من الأصول الثابتة وكام اتهلك منها. العمر = سنين الاستفادة. تكلفة أول الفترة = أصول اتشرت قبل بداية الفترة. إضافات = أصول اتشرت خلال الفترة. مجمع أول الفترة = إهلاك متراكم لحد أول الفترة. إهلاك الفترة = قسط الفترة. مجمع آخر الفترة = المتراكم لحد نهايتها. صافي القيمة الدفترية = التكلفة ناقص المجمع.', 'Per class of fixed assets.') + '</div>';
-    h += tbl([T('الفئة', 'Class'), T('العمر (سنة)', 'Life'), T('تكلفة أول الفترة', 'Opening cost'), T('إضافات', 'Additions'), T('تكلفة آخر الفترة', 'Closing cost'), T('مجمع إهلاك أول الفترة', 'Opening acc.'), T('إهلاك الفترة', 'Charge'), T('مجمع إهلاك آخر الفترة', 'Closing acc.'), T('صافي القيمة الدفترية', 'Net book value')], P.cls.filter(c => !vw || c.cls === vw).map(c => [esc(c.cls), c.life || '-', fmt(c.openCost), fmt(c.add), fmt(c.openCost + c.add), fmt(c.openAcc), fmt(c.charge), fmt(c.closeAcc), fmt(c.openCost + c.add - c.closeAcc)]).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '', '<b>' + fmt(tb.openCost) + '</b>', '<b>' + fmt(tb.add) + '</b>', '<b>' + fmt(tb.openCost + tb.add) + '</b>', '<b>' + fmt(tb.openAcc) + '</b>', '<b>' + fmt(tb.charge) + '</b>', '<b>' + fmt(tb.closeAcc) + '</b>', '<b>' + fmt(nb) + '</b>']]));
-    h += sec(T('المحسوب مقابل المسجّل في الدفاتر', 'Computed vs booked'), tbl([T('البند', 'Item'), T('المحسوب', 'Computed'), T('المسجّل', 'Booked'), T('غير مسجّل بعد', 'Not booked yet')], [[T('مجمع الإهلاك أول الفترة', 'Opening accumulated'), fmt(tb.openAcc), fmt(P.bookedOpen), '<b>' + fmt(P.openGap) + '</b>'], [T('إهلاك الفترة', 'Period charge'), fmt(tb.charge), fmt(P.bookedPer), '<b>' + fmt(P.perGap) + '</b>'], ['<b>' + T('مجمع الإهلاك آخر الفترة', 'Closing accumulated') + '</b>', '<b>' + fmt(tb.closeAcc) + '</b>', '<b>' + fmt(P.closeBooked) + '</b>', '<b style="color:' + (Math.abs(P.unbookedClose) < 0.01 ? '#0b6e4f' : '#c2185b') + '">' + fmt(P.unbookedClose) + '</b>']]));
+    h += tbl([T('الفئة', 'Class'), T('العمر (سنة)', 'Life'), T('تكلفة أول الفترة', 'Opening cost'), T('إضافات', 'Additions'), T('استبعادات', 'Disposals'), T('تكلفة آخر الفترة', 'Closing cost'), T('مجمع إهلاك أول الفترة', 'Opening acc.'), T('إهلاك الفترة', 'Charge'), T('مجمع إهلاك آخر الفترة', 'Closing acc.'), T('صافي القيمة الدفترية', 'Net book value')], P.cls.filter(c => !vw || c.cls === vw).map(c => [esc(c.cls), c.life || '-', fmt(c.openCost), fmt(c.add), fmt(c.disp), fmt(c.closeCost), fmt(c.openAcc), fmt(c.charge), fmt(c.closeAcc), fmt(c.closeCost - c.closeAcc)]).concat([['<b>' + T('الإجمالي', 'Total') + '</b>', '', '<b>' + fmt(tb.openCost) + '</b>', '<b>' + fmt(tb.add) + '</b>', '<b>' + fmt(tb.disp) + '</b>', '<b>' + fmt(tb.closeCost) + '</b>', '<b>' + fmt(tb.openAcc) + '</b>', '<b>' + fmt(tb.charge) + '</b>', '<b>' + fmt(tb.closeAcc) + '</b>', '<b>' + fmt(nb) + '</b>']]));
+    h += sec(T('المحسوب مقابل المسجّل في الدفاتر', 'Computed vs booked'), tbl([T('البند', 'Item'), T('المحسوب', 'Computed'), T('المسجّل', 'Booked'), T('غير مسجّل بعد', 'Not booked yet')], [[T('مجمع الإهلاك أول الفترة', 'Opening accumulated'), fmt(tb.openAcc), fmt(P.bookedOpen), '<b>' + fmt(P.openGap) + '</b>'], [T('إهلاك الفترة', 'Period charge'), fmt(tb.charge), fmt(P.bookedPer), '<b>' + fmt(P.perGap) + '</b>'].concat((tb.dispAcc > 0.005 || P.bookedDisp > 0.005) ? [[T('مجمع أصول مستبعدة (يُشطب من المجمع)', 'Accumulated on disposed assets (removed)'), fmt(-tb.dispAcc), fmt(-P.bookedDisp), '<b>' + fmt(P.bookedDisp - tb.dispAcc) + '</b>']] : []), ['<b>' + T('مجمع الإهلاك آخر الفترة', 'Closing accumulated') + '</b>', '<b>' + fmt(tb.closeAcc) + '</b>', '<b>' + fmt(P.closeBooked) + '</b>', '<b style="color:' + (Math.abs(P.unbookedClose) < 0.01 ? '#0b6e4f' : '#c2185b') + '">' + fmt(P.unbookedClose) + '</b>']]));
     h += sec(T('الإهلاك الشهري: المحسوب مقابل المسجّل', 'Monthly'), tbl([T('الشهر', 'Month'), T('المحسوب', 'Computed'), T('المسجّل (مصروف إهلاك)', 'Booked'), T('غير مسجّل', 'Not booked')], P.monthly.map(m => [m.m, fmt(m.calc), fmt(m.bk), Math.abs(m.diff) < 0.01 ? '-' : '<b>' + fmt(m.diff) + '</b>'])));
     if (Math.abs(P.unbookedClose) >= 0.01 && P.unbookedClose > 0) h += '<div style="font-size:12px;background:#fff3e0;border:1px solid #ff9800;border-radius:6px;padding:8px;margin:6px 0"><b>' + T('قيد إهلاك مقترح (للمراجعة فقط، لم يُسجَّل شيء): ', 'Proposed entry (review only): ') + '</b>' + T('من حـ/ مصروف الإهلاك ' + fmt(P.unbookedClose) + ' إلى حـ/ مجمع الإهلاك ' + fmt(P.unbookedClose) + '. هذا هو الفرق بين مجمع الإهلاك المحسوب والمسجّل. وزّعه على الفترات حسب جدول الشهور فوق.', 'Dr depreciation expense / Cr accumulated depreciation for the difference.') + '</div>';
     const it = P.items.filter(i => (!vw || i.cls === vw) && (!qq || (i.acct + ' ' + i.desc + ' ' + i.no).toLowerCase().includes(qq))).sort((a, b) => a.date < b.date ? -1 : 1);
@@ -1780,31 +1994,32 @@
     const addRows = P.items.concat(P.future).slice().sort((a, b) => a.date < b.date ? -1 : 1), yAdd = {}; addRows.forEach(i => { const y = String(i.date).slice(0, 4); yAdd[y] = yAdd[y] || { n: 0, c: 0 }; yAdd[y].n++; yAdd[y].c += i.cost; });
     h += sec(T('إضافات الأصول في كل سنة وكيف طُبّق الإهلاك عليها', 'Additions per year'), '<div style="font-size:12px;line-height:1.8;background:#eef6ff;border:1px solid #93c5fd;border-radius:8px;padding:8px 10px;margin:4px 0">' + T('كل أصل اتشرى في سنة بيبدأ إهلاكه من شهر الشراء، فأول سنة بتاخد أشهر من الشراء لآخر السنة بس (تناسبي). الجدول بيوضح لكل إضافة: أشهر أول سنة، قسط أول سنة المفروض، والمسجّل فعلًا في دفتر نفس السنة.', 'Additions.') + '</div>' + tbl([T('السنة', 'Year'), T('عدد الإضافات', 'Count'), T('تكلفة الإضافات', 'Additions cost')], Object.keys(yAdd).sort().map(y => [y, yAdd[y].n, fmt(yAdd[y].c)])) + tbl([T('سنة الإضافة', 'Year'), T('تاريخ الشراء', 'Date'), T('الأصل', 'Asset'), T('التكلفة', 'Cost'), T('أشهر أول سنة', 'First-year months'), T('قسط أول سنة المفروض', 'First-year charge'), T('المسجّل في نفس السنة', 'Booked that year'), T('الفرق', 'Diff'), T('ماذا حدث', 'What')], addRows.map(i => { const y0 = Math.floor(mi(i.date) / 12), c = i.yr && i.yr[y0], e = c ? c.exp : 0, mo = i.monthly ? Math.round(e / i.monthly) : 0, r = c ? c.rec : null; return [y0, esc(i.date), esc(i.acct), fmt(i.cost), i.future ? '-' : mo, i.future ? '-' : fmt(e), i.future || r == null ? '-' : fmt(r) + (c.alloc ? '*' : ''), i.future || r == null ? '-' : Math.abs(e - r) < 0.01 ? '✓' : '<b>' + fmt(e - r) + '</b>', esc(i.future ? i.dueWhy : i.state !== 'dep' ? i.dueWhy : r == null ? T('لا يوجد حساب مجمع مطابق للمقارنة', 'no account') : Math.abs(e - r) < 0.01 ? T('الإهلاك سُجّل صح من شهر الشراء', 'booked correctly') : r < e ? T('المسجّل أقل من المفروض: إهلاك ناقص أو غير مسجّل', 'under-booked') : T('المسجّل أكثر من المفروض', 'over-booked'))]; })));
     // reconciliation to the balance sheet
-    const ac = {}; P.items.forEach(i => { ac[i.acct] = (ac[i.acct] || 0) + i.cost; }); Object.keys(P.fixLed).forEach(k => { ac[k] = ac[k] || 0; });
-    const ledCost = Object.keys(P.fixLed).reduce((t, k) => t + P.fixLed[k], 0), schCost = P.items.reduce((t, i) => t + i.cost, 0), nbvSch = schCost - P.T.closeAcc, nbvLed = ledCost - P.closeBooked, nbvDiff = nbvSch - nbvLed, costDiff = ledCost - schCost;
-    h += sec(T('تسوية صافي القيمة الدفترية مع الميزانية', 'Net book value vs balance sheet'), '<div style="font-size:12px;line-height:1.8;background:#eef6ff;border:1px solid #93c5fd;border-radius:8px;padding:8px 10px;margin:4px 0">' + T('الميزانية بتعرض الأصول بتكلفتها ناقص مجمع الإهلاك المسجّل في الدفتر. الجدول هنا بيحسب الإهلاك المفروض. الفرق بينهم لازم يتفسّر قبل ما تعرضه على المراجع القانوني.', 'Balance sheet shows cost less booked accumulated depreciation.') + '</div>' + tbl([T('البند', 'Item'), T('حسب الجدول (المحسوب)', 'Schedule'), T('حسب الميزانية (الدفتر)', 'Balance sheet'), T('الفرق', 'Difference')], [[T('تكلفة الأصول الثابتة في ' + P.to, 'Cost'), fmt(schCost), fmt(ledCost), '<b>' + fmt(schCost - ledCost) + '</b>'], [T('مجمع الإهلاك في ' + P.to, 'Accumulated'), fmt(P.T.closeAcc), fmt(P.closeBooked), '<b>' + fmt(P.unbookedClose) + '</b>'], ['<b>' + T('صافي القيمة الدفترية', 'NBV') + '</b>', '<b>' + fmt(nbvSch) + '</b>', '<b>' + fmt(nbvLed) + '</b>', '<b style="color:' + (Math.abs(nbvDiff) < 0.01 ? '#0b6e4f' : '#c2185b') + '">' + fmt(nbvDiff) + '</b>']]) + '<div style="font-size:13px;border-radius:8px;padding:8px 10px;margin:6px 0;background:' + (Math.abs(nbvDiff) < 0.01 ? '#ecfdf5' : '#fff3e0') + ';border:1px solid ' + (Math.abs(nbvDiff) < 0.01 ? '#6ee7b7' : '#ff9800') + '">' + (Math.abs(nbvDiff) < 0.01 ? T('الصافي في الجدول يساوي الصافي في الميزانية.', 'NBV agrees with the balance sheet.') : '<b>' + T('تنبيه: الصافي في الجدول يختلف عن الميزانية بمقدار ' + fmt(nbvDiff) + '. ', 'Difference: ') + '</b>' + T('السبب: ' + (Math.abs(P.unbookedClose) >= 0.01 ? 'إهلاك محسوب ' + fmt(P.unbookedClose) + ' لم يُسجَّل بعد في الدفتر (يحتاج قيد إهلاك بعد موافقتك)' : '') + (Math.abs(costDiff) >= 0.01 ? (Math.abs(P.unbookedClose) >= 0.01 ? '، و' : '') + 'فرق في تكلفة الأصول ' + fmt(costDiff) + ' (استبعاد أو بيع أصل أو قيد دائن على حساب الأصل)' : '') + '. لا تعرض الميزانية على المراجع قبل تسجيل القيد أو شرح الفرق.', 'Explain before showing the auditor.')) + '</div>' + tbl([T('حساب الأصل', 'Asset account'), T('تكلفته في الجدول', 'Schedule'), T('رصيده في الدفتر', 'Ledger'), T('الفرق', 'Diff')], Object.keys(ac).sort().map(k => [esc(k), fmt(ac[k]), fmt(P.fixLed[k] || 0), Math.abs(ac[k] - (P.fixLed[k] || 0)) < 0.01 ? '-' : '<b style="color:#c2185b">' + fmt(ac[k] - (P.fixLed[k] || 0)) + '</b>'])) + (P.accG.length ? tbl([T('حساب مجمع الإهلاك', 'Accumulated account'), T('رصيد أول الفترة', 'Opening'), T('إضافات الفترة', 'Period'), T('رصيد آخر الفترة', 'Closing'), T('المحسوب لأصوله', 'Computed'), T('الفرق', 'Diff')], P.accG.map(g => { const comp = g.items.reduce((t, i) => t + i.closeAcc, 0); return [esc(g.name), fmt(g.open), fmt(g.per), fmt(g.open + g.per), fmt(comp), Math.abs(comp - g.open - g.per) < 0.01 ? '-' : '<b>' + fmt(comp - g.open - g.per) + '</b>']; })) : '<p style="font-size:12px">' + T('لا يوجد حساب مجمع إهلاك في الدفتر.', 'No accumulated depreciation account.') + '</p>'));
+    const ac = {}; P.items.forEach(i => { ac[i.acct] = (ac[i.acct] || 0) + i.remainCost; }); Object.keys(P.fixLed).forEach(k => { ac[k] = ac[k] || 0; });
+    const ledCost = Object.keys(P.fixLed).reduce((t, k) => t + P.fixLed[k], 0), schCost = P.items.reduce((t, i) => t + i.remainCost, 0), nbvSch = schCost - P.T.closeAcc, nbvLed = ledCost - P.closeBooked, nbvDiff = nbvSch - nbvLed, costDiff = ledCost - schCost;
+    h += sec(T('تسوية صافي القيمة الدفترية مع الميزانية', 'Net book value vs balance sheet'), '<div style="font-size:12px;line-height:1.8;background:#eef6ff;border:1px solid #93c5fd;border-radius:8px;padding:8px 10px;margin:4px 0">' + T('الميزانية بتعرض الأصول بتكلفتها ناقص مجمع الإهلاك المسجّل في الدفتر. الجدول هنا بيحسب الإهلاك المفروض. الفرق بينهم لازم يتفسّر قبل ما تعرضه على المراجع القانوني.', 'Balance sheet shows cost less booked accumulated depreciation.') + '</div>' + tbl([T('البند', 'Item'), T('حسب الجدول (المحسوب)', 'Schedule'), T('حسب الميزانية (الدفتر)', 'Balance sheet'), T('الفرق', 'Difference')], [[T('تكلفة الأصول الثابتة في ' + P.to, 'Cost'), fmt(schCost), fmt(ledCost), '<b>' + fmt(schCost - ledCost) + '</b>'], [T('مجمع الإهلاك في ' + P.to, 'Accumulated'), fmt(P.T.closeAcc), fmt(P.closeBooked), '<b>' + fmt(P.unbookedClose) + '</b>'], ['<b>' + T('صافي القيمة الدفترية', 'NBV') + '</b>', '<b>' + fmt(nbvSch) + '</b>', '<b>' + fmt(nbvLed) + '</b>', '<b style="color:' + (Math.abs(nbvDiff) < 0.01 ? '#0b6e4f' : '#c2185b') + '">' + fmt(nbvDiff) + '</b>']]) + '<div style="font-size:13px;border-radius:8px;padding:8px 10px;margin:6px 0;background:' + (Math.abs(nbvDiff) < 0.01 ? '#ecfdf5' : '#fff3e0') + ';border:1px solid ' + (Math.abs(nbvDiff) < 0.01 ? '#6ee7b7' : '#ff9800') + '">' + (Math.abs(nbvDiff) < 0.01 ? T('الصافي في الجدول يساوي الصافي في الميزانية.', 'NBV agrees with the balance sheet.') : '<b>' + T('تنبيه: الصافي في الجدول يختلف عن الميزانية بمقدار ' + fmt(nbvDiff) + '. ', 'Difference: ') + '</b>' + T('السبب: ' + (Math.abs(P.unbookedClose) >= 0.01 ? 'إهلاك محسوب ' + fmt(P.unbookedClose) + ' لم يُسجَّل بعد في الدفتر (يحتاج قيد إهلاك بعد موافقتك)' : '') + (Math.abs(costDiff) >= 0.01 ? (Math.abs(P.unbookedClose) >= 0.01 ? '، و' : '') + 'فرق في تكلفة الأصول ' + fmt(costDiff) + ' (استبعاد أو بيع أصل أو قيد دائن على حساب الأصل)' : '') + '. لا تعرض الميزانية على المراجع قبل تسجيل القيد أو شرح الفرق.', 'Explain before showing the auditor.')) + '</div>' + tbl([T('حساب الأصل', 'Asset account'), T('تكلفته في الجدول', 'Schedule'), T('رصيده في الدفتر', 'Ledger'), T('الفرق', 'Diff')], Object.keys(ac).sort().map(k => [esc(k), fmt(ac[k]), fmt(P.fixLed[k] || 0), Math.abs(ac[k] - (P.fixLed[k] || 0)) < 0.01 ? '-' : '<b style="color:#c2185b">' + fmt(ac[k] - (P.fixLed[k] || 0)) + '</b>'])) + (P.accG.length ? tbl([T('حساب مجمع الإهلاك', 'Accumulated account'), T('رصيد أول الفترة', 'Opening'), T('إهلاك الفترة المسجل', 'Period charge booked'), T('مجمع مستبعد مشطوب', 'Disposed removed'), T('رصيد آخر الفترة', 'Closing'), T('المحسوب لأصوله المتبقية', 'Computed'), T('الفرق', 'Diff')], P.accG.map(g => { const comp = g.items.reduce((t, i) => t + i.closeAcc, 0); return [esc(g.name), fmt(g.open), fmt(g.per), fmt(-(g.disp || 0)), fmt(g.close), fmt(comp), Math.abs(comp - g.close) < 0.01 ? '-' : '<b>' + fmt(comp - g.close) + '</b>']; })) : '<p style="font-size:12px">' + T('لا يوجد حساب مجمع إهلاك في الدفتر.', 'No accumulated depreciation account.') + '</p>'));
     h += '<div style="font-size:12px;line-height:1.9;background:#f1f5f9;border-radius:8px;padding:10px;margin-top:8px"><b>' + T('إيضاحات بالكلام العادي:', 'Notes in plain words:') + '</b><ol style="margin:4px 0">' +
       '<li>' + T('طريقة الإهلاك: القسط الثابت. تكلفة كل أصل ÷ (عمره بالسنوات × 12) = قسط الشهر. يبدأ الإهلاك من شهر الشراء ويتوقف عند وصول المجمع إلى التكلفة، فلا يُهلك أصل مهلك بالكامل مرة ثانية. القيمة المتبقية صفر.', 'Straight line, from the month of purchase, stops at full cost, no residual value.') + '</li>' +
       '<li>' + T('الأعمار: ' + P.cls.map(c => c.cls + ' ' + (c.life ? c.life + ' سنة' : 'لا يُهلك')).join('، ') + '. هذه أعمار افتراضية حسب نوع الأصل ويمكن تغييرها.', 'Default lives by class, editable.') + '</li>' +
       (P.small ? '<li>' + T(P.small + ' بند قيمته أقل من حد الرسملة (' + fmt(DPS.cap) + ') أو استبعدته أنت، فلم يُهلك وقد يكون مكانه المصروف (مثل الطابعات الرخيصة). راجعه في جدول التفصيل واضغط "أهلكه" لو تراه أصلًا.', 'Small items are not depreciated.') + '</li>' : '') +
       (P.full ? '<li>' + T(P.full + ' أصل مهلك بالكامل: لا إهلاك عليه في الفترة.', 'Fully depreciated assets carry no charge.') + '</li>' : '') +
-      (P.dispT || P.dispPrev ? '<li>' + T('يوجد استبعاد أصول في الدفتر (' + fmt(P.dispT + P.dispPrev) + ') لم يُربط بأصل محدد، فراجع أن التكلفة وإهلاك الأصول المستبعدة مضبوطان يدويًا.', 'Disposals found, not matched to specific assets.') + '</li>' : '') +
+      ((P.dispEvents || []).filter(ev => ev.date >= P.from).map(ev => '<li>' + T('استبعاد بتاريخ ' + ev.date + ' قيد ' + (ev.no || '-') + ' من حساب ' + esc(ev.key) + ': تكلفة مستبعدة ' + fmt(ev.matched) + (ev.unmatched > 0.004 ? ' وفيه ' + fmt(ev.unmatched) + ' غير مربوطة بأصل مسجل' : '') + '، مجمعها المحسوب لحد الاستبعاد ' + fmt(ev.dispAccCalc || 0) + ' والمشطوب في الدفتر ' + fmt(ev.accRemoved) + '، متحصلات ' + fmt(ev.proceeds) + '، صافي قيمتها الدفترية ' + fmt(ev.nbvDisp || 0) + '، فالربح/الخسارة المحسوبة ' + fmt(ev.gainCalc || 0) + ' (الموجب ربح والسالب خسارة) والمسجلة ' + fmt(ev.gainBooked) + '. التكلفة والمجمع اتشالوا من الجدول ومفيش إهلاك مطلوب بعد الاستبعاد.', 'Disposal in period; cost and accumulated removed, no depreciation after disposal.') + '</li>').join('')) +
+      (P.openDup > 0.005 ? '<li>' + T('فيه قيد رصيد افتتاحي لمجمع الإهلاك بمبلغ ' + fmt(P.openDup) + ' بيعيد إثبات رصيد مسجل أصلًا بحركة قبل الفترة، فاتحسب مرة واحدة بس كرصيد افتتاحي وماتكررش مع إهلاك الفترة.', 'Opening accumulated entry counted once.') + '</li>' : '') +
       '<li>' + T('"غير مسجّل بعد" هو الفرق بين الإهلاك المحسوب هنا وما سُجّل فعلًا في الدفتر. لا شيء يُسجَّل في الدفتر من هذه الأداة.', 'Not booked yet = computed minus what the ledger shows. Nothing is posted.') + '</li></ol></div></div>';
     return h;
   }
   function dpAoa(D) {
     if (!DEPRECIATION_REVIEW_ENABLED || scopeIssue(D)) return null;
     const P = dpData(D); if (!P || !P.hasAssets) return [['جدول الإهلاك'], ['لا توجد أصول ثابتة في الدفتر المحمّل'], [], ['إعداد: أحمد المغازي ومحمد اللواتي'], ...(CO() ? [['الشركة: ' + CO()]] : [])];
-    const a = [['إيضاح: جدول الإهلاك'], ['من', P.from, 'إلى', P.to], [], ['الفئة', 'العمر', 'تكلفة أول الفترة', 'إضافات', 'تكلفة آخر الفترة', 'مجمع أول الفترة', 'إهلاك الفترة', 'مجمع آخر الفترة', 'صافي القيمة الدفترية']];
-    P.cls.forEach(c => a.push([c.cls, c.life, c.openCost, c.add, c.openCost + c.add, c.openAcc, c.charge, c.closeAcc, c.openCost + c.add - c.closeAcc]));
-    const t = P.T; a.push(['الإجمالي', '', t.openCost, t.add, t.openCost + t.add, t.openAcc, t.charge, t.closeAcc, t.openCost + t.add - t.closeAcc], [], ['البند', 'المحسوب', 'المسجّل', 'غير مسجّل بعد'], ['مجمع أول الفترة', t.openAcc, P.bookedOpen, P.openGap], ['إهلاك الفترة', t.charge, P.bookedPer, P.perGap], ['مجمع آخر الفترة', t.closeAcc, P.closeBooked, P.unbookedClose], [], ['الشهر', 'المحسوب', 'المسجّل', 'غير مسجّل']);
+    const a = [['إيضاح: جدول الإهلاك'], ['من', P.from, 'إلى', P.to], [], ['الفئة', 'العمر', 'تكلفة أول الفترة', 'إضافات', 'استبعادات', 'تكلفة آخر الفترة', 'مجمع أول الفترة', 'إهلاك الفترة', 'مجمع أصول مستبعدة', 'مجمع آخر الفترة', 'صافي القيمة الدفترية']];
+    P.cls.forEach(c => a.push([c.cls, c.life, c.openCost, c.add, c.disp, c.closeCost, c.openAcc, c.charge, -c.dispAcc, c.closeAcc, c.closeCost - c.closeAcc]));
+    const t = P.T; a.push(['الإجمالي', '', t.openCost, t.add, t.disp, t.closeCost, t.openAcc, t.charge, -t.dispAcc, t.closeAcc, t.closeCost - t.closeAcc], [], ['البند', 'المحسوب', 'المسجّل', 'غير مسجّل بعد'], ['مجمع أول الفترة', t.openAcc, P.bookedOpen, P.openGap], ['إهلاك الفترة', t.charge, P.bookedPer, P.perGap], ['مجمع أصول مستبعدة (مشطوب)', -t.dispAcc, -P.bookedDisp, P.bookedDisp - t.dispAcc], ['مجمع آخر الفترة', t.closeAcc, P.closeBooked, P.unbookedClose], [], ['الشهر', 'المحسوب', 'المسجّل', 'غير مسجّل']);
     P.monthly.forEach(m => a.push([m.m, m.calc, m.bk, m.diff])); a.push([], ['تاريخ الشراء', 'القيد', 'الأصل', 'الفئة', 'التكلفة', 'العمر', 'إهلاك الفترة', 'المجمع', 'الصافي', 'الحالة']);
     a[a.length - 1] = ['تاريخ الشراء', 'تاريخ الجاهزية للاستخدام', 'تقدير؟', 'القيد', 'الأصل', 'الفئة', 'التكلفة', 'العمر', 'يُهلك هذه الفترة؟', 'السبب', 'أشهر الفترة', 'القسط السنوي', 'القسط الشهري', 'المحسوب', 'المسجّل', 'الفرق', 'المجمع', 'الصافي'];
     P.items.forEach(i => a.push([i.date, i.start, i.proxy ? 'تقديري: تاريخ الجاهزية = تاريخ الشراء' : 'مُدخل يدويًا', String(i.no), i.acct + (i.desc ? ' / ' + String(i.desc).slice(0, 50) : ''), i.cls || '', i.cost, i.life, i.due === 'yes' ? 'نعم' : 'لا', i.dueWhy, i.mPer, i.annual, i.monthly, i.charge, i.recPer == null ? '' : i.recPer, i.recDiff == null ? '' : i.recDiff, i.closeAcc, i.nbv]));
     if (P.items.some(i => i.proxy && i.state === 'dep')) a.push([], ['ملاحظة: تاريخ الجاهزية للاستخدام تقديري (= تاريخ الشراء) للأصول المعلّمة "تقدير"، ويُفضّل إدخال تاريخ التركيب/التشغيل الفعلي (IAS 16 فقرة 55).']);
     if (P.future.length) { a.push([], ['أصول تبدأ بعد نهاية الفترة'], ['تاريخ الشراء', 'الأصل', 'التكلفة', 'العمر', 'القسط الشهري', 'القسط السنوي', 'السبب']); P.future.forEach(i => a.push([i.date, i.acct, i.cost, i.life, i.monthly, i.annual, i.dueWhy])); }
     a.push([], ['سجل الإهلاك بالسنين (محسوب / مسجّل / فرق)'], ['الأصل', 'حساب المجمع'].concat(P.years.map(String))); P.items.forEach(i => a.push([i.acct, i.grp || ''].concat(P.years.map(y => { const c = i.yr[y]; return fmt(c.exp) + ' / ' + (c.rec == null ? '؟' : fmt(c.rec)) + ' / ' + (c.rec == null ? '' : fmt(c.exp - c.rec)); }))));
-    { const sc = P.items.reduce((t, i) => t + i.cost, 0), lc = Object.keys(P.fixLed).reduce((t, k) => t + P.fixLed[k], 0); a.push([], ['تسوية صافي القيمة الدفترية مع الميزانية'], ['البند', 'الجدول', 'الميزانية', 'الفرق'], ['التكلفة', sc, lc, sc - lc], ['مجمع الإهلاك', P.T.closeAcc, P.closeBooked, P.unbookedClose], ['صافي القيمة الدفترية', sc - P.T.closeAcc, lc - P.closeBooked, (sc - P.T.closeAcc) - (lc - P.closeBooked)]); }
+    { const sc = P.items.reduce((t, i) => t + i.remainCost, 0), lc = Object.keys(P.fixLed).reduce((t, k) => t + P.fixLed[k], 0); a.push([], ['تسوية صافي القيمة الدفترية مع الميزانية'], ['البند', 'الجدول', 'الميزانية', 'الفرق'], ['التكلفة', sc, lc, sc - lc], ['مجمع الإهلاك', P.T.closeAcc, P.closeBooked, P.unbookedClose], ['صافي القيمة الدفترية', sc - P.T.closeAcc, lc - P.closeBooked, (sc - P.T.closeAcc) - (lc - P.closeBooked)]); }
     a.push([], ['إعداد: أحمد المغازي ومحمد اللواتي']); if (CO()) a.push(['الشركة: ' + CO()]); return a;
   }
   const dpSchedule = D => { try { return dpHtml(D, false); } catch (e) { return ''; } };
@@ -1841,7 +2056,7 @@
     const byEk = {}; A.forEach(l => { if (l.ek) { (byEk[l.ek] = byEk[l.ek] || []).push(l.es, l.ds); } });
     const mm = m => mi(m + '-01'), as = items.map((i, ix) => { const nm = String(i.acct).replace(/^\S+\s-\s/, ''), code = String(i.acct).split(' - ')[0]; const tok = nrmA(nm).replace(GEN, ' ').split(' ').filter(t => t.length >= 4);
       const SUPR = /شركة|مؤسسة|مصنع|محلات|مكتب|co\.|ltd|llc/i, sib = [i.desc, ...(byEk[i.ek] || [])].map(x => String(x || '').trim()).filter((x, k, ar) => x && !/^[\d\s\-\/.#]+$/.test(x) && ar.indexOf(x) === k), good = sib.find(x => !SUPR.test(x)), man = ((DPS.names || {})[i.key] || '').trim(), pick = man || good || sib[0] || '', sup = !man && !good && !!sib[0];
-      return { id: ix, key: i.key, grp: i.grp || '', cls: i.cls, closeAcc: i.closeAcc, openAcc: i.openAcc, charge: i.charge, inOpen: i.inOpen, manual: !!man, supplier: SUPR.test(sib.find(x => SUPR.test(x)) || '') ? (sib.find(x => SUPR.test(x)) || '').slice(0, 60) : '', name: nm + ' / ' + (pick ? pick.slice(0, 70) + (sup ? ' (بيان القيد)' : '') : 'قيد ' + i.no + ' بتاريخ ' + i.date), acctName: nm, code, date: i.date, start: i.start, buyNo: String(i.no), buyDesc: String(i.desc || '').trim().slice(0, 90), cost: i.cost, life: i.life, monthly: r2(i.monthly), sm: mi(i.start), em: i.endm, dn: nrmA(pick || i.desc), tok, dgrp: depGroup(nm + ' ' + pick + ' ' + (i.cls || '')), rows: {}, ents: {} }; });
+      return { id: ix, key: i.key, grp: i.grp || '', cls: i.cls, closeAcc: i.closeAcc, openAcc: i.openAcc, charge: i.charge, inOpen: i.inOpen, remainCost: i.remainCost, dispCost: i.dispCostPer, dispDate: i.dispDate, disposedFull: i.disposedFull, expM: Object.fromEntries(months.map(m => [m, r2(i.expMonth(mi(m + '-01')))])), manual: !!man, supplier: SUPR.test(sib.find(x => SUPR.test(x)) || '') ? (sib.find(x => SUPR.test(x)) || '').slice(0, 60) : '', name: nm + ' / ' + (pick ? pick.slice(0, 70) + (sup ? ' (بيان القيد)' : '') : 'قيد ' + i.no + ' بتاريخ ' + i.date), acctName: nm, code, date: i.date, start: i.start, buyNo: String(i.no), buyDesc: String(i.desc || '').trim().slice(0, 90), cost: i.cost, life: i.life, monthly: r2(i.monthly), sm: mi(i.start), em: i.endm, dn: nrmA(pick || i.desc), tok, dgrp: depGroup(nm + ' ' + pick + ' ' + (i.cls || '')), rows: {}, ents: {} }; });
     const itemOf = l => nrmA(String(l.acct || '')).replace(GEN, ' ').replace(/\s+/g, ' ').trim(), itokOf = l => itemOf(l).split(' ').filter(t => t.length >= 3);
     { const g = {}; A.filter(l => inP(l) && isDepE(l)).forEach(l => { (g[l.code] = g[l.code] || []).push(l); });
       Object.keys(g).forEach(code => { const L = g[code], l0 = L[0], it = itokOf(l0); if (!it.length) return;
@@ -1849,7 +2064,7 @@
         const am = L.map(l => Math.abs(net(l))).filter(v => v > 0.005).sort((x, y) => x - y); if (!am.length) return; const med = r2(am[Math.floor(am.length / 2)]); if (am.filter(v => Math.abs(v - med) < 0.015).length < Math.max(2, Math.ceil(am.length * 0.6))) return; const ds = L.map(l => l.date).sort(), key = 'inf:' + code, life = (DPS.alife && DPS.alife[key] != null && DPS.alife[key] !== '') ? +DPS.alife[key] : 5, av = (DPS.avail && /^\d{4}-\d{2}/.test(DPS.avail[key] || '')) ? DPS.avail[key] : ds[0], sm = mi(av.slice(0, 7) + '-01'), nmI = String(l0.acct).replace(/^\s*[^\-]*\s-\s/, '').replace(/^مصروف\s+(اهلاك|إهلاك)\s*-?\s*/, '').trim() || String(l0.acct);
         as.push({ id: as.length, key, grp: '', cls: '', closeAcc: 0, openAcc: 0, charge: 0, inOpen: false, manual: false, inf: true, supplier: '', name: nmI + ' (من قيود الإهلاك)', acctName: nmI, code, date: ds[0], start: av.slice(0, 7) + '-01', buyNo: String(L[0].no || ''), buyDesc: '', cost: r2(med * life * 12), life, monthly: med, sm, em: sm + life * 12 - 1, dn: nrmA(nmI), tok: it, dgrp: depGroup(nmI), rows: {}, ents: {} }); }); }
     const expBy = {}, recBy = {}, unal = {}, lines = A.filter(l => inP(l) && isDepE(l)), depAcc = {};
-    months.forEach(m => { const k = mm(m); as.forEach(a => { a.rows[m] = { exp: k >= a.sm && k <= a.em ? a.monthly : 0, rec: 0 }; a.ents[m] = []; }); expBy[m] = r2(as.reduce((t, a) => t + a.rows[m].exp, 0)); recBy[m] = 0; });
+    months.forEach(m => { const k = mm(m); as.forEach(a => { a.rows[m] = { exp: a.expM ? (a.expM[m] || 0) : (k >= a.sm && k <= a.em ? a.monthly : 0), rec: 0 }; a.ents[m] = []; }); expBy[m] = r2(as.reduce((t, a) => t + a.rows[m].exp, 0)); recBy[m] = 0; });
     lines.forEach(l => { const m = l.date.slice(0, 7); if (!(m in expBy)) return; const amt = net(l), txt = nrmA((l.ds || '') + ' ' + l.acct), no = String(l.no || 'سطر ' + l.row); recBy[m] += amt; depAcc[l.code + ' - ' + l.acct] = (depAcc[l.code + ' - ' + l.acct] || 0) + 1;
       const dg = depGroup(l.acct + ' ' + (l.ds || '')), gmap = { equipment: ['equipment', 'phone', 'computer', 'printer'], computer: ['computer', 'printer'] }, pool = dg ? as.filter(a => (gmap[dg] || [dg]).indexOf(a.dgrp) >= 0) : as;
       let c = pool.filter(a => a.dn.length >= 3 && txt.indexOf(a.dn) >= 0), kind = 'direct', w = null;
@@ -1867,8 +2082,8 @@
     });
     const keep = new Set(as.filter(a => a.hasExp).map(a => a.key)), toL = P.to || '9999-12-31', nmOf = i => String(i.acct).replace(/^\S+\s-\s/, '') + ' / ' + (String(i.desc || '').trim().slice(0, 70) || ('قيد ' + i.no + ' بتاريخ ' + i.date));
     const nd = P.items.concat(P.future).filter(i => !keep.has(i.key)).map(i => ({ name: nmOf(i), date: i.date, no: String(i.no), cost: i.cost, why: i.dueWhy || i.why || '' }));
-    const ledAcc = {}; A.filter(l => isAcc(l) && l.date <= toL).forEach(l => { ledAcc[l.acct] = (ledAcc[l.acct] || 0) + (l.cr || 0) - (l.dr || 0); });
-    const grpC = {}; P.items.forEach(i => { const g = i.grp || ''; const o = grpC[g] = grpC[g] || { cost: 0, calc: 0, n: 0 }; o.cost += i.cost; o.calc += i.closeAcc; o.n++; });
+    const ledAcc = {}; { const ab = accBalances(A, P.from, toL); Object.keys(ab).forEach(k => ledAcc[ab[k].name] = ab[k].close); } // opening counted once, disposal removals subtracted
+    const grpC = {}; P.items.forEach(i => { const g = i.grp || ''; const o = grpC[g] = grpC[g] || { cost: 0, calc: 0, n: 0 }; o.cost += i.remainCost; o.calc += i.closeAcc; o.n++; });
     const mv = A.filter(l => isFix(l) && l.date <= toL).sort((x, y) => x.date < y.date ? -1 : 1).map(l => ({ d: l.date, no: String(l.no || 'سطر ' + l.row), code: l.code, ds: l.ds || '', es: l.es || '', dr: l.dr || 0, cr: l.cr || 0 }));
     return { as: as.filter(a => a.hasExp), expBy, recBy, unal, topAcc, months, nd, ledAcc, grpC, mv, cls: P.cls, T: P.T, closeBooked: P.closeBooked, unbookedClose: P.unbookedClose, to: toL };
   }
@@ -1910,7 +2125,7 @@
     const fixT = r2(Object.keys(fix).reduce((t, k) => t + Math.max(0, fix[k]), 0));
     const m0 = ((F.from || D.from || '')).slice(0, 7), m1 = ((F.to || D.to || '')).slice(0, 7), dm = {}, am = {};
     A.filter(l => inP(l) && isDepE(l)).forEach(l => { const m = l.date.slice(0, 7); dm[m] = (dm[m] || 0) + net(l); });
-    A.filter(l => inP(l) && isAcc(l)).forEach(l => { const m = l.date.slice(0, 7); am[m] = (am[m] || 0) + (l.cr || 0) - (l.dr || 0); });
+    A.filter(l => inP(l) && isAcc(l) && !isOpenTxt(l)).forEach(l => { const m = l.date.slice(0, 7); am[m] = (am[m] || 0) + (l.cr || 0) - (l.dr || 0); }); // opening restatement is not period movement
     const months = []; if (m0 && m1) for (let m = m0, i = 0; m <= m1 && i < 120; m = mAdd(m, 1), i++) months.push(m);
     const DC = depCalc(D);
     const AS = fuAssets(D, months, A, inP, net);
@@ -1988,7 +2203,7 @@
   }
   function schedRows(a, AS) {
     const r2 = v => Math.round(v * 100) / 100, toM = mi(String(AS.to || '').slice(0, 7) + '-01'), last = Math.min(a.em, toM), out = []; let acc = 0;
-    for (let ix = a.sm; ix <= last; ix++) { const y = String(Math.floor(ix / 12)), mm = y + '-' + String(ix % 12 + 1).padStart(2, '0'), q = a.rows[mm], dep = ix === a.em ? r2(a.cost - acc) : a.monthly; acc = r2(acc + dep); out.push({ y, m: mm, dep, acc, nbv: r2(a.cost - acc), rec: q ? q.rec : 0 }); }
+    for (let ix = a.sm; ix <= last; ix++) { const y = String(Math.floor(ix / 12)), mm = y + '-' + String(ix % 12 + 1).padStart(2, '0'), q = a.rows[mm], dep = ix === a.em ? r2(a.cost - acc) : a.monthly; acc = r2(acc + dep); out.push({ y, m: mm, dep, acc, nbv: a.disposedFull && ix >= last ? 0 : r2(a.cost - acc), rec: q ? q.rec : 0 }); }
     return out;
   }
   function fullDep(D) {
@@ -2024,7 +2239,7 @@
     const accN = Object.keys(AS.ledAcc || {})[0] || 'مجمع الإهلاك', expN = (ent1 && ent1.acct) || AS.topAcc || 'مصروف الإهلاك';
     const yrs = {}; let acc = 0;
     for (let ix = a.sm; ix <= last; ix++) { const y = String(Math.floor(ix / 12)), mm = y + '-' + String(ix % 12 + 1).padStart(2, '0'), q = a.rows[mm], dep = ix === a.em ? r2(a.cost - acc) : a.monthly, rec = q ? q.rec : 0;
-      acc = r2(acc + dep); (yrs[y] = yrs[y] || []).push({ m: mm, dep, acc, nbv: r2(a.cost - acc), rec, miss: r2(Math.max(0, dep - rec)) }); }
+      acc = r2(acc + dep); (yrs[y] = yrs[y] || []).push({ m: mm, dep, acc, nbv: a.disposedFull && ix >= last ? 0 : r2(a.cost - acc), rec, miss: r2(Math.max(0, dep - rec)) }); }
     const head = '<div style="font-size:13px;margin:8px 0 2px;line-height:1.9"><b>' + T('جدول الإهلاك الشهري', 'Monthly schedule') + '</b> | ' + T('الطريقة: القسط الثابت', 'Method: straight-line') + ' | ' + T('عمر الأصل: ', 'Life: ') + '<b>' + a.life + T(' سنة', ' years') + '</b> | ' + T('المصدر: قيد يومية', 'Source: journal entry') + ' | ' + T('التكلفة ', 'Cost ') + fmt(a.cost) + '</div>';
     return head + Object.keys(yrs).sort().map(y => { const rs = yrs[y], tD = r2(rs.reduce((t, x) => t + x.dep, 0)), tR = r2(rs.reduce((t, x) => t + x.rec, 0)), tM = r2(Math.max(0, tD - tR)), lastR = rs[rs.length - 1];
       const body = rs.map(x => [mLab(x.m), fmt(x.dep), fmt(x.acc), fmt(x.nbv), fmt(x.rec), x.miss > 0.5 && tM > 0.5 ? '<b style="color:#c2185b">' + T('غير مسجّل ', 'Not recorded ') + fmt(x.miss) + '</b>' : '<b style="color:#0b6e4f">' + T('مسجّل', 'Recorded') + '</b>']);
@@ -2033,7 +2248,7 @@
         + (tM > 0.5 ? '<div style="font-size:12.5px;background:#fff7ed;border:1px solid #fdba74;border-radius:6px;padding:6px 8px;margin:4px 0;line-height:1.9"><b>' + T('قيد مقترح لإقفال سنة ' + y + ' (للمراجعة فقط، مفيش ترحيل): ', 'Suggested closing entry ' + y + ': ') + '</b><br>' + T('من ح/ ', 'Dr ') + esc(expN) + ' ' + fmt(tM) + '<br>' + T('إلى ح/ ', 'Cr ') + esc(accN) + ' ' + fmt(tM) + '<br>' + T('الأشهر: ', 'Months: ') + rs.filter(x => x.miss > 0.5 && x.rec <= 0.005).map(x => MN[+x.m.slice(5, 7) - 1]).join('، ') + '</div>' : '') + '</details>'; }).join('');
   }
   function sugHtml(a, AS, r) {
-    const r2 = v => Math.round(v * 100) / 100, toM = mi(String(AS.to || '').slice(0, 7) + '-01'), el = Math.max(0, toM - a.sm + 1), ent1 = [].concat(...AS.months.map(m => a.ents[m]))[0];
+    const r2 = v => Math.round(v * 100) / 100, toM = Math.min(mi(String(AS.to || '').slice(0, 7) + '-01'), a.em), el = Math.max(0, toM - a.sm + 1), ent1 = [].concat(...AS.months.map(m => a.ents[m]))[0];
     const accN = Object.keys(AS.ledAcc || {})[0] || 'مجمع الإهلاك', expN = (ent1 && ent1.acct) || AS.topAcc || 'مصروف الإهلاك';
     const col = L => { const mo = a.cost / (L * 12), acc = r2(Math.min(el, L * 12) * mo), need = r2(Math.max(0, acc - r)), nbv = r2(a.cost - Math.max(acc, r)); return { L, mo: r2(mo), acc, need, nbv }; };
     const c3 = col(3), c5 = col(5), cur = a.life, hl = L => cur === L ? 'background:#fef9c3' : '';

@@ -3,7 +3,10 @@
   const C = window.Core;
   const $ = id => document.getElementById(id);
   const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const fmt = n => (n === null || n === undefined || n === '') ? '' : (Math.abs(Number(n)) < 0.005 ? 0 : Number(n)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // Number formatting cached: toLocaleString per cell was the single biggest
+  // cost of building a large table (1500 rows x 8 cols measured ~190ms).
+  const _fmtC = new Map();
+  const fmt = n => { if (n === null || n === undefined || n === '') return ''; const v = Math.abs(Number(n)) < 0.005 ? 0 : Number(n); let s = _fmtC.get(v); if (s === undefined) { if (_fmtC.size > 20000) _fmtC.clear(); s = v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); _fmtC.set(v, s); } return s; };
   const S = { tab: 'home', ds: [], cur: 0, undo: [], recon: null, rsub: 'matched', cmp: null, f: {} };
   const TABS = [['files', '١. الملفات وتجهيز البيانات'], ['recon', '٢. مطابقة الحسابات'], ['cmp', '٣. فروقات التقارير'], ['sup', '٤. الموردين ومراكز التكلفة'], ['dash', '٥. لوحة وتحليل مالي'], ['api', '٦. الربط (API / Power BI / Odoo / دفترة)'], ['bi', '٧. Power BI']];
 
@@ -11,16 +14,94 @@
   function sel(id, opts, val, extra) { return '<select id="' + id + '" ' + (extra || '') + '>' + opts.map(o => { const v = Array.isArray(o) ? o[0] : o, t = Array.isArray(o) ? o[1] : o; return '<option value="' + esc(v) + '"' + (String(v) === String(val) ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>'; }
   const dsOpts = () => S.ds.map((d, i) => [i, d.name]);
   const colOpts = (d, none) => (none ? [['', '— بدون —']] : []).concat(d ? d.headers.map((h, j) => [j, h]) : []);
+  // Large tables render ONE page (max 250 rows in the DOM) with a pager:
+  // every row stays reachable (prev/next/show-all, table search and Excel/PDF
+  // export operate on the full set via __RH_TBL), totals are always over ALL
+  // rows, and printing expands to all rows. Nothing is silently cut: the
+  // pager states page, row range and total count. Small tables are unchanged.
   function tbl(headers, rows, o) {
-    o = o || {}; const lim = o.limit || 200, numCols = o.num || [], rawCols = o.raw || [];
-    let h = '<div class="tbl"><table><thead><tr>' + headers.map(x => '<th>' + esc(x) + '</th>').join('') + '</tr></thead><tbody>';
-    rows.slice(0, lim).forEach(r => { h += '<tr' + (o.rowCls ? ' class="' + o.rowCls(r) + '"' : '') + '>' + r.map((v, j) => { const isN = typeof v === 'number' || numCols.includes(j); return '<td class="' + (isN ? 'n ' : '') + (typeof v === 'number' ? (v < 0 ? 'neg' : '') : '') + '"">' + ((rawCols.includes(j) && typeof v === 'string') ? v : esc(typeof v === 'number' ? (Number.isInteger(v) && /رقم|عدد|كود|^\s*#|\bno\b|number|count|\bid\b|سطر الملف/i.test(String(headers[j] || '')) ? String(v) : fmt(v)) : v)) + '</td>'; }).join('') + '</tr>'; });
-    if (o.totals) { h += '<tfoot><tr class="tot" style="font-weight:700;background:#e8edf8"><td colspan="' + Math.max(headers.length - o.totals.length, 1) + '">الإجمالي (' + rows.length + ' صف' + (rows.length > lim ? '، كل الصفوف مش المعروضة بس' : '') + ')</td>' + o.totals.map(v => '<td class="n' + (typeof v === 'number' && v < 0 ? ' neg' : '') + '">' + esc(typeof v === 'number' ? fmt(v) : v) + '</td>').join('') + '</tr></tfoot>'; }
-    h += '</tbody></table></div>';
-    if (rows.length > lim) h += '<div class="hint">يعرض أول ' + lim + ' صف من ' + rows.length + '. التحميل يحتوي كل الصفوف.</div>';
+    o = o || {}; const lim = o.limit || 200;
+    const ctx = { num: new Set(o.num || []), raw: new Set(o.raw || []), rowCls: o.rowCls,
+      intCol: headers.map(x => /رقم|عدد|كود|^\s*#|\bno\b|number|count|\bid\b|سطر الملف/i.test(String(x || ''))) };
+    const pageSize = o.noPage ? rows.length : Math.min(lim, 250);
+    const paged = rows.length > pageSize;
+    let id = '';
+    if (paged) {
+      tbl.reg = tbl.reg || new Map(); tbl.seq = (tbl.seq || 0) + 1; id = 'rht' + tbl.seq;
+      if (tbl.reg.size > 60) tbl.reg.clear();
+      tbl.reg.set(id, { headers, rows, o, ctx, page: 0, pageSize, filter: null, all: false, texts: null });
+    }
+    let h = '<div class="tbl"><table' + (paged ? ' data-rh-tbl="' + id + '"' : '') + '><thead><tr>' + headers.map(x => '<th>' + esc(x) + '</th>').join('') + '</tr></thead><tbody>'
+      + tbl.rowsHtml(headers, paged ? rows.slice(0, pageSize) : rows, ctx) + '</tbody>';
+    if (o.totals) { h += '<tfoot><tr class="tot" style="font-weight:700;background:#e8edf8"><td colspan="' + Math.max(headers.length - o.totals.length, 1) + '">الإجمالي (' + rows.length + ' صف' + (paged ? '، كل الصفوف مش المعروضة بس' : '') + ')</td>' + o.totals.map(v => '<td class="n' + (typeof v === 'number' && v < 0 ? ' neg' : '') + '">' + esc(typeof v === 'number' ? fmt(v) : v) + '</td>').join('') + '</tr></tfoot>'; }
+    h += '</table></div>';
+    if (paged) h += tbl.pagerHtml(id, 0, Math.ceil(rows.length / pageSize), 1, pageSize, rows.length);
     if (!rows.length) h += '<div class="hint">لا توجد صفوف.</div>';
     return h;
   }
+  tbl.rowsHtml = function (headers, rows, ctx) {
+    const parts = [];
+    for (const r of rows) {
+      let s = '<tr' + (ctx.rowCls ? ' class="' + ctx.rowCls(r) + '"' : '') + '>';
+      for (let j = 0; j < r.length; j++) {
+        const v = r[j], isN = typeof v === 'number' || ctx.num.has(j);
+        s += '<td class="' + (isN ? 'n ' : '') + (typeof v === 'number' && v < 0 ? 'neg' : '') + '">'
+          + ((ctx.raw.has(j) && typeof v === 'string') ? v : esc(typeof v === 'number' ? (Number.isInteger(v) && ctx.intCol[j] ? String(v) : fmt(v)) : v)) + '</td>';
+      }
+      parts.push(s + '</tr>');
+    }
+    return parts.join('');
+  };
+  tbl.pagerHtml = function (id, page, pages, from, to, total) {
+    return '<div class="hint rh-pager noprint" data-rh-pager="' + id + '">'
+      + '<button class="btn sm" type="button" data-rh-pg="prev"' + (page <= 0 ? ' disabled' : '') + '>السابق</button> '
+      + '<span data-rh-pginfo>صفحة ' + (page + 1) + ' من ' + pages + ' — صفوف ' + from + '–' + to + ' من ' + total + '</span> '
+      + '<button class="btn sm" type="button" data-rh-pg="next"' + (page >= pages - 1 ? ' disabled' : '') + '>التالي</button> '
+      + '<button class="btn sm" type="button" data-rh-pg="all">عرض الكل (' + total + ')</button></div>';
+  };
+  // Pager/search/export/print bridge for paged tables (shared-ui uses it so
+  // search + Excel + PDF see the FULL filtered set, not just the page).
+  window.__RH_TBL = (function () {
+    const disp = e => e.filter || e.rows;
+    function paint(table, e) {
+      const rows = disp(e), pages = Math.max(1, Math.ceil(rows.length / e.pageSize));
+      e.page = Math.min(Math.max(0, e.page), pages - 1);
+      const slice = e.all ? rows : rows.slice(e.page * e.pageSize, (e.page + 1) * e.pageSize);
+      const tb = table.querySelector('tbody'); if (tb) tb.innerHTML = tbl.rowsHtml(e.headers, slice, e.ctx);
+      const bar = document.querySelector('[data-rh-pager="' + table.dataset.rhTbl + '"]');
+      if (bar) {
+        const info = bar.querySelector('[data-rh-pginfo]');
+        if (info) info.textContent = e.all ? ('كل الصفوف: ' + rows.length + ' من ' + e.rows.length)
+          : ('صفحة ' + (e.page + 1) + ' من ' + pages + ' — صفوف ' + (rows.length ? e.page * e.pageSize + 1 : 0) + '–' + Math.min(rows.length, (e.page + 1) * e.pageSize) + ' من ' + rows.length + (e.filter ? ' (مطابقة للبحث، من أصل ' + e.rows.length + ')' : ''));
+        bar.querySelectorAll('[data-rh-pg]').forEach(b => { b.disabled = b.dataset.rhPg === 'prev' ? e.page <= 0 : b.dataset.rhPg === 'next' ? e.page >= pages - 1 : false; if (b.dataset.rhPg === 'all') b.textContent = e.all ? 'تصفح بالصفحات' : 'عرض الكل (' + rows.length + ')'; });
+      }
+      return { shown: slice.length, matched: rows.length, total: e.rows.length };
+    }
+    const entry = table => table && table.dataset && tbl.reg ? tbl.reg.get(table.dataset.rhTbl) : null;
+    document.addEventListener('click', ev => {
+      const b = ev.target.closest && ev.target.closest('[data-rh-pg]'); if (!b || b.disabled) return;
+      const bar = b.closest('[data-rh-pager]'), table = bar && document.querySelector('table[data-rh-tbl="' + bar.dataset.rhPager + '"]');
+      const e = entry(table); if (!e) return;
+      if (b.dataset.rhPg === 'prev') e.page--; else if (b.dataset.rhPg === 'next') e.page++; else e.all = !e.all;
+      paint(table, e);
+    });
+    // Printing must show every row, not just the current page.
+    window.addEventListener('beforeprint', () => document.querySelectorAll('table[data-rh-tbl]').forEach(t => { const e = entry(t); if (e && !e.all) { e._printAll = true; e.all = true; paint(t, e); } }));
+    window.addEventListener('afterprint', () => document.querySelectorAll('table[data-rh-tbl]').forEach(t => { const e = entry(t); if (e && e._printAll) { e._printAll = false; e.all = false; paint(t, e); } }));
+    return {
+      isPaged: table => !!entry(table),
+      clear: () => { if (tbl.reg) tbl.reg.clear(); },
+      search(table, q) {
+        const e = entry(table); if (!e) return null;
+        q = String(q || '').trim().toLowerCase();
+        if (!q) { e.filter = null; e.page = 0; return paint(table, e); }
+        if (!e.texts) e.texts = e.rows.map(r => r.map(v => typeof v === 'number' ? fmt(v) + ' ' + v : String(v == null ? '' : v).replace(/<[^>]*>/g, ' ')).join(' ').toLowerCase());
+        e.filter = e.rows.filter((r, i) => e.texts[i].includes(q)); e.page = 0;
+        return paint(table, e);
+      },
+      rowsFor(table) { const e = entry(table); return e ? { headers: e.headers, rows: disp(e), totals: e.o.totals || null, totalCount: e.rows.length } : null; }
+    };
+  })();
   // IFRS / SOCPA wording for display and exports (internal keys keep the program's own names)
   const TERMS = [['الخصوم وحقوق الملكية', 'الالتزامات وحقوق الملكية'], ['الخصوم طويلة الأجل', 'الالتزامات غير المتداولة'], ['الخصوم غير المتداولة', 'الالتزامات غير المتداولة'], ['الخصوم المتداولة', 'الالتزامات المتداولة'], ['الأصول الثابتة (صافي)', 'الممتلكات والآلات والمعدات (صافي)'], ['الأصول الثابتة', 'الممتلكات والآلات والمعدات'], ['أصول ثابتة', 'ممتلكات وآلات ومعدات'], ['الخصوم', 'الالتزامات'], ['خصوم', 'التزامات']];
   const term = x => { if (typeof x !== 'string') return x; for (const [a, b] of TERMS) if (x.indexOf(a) >= 0) x = x.split(a).join(b); return x; };
@@ -65,19 +146,29 @@
     if (!pages.some(p => p.length)) throw new Error('الـ PDF صورة ممسوحة (بدون نص). لازم نسخة نصية من البنك أو Excel.');
     return C.pdfToRows(pages);
   }
-  async function loadFile(file) {
-    const n = file.name;
-    try {
-      if (/\.pdf$/i.test(n)) { addDs(n, await readPdf(file)); toast('تم قراءة PDF: ' + n); return; }
-      let wb; if (/\.csv$/i.test(n)) { const cbuf = new Uint8Array(await file.arrayBuffer()); let tx; try { tx = new TextDecoder('utf-8', { fatal: true }).decode(cbuf); } catch (e) { tx = new TextDecoder('windows-1256').decode(cbuf); } tx = tx.replace(/^\ufeff+/, ''); tx = tx.replace(/\\"(?![,\r\n])/g, '""'); wb = XLSX.read(tx, { type: 'string', raw: true }); wb.SheetNames.forEach(sn => { const ws = wb.Sheets[sn]; Object.keys(ws).forEach(k => { if (k[0] === '!') return; const c = ws[k]; if (c && c.t === 's' && /^-?\d+(\.\d+)?$/.test(String(c.v).trim()) && !/^-?0\d/.test(String(c.v).trim())) { c.t = 'n'; c.v = parseFloat(c.v); } }); }); } else wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', codepage: 65001 });
-      wb.SheetNames.forEach(sn => {
-        const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' });
-        if (rows.some(r => r.some(c => c !== ''))) addDs(wb.SheetNames.length > 1 ? n + ' ▸ ' + sn : n, rows);
-      });
-      toast('تم تحميل ' + n);
-    } catch (e) { toast('تعذر قراءة ' + n + ': ' + e.message); }
+  // Parse only (no shared state touched) so files can be read in parallel;
+  // results are added to S.ds afterwards in the original order.
+  async function parseFile(file) {
+    const n = file.name, out = [];
+    if (/\.pdf$/i.test(n)) { out.push([n, await readPdf(file)]); return { out, msg: 'تم قراءة PDF: ' + n }; }
+    let wb; if (/\.csv$/i.test(n)) { const cbuf = new Uint8Array(await file.arrayBuffer()); let tx; try { tx = new TextDecoder('utf-8', { fatal: true }).decode(cbuf); } catch (e) { tx = new TextDecoder('windows-1256').decode(cbuf); } tx = tx.replace(/^\ufeff+/, ''); tx = tx.replace(/\\"(?![,\r\n])/g, '""'); wb = XLSX.read(tx, { type: 'string', raw: true }); wb.SheetNames.forEach(sn => { const ws = wb.Sheets[sn]; Object.keys(ws).forEach(k => { if (k[0] === '!') return; const c = ws[k]; if (c && c.t === 's' && /^-?\d+(\.\d+)?$/.test(String(c.v).trim()) && !/^-?0\d/.test(String(c.v).trim())) { c.t = 'n'; c.v = parseFloat(c.v); } }); }); } else wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', codepage: 65001 });
+    wb.SheetNames.forEach(sn => {
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' });
+      if (rows.some(r => r.some(c => c !== ''))) out.push([wb.SheetNames.length > 1 ? n + ' ▸ ' + sn : n, rows]);
+    });
+    return { out, msg: 'تم تحميل ' + n };
   }
-  async function loadFiles(list) { for (const f of list) await loadFile(f); render(); }
+  async function loadFile(file) {
+    try { const r = await parseFile(file); r.out.forEach(([nm, rows]) => addDs(nm, rows)); toast(r.msg); }
+    catch (e) { toast('تعذر قراءة ' + file.name + ': ' + e.message); }
+  }
+  async function loadFiles(list) {
+    // Parallel read/parse (restore of 16 files was strictly sequential),
+    // deterministic add order + per-file error isolation preserved.
+    const results = await Promise.all([...list].map(async f => { try { return await parseFile(f); } catch (e) { return { out: [], msg: 'تعذر قراءة ' + f.name + ': ' + e.message }; } }));
+    results.forEach(r => { r.out.forEach(([nm, rows]) => addDs(nm, rows)); toast(r.msg); });
+    render();
+  }
   function loadDemo() {
     const d = Demo.makeDemo();
     addDs('كشف البنك (تجريبي)', d.bankRows); addDs('دفتر الأستاذ (تجريبي)', d.ledgerRows);
@@ -536,10 +627,16 @@
 
   // ------------------------------------------------------------ router
   function render() {
-    const MENU = window.EXT && EXT.menu; const VIS = MENU ? MENU.map(m => [m[0], I18N.en() ? m[2] : m[1]]) : TABS;
+    const MENU = window.EXT && EXT.menu; const VIS = MENU ? MENU.map(m => [m[0], I18N.en() ? m[2] : term(m[1])]) : TABS;
     const cur = S.tab === 'full' && window.__FULLV ? 'full:' + window.__FULLV.v : S.tab === 'acct' && window.__ACCT ? 'acct:' + window.__ACCT.sub : S.tab;
     const hasSub = VIS.some(t => t[0] === cur);
+    // Menu DOM rebuilt only when it actually changes (every keystroke-driven
+    // re-render used to rebuild + rebind the whole nav).
+    const tabSig = VIS.map(t => t[0] + ':' + t[1]).join('|') + '#' + (hasSub ? cur : S.tab);
+    if (render._tsig !== tabSig) { render._tsig = tabSig;
     $('tabs').innerHTML = VIS.map(t => t[0] === '#' ? '<span class="mgrp">' + t[1] + '</span>' : '<button data-t="' + t[0] + '" class="' + ((hasSub ? cur : S.tab) === t[0] ? 'on' : '') + '"' + ((hasSub ? cur : S.tab) === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>').join('');
+    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; render(); window.scrollTo(0,0); });
+    }
     // Current page name in the header + browser tab (Ahmed: page name never
     // showed, only the fixed tool name). Acct sub-pages (tax/zakat, balance
     // sheet...) are not main-menu items, so label them from their sub key.
@@ -547,17 +644,20 @@
     const pageLbl = (S.tab === 'acct' && window.__ACCT && ACCT_SUB[window.__ACCT.sub]) || (VIS.find(t => t[0] === cur) || VIS.find(t => t[0] === S.tab) || TABS.find(t => t[0] === S.tab) || ['', 'مطابقة وتحليل'])[1];
     const pt = $('page-title'); if (pt) pt.textContent = pageLbl;
     document.title = pageLbl + ' - Recon Hub';
-    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; render(); window.scrollTo(0,0); });
     const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab] || (window.EXT && EXT.views[S.tab]);
     document.body.classList.remove('rh-report-print-hold');
+    if (window.__RH_TBL) window.__RH_TBL.clear(); // paged-table registry belongs to the outgoing page
     $('view').innerHTML = v();
     try { const c0 = window.__RHCO && window.__RHCO.conn ? window.__RHCO.conn() : null, lv = !!(c0 && c0.activated && c0.key && c0.sub), en0 = I18N.en(); $('view').insertAdjacentHTML('afterbegin', '<div class="noprint" style="margin:0 0 8px;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:700;' + (lv ? 'background:#fee2e2;color:#991b1b' : 'background:#e2e8f0;color:#334155') + '">' + (lv && S.tab==='ai' ? (en0 ? 'Connected company: journals and invoices are preview only' : 'الشركة متصلة: القيود والفواتير للمعاينة فقط') : lv ? (en0 ? 'LIVE mode: writes go to the connected company after your confirmation' : '🔴 وضع حقيقي: الكتابة تذهب للشركة المتصلة بعد تأكيدك') : (en0 ? 'SAMPLE / loaded-file mode: nothing is sent anywhere' : '⚪ وضع تجريبي / ملفات محمّلة: لا شيء يُرسل لأي مكان')) + '</div>'); } catch (e) { }
     ({ files: bindFiles, recon: bindRecon, cmp: bindCmp, api: bindApi, bi: bindBI }[S.tab] || (window.EXT && EXT.binds[S.tab]) || (() => { }))();
     const lb = $('lang'); if (lb && lb.tagName !== 'SELECT') { const sel = document.createElement('select'); sel.id = 'lang'; sel.className = 'langbtn'; sel.title = 'Language / اللغة'; lb.replaceWith(sel); }
-    const ls = $('lang'); if (ls) { ls.innerHTML = I18N.LANGS.map(x => '<option value="' + x[0] + '"' + (I18N.lang() === x[0] ? ' selected' : '') + '>' + x[1] + (I18N.partial(x[0]) ? ' *' : '') + '</option>').join(''); ls.onchange = () => { localStorage.setItem('lang', ls.value); render(); }; }
+    const ls = $('lang'); if (ls && render._lsig !== I18N.lang()) { render._lsig = I18N.lang(); ls.innerHTML = I18N.LANGS.map(x => '<option value="' + x[0] + '"' + (I18N.lang() === x[0] ? ' selected' : '') + '>' + x[1] + (I18N.partial(x[0]) ? ' *' : '') + '</option>').join(''); ls.onchange = () => { localStorage.setItem('lang', ls.value); render(); }; }
     I18N.apply();
-    if (!I18N.en()) termDom(document.body);
-    try { document.querySelectorAll('#view table').forEach(tb => { if(tb.closest('[data-result-sources]'))return; const rs = [...tb.rows].filter(r => !r.querySelector('th')); if (rs.length < 8 || tb.dataset.sr) return; tb.dataset.sr = 1; if (tb.previousElementSibling && tb.previousElementSibling.classList && tb.previousElementSibling.classList.contains('tsearch')) return; const inp = document.createElement('input'); inp.className = 'tsearch'; inp.placeholder = '🔍 ' + (I18N.en() ? 'Search this table' : 'بحث في هذا الجدول'); inp.style.cssText = 'display:block;margin:6px 0;min-width:240px'; const nz = s => String(s || '').toLowerCase().replace(/[\u064B-\u0652ـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه'); inp.oninput = () => { const q = nz(inp.value).trim(); rs.forEach(r => { r.style.display = !q || nz(r.textContent).includes(q) ? '' : 'none'; }); }; const host = tb.parentElement && tb.parentElement.style && /overflow/.test(tb.parentElement.getAttribute('style') || '') ? tb.parentElement : tb; host.parentNode.insertBefore(inp, host); }); } catch (e) { }
+    // Terminology pass scoped to the freshly rendered view (was: whole body,
+    // including nav/header, on every render).
+    if (!I18N.en()) termDom($('view'));
+    // Table search boxes come from shared-ui enhance() alone; app.js used to
+    // inject a duplicate set that shared-ui then removed (double DOM churn).
 
   }
   window.__S = S; window.__render = render; window.__H = { esc, fmt, tbl, download, toast, sel, S, loadFiles };

@@ -29,7 +29,7 @@
   // so anything still in flight from the previous company is discarded
   // instead of landing in (or being saved under) the new company.
   let gen = 0, queue = Promise.resolve();
-  function unload() { gen++; if (window.__RHRESETPERIOD) window.__RHRESETPERIOD(); if (window.__CONNRESET) window.__CONNRESET(); loaded.length = 0;
+  function unload() { gen++; if (window.Acct && window.Acct.__clearCache) window.Acct.__clearCache(); if (window.__RH_TBL) window.__RH_TBL.clear(); if (window.__RHRESETPERIOD) window.__RHRESETPERIOD(); if (window.__CONNRESET) window.__CONNRESET(); loaded.length = 0;
     const ST2 = window.__ACCT; if (ST2) { ST2.files = []; ST2.built = null; ST2.mq = null; ST2.step = {}; ST2.co = { name: '', period: '', vat: '' };
       ST2.vat = { from: '', to: '', credit: 0, corr: 0, b7: null, b7v: null, b8: 0, b8v: 0, b9: 0, b9v: 0, b2: 0, b3: 0, b4: 0, b5: 0, b10: 0, b11: 0 };
       ST2.zk = { days: 365, saudi: 100, addBack: 0, prov: 0, otherAdd: 0, otherDed: 0, priorLoss: 0 };
@@ -91,7 +91,7 @@
       }
     }
     if (stale()) { batch.forEach(f => dropByName(f.name)); return; } // loaded after the switch: remove again
-    if (!restoring) for (let i = 0; i < batch.length; i++) if (recs[i].state === 'ok') await keep(batch[i], owner);
+    if (!restoring) await Promise.all(batch.map((f, i) => recs[i].state === 'ok' ? keep(f, owner) : null));
     if (!stale()) { paint(); window.__render(); }
   }
   // Serialised: a restore/intake/pull for one company can never interleave
@@ -116,7 +116,20 @@
   const canExport = t => t.isConnected && (!t.closest('[data-review-export-hold]') || (VERIFIED_REPORT_TABLE_EXPORTS && !!tableScope(t)));
   const headerRows = t => t.tHead ? [...t.tHead.rows] : [...t.rows].filter(r=>r.cells.length && [...r.cells].every(c=>c.tagName==='TH'));
   const dataRows = t => { const headers=new Set(headerRows(t)); return [...t.rows].filter(r=>!headers.has(r)); };
-  const visibleRows = t => dataRows(t).filter(r=>!r.hidden && getComputedStyle(r).display!=='none');
+  // Rows that belong in an export/PDF: every row matching the table search
+  // (all pages of a paged table, not just the visible page), minus zero rows
+  // the user chose to hide. Flag-based, no getComputedStyle layout thrash.
+  const visibleRows = t => dataRows(t).filter(r => !r.hidden && !r.dataset.rhsearch && !r.dataset.rhzero);
+  const stripTags = v => typeof v === 'string' ? v.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : v;
+  // Full filtered data behind a paged tbl() table (app.js __RH_TBL), with the
+  // same zero-row hiding the DOM tables get. null for ordinary tables.
+  const pagedData = t => {
+    const d = window.__RH_TBL && window.__RH_TBL.rowsFor(t); if (!d) return null;
+    const showZero = window.__RHZERO && window.__RHZERO.show && window.__RHZERO.show();
+    const rows = showZero ? d.rows.slice() : d.rows.filter(r => !(window.__RHZERO && window.__RHZERO.isZeroRow(r.map(v => typeof v === 'number' ? String(v) : stripTags(String(v == null ? '' : v))), d.headers)));
+    if (d.totals) { const label = 'الإجمالي (' + d.totalCount + ' صف، كل الصفوف مش المعروضة بس)'; const pad = Math.max(d.headers.length - d.totals.length, 1); const tr = [label]; for (let i = 1; i < pad; i++) tr.push(''); rows.push(tr.concat(d.totals)); }
+    return { headers: d.headers, rows };
+  };
   const displayedText = c => {
     const copy=c.cloneNode(true);
     const selector='input[data-dref]:not([type=hidden]):not([type=password])';
@@ -153,12 +166,40 @@
     const table=append('table',''); const heads=headerRows(t);
     const head=append('thead','',table), body=append('tbody','',table);
     const fill=(rows,into,tag)=>rows.forEach(r=>{const out=append('tr','',into);[...r.cells].forEach(c=>{const x=append(tag,displayedText(c),out);x.colSpan=c.colSpan;x.rowSpan=c.rowSpan;if (/^-?[\d,.]+%?$/.test(x.textContent)) {x.style.direction='ltr';x.style.textAlign=en?'left':'right';}});});
-    fill(heads,head,'th'); fill(visibleRows(t),body,'td');
+    const fillData=(rows,into,tag)=>rows.forEach(r=>{const out=append('tr','',into);r.forEach(v=>{const x=append(tag,typeof v==='number'?H().fmt(v):stripTags(String(v==null?'':v)),out);if (/^-?[\d,.]+%?$/.test(x.textContent)) {x.style.direction='ltr';x.style.textAlign=en?'left':'right';}});});
+    fill(heads,head,'th');
+    const pd=pagedData(t); // paged table: PDF gets ALL filtered rows, not the page
+    if (pd) fillData(pd.rows,body,'td'); else fill(visibleRows(t),body,'td');
     append('p','إعداد: أحمد المغازي ومحمد اللواتي');
     document.body.append(root); document.body.classList.add('rh-print-single-table');
     const cleanup=()=>{document.body.classList.remove('rh-print-single-table');root.remove();window.removeEventListener('afterprint',cleanup);};
     window.addEventListener('afterprint',cleanup,{once:true});
     requestAnimationFrame(()=>{if(!canExport(t)){cleanup();return;}try{window.print();}catch(e){cleanup();}});
+  }
+  // Generic paging for large tables NOT built by tbl() (other report files
+  // emit thousands of <tr>): one page visible, search/export/print still see
+  // every row. State per table; row search text cached once (the old search
+  // read innerText of every row on every keystroke = forced layout each time).
+  const tState = new WeakMap(), PAGE = 400;
+  function applyView(t, st) {
+    const rows = st.rows, q = st.q;
+    let matched = 0; const matchIdx = [];
+    for (let i = 0; i < rows.length; i++) { const ok = !q || st.texts[i].includes(q); if (ok) { matched++; matchIdx.push(i); } if (ok) delete rows[i].dataset.rhsearch; else rows[i].dataset.rhsearch = '1'; }
+    const pages = Math.max(1, Math.ceil(matched / PAGE));
+    st.page = Math.min(Math.max(0, st.page), pages - 1);
+    const inPage = new Set(st.all ? matchIdx : matchIdx.slice(st.page * PAGE, (st.page + 1) * PAGE));
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i], show = inPage.has(i) && !r.dataset.rhzero;
+      r.style.display = show ? '' : 'none';
+      if (inPage.has(i)) delete r.dataset.rhpage; else if (!r.dataset.rhsearch) r.dataset.rhpage = '1'; else delete r.dataset.rhpage;
+    }
+    if (st.pager) {
+      const info = st.pager.querySelector('[data-rh-pginfo]');
+      if (info) info.textContent = st.all ? ('كل الصفوف: ' + matched + ' من ' + rows.length)
+        : ('صفحة ' + (st.page + 1) + ' من ' + pages + ' — صفوف ' + (matched ? st.page * PAGE + 1 : 0) + '–' + Math.min(matched, (st.page + 1) * PAGE) + ' من ' + matched + (q ? ' (مطابقة للبحث، من أصل ' + rows.length + ')' : ''));
+      st.pager.querySelectorAll('[data-rh-pg]').forEach(b => { b.disabled = b.dataset.rhPg === 'prev' ? st.page <= 0 : b.dataset.rhPg === 'next' ? st.page >= pages - 1 : false; if (b.dataset.rhPg === 'all') b.textContent = st.all ? 'تصفح بالصفحات' : 'عرض الكل (' + matched + ')'; });
+    }
+    return matched;
   }
   function enhance() {
     if (busy) return; busy = true;
@@ -168,18 +209,40 @@
         const exportHold = !canExport(t), addPdf = !exportHold;
         const bar = document.createElement('div'); bar.className = 'row tbar'; bar.dataset.noflt = '1'; const id = 'tf' + (++n);
         bar.innerHTML = '<input id="' + id + '" placeholder="' + (window.I18N && I18N.en() ? '🔍 Search this table (name, number...)' : '🔍 بحث في هذا الجدول (اسم، رقم...)') + '" style="min-width:200px;flex:1">' + (exportHold ? '' : '<button class="btn sm" type="button" data-table-excel>⬇ Excel</button>') + (addPdf ? '<button class="btn sm" type="button" data-table-pdf>' + (window.I18N?.en?.() ? 'Table PDF' : 'PDF للجدول') + '</button>' : '') + '<span class="hint"></span>';
-        [t.previousElementSibling, t.parentElement && t.parentElement.previousElementSibling].forEach(x => { if (x && x.classList && x.classList.contains('tsearch')) x.remove(); });
         t.parentNode.insertBefore(bar, t);
         const inp = bar.querySelector('input'), cnt = bar.querySelector('span');
-        const run = () => { const q = inp.value.trim().toLowerCase(); let v = 0; rows.forEach(r => { const ok = !q || r.innerText.toLowerCase().includes(q); r.style.display = ok ? '' : 'none'; if (ok) v++; }); cnt.textContent = q ? v + ' / ' + rows.length : ''; };
+        const isTblPaged = !!(window.__RH_TBL && window.__RH_TBL.isPaged(t));
+        const st = { rows: rows.filter(r => !(r.closest && r.closest('tfoot'))), texts: null, q: '', page: 0, all: false, pager: null };
+        tState.set(t, st);
+        if (!isTblPaged && st.rows.length > PAGE && !t.hasAttribute('data-nopage')) {
+          const pager = document.createElement('div'); pager.className = 'hint rh-pager noprint'; pager.dataset.noflt = '1';
+          pager.innerHTML = '<button class="btn sm" type="button" data-rh-pg="prev">السابق</button> <span data-rh-pginfo></span> <button class="btn sm" type="button" data-rh-pg="next">التالي</button> <button class="btn sm" type="button" data-rh-pg="all">عرض الكل</button>';
+          t.parentNode.insertBefore(pager, t.nextSibling); st.pager = pager;
+          pager.querySelectorAll('[data-rh-pg]').forEach(b => b.onclick = () => { if (b.dataset.rhPg === 'prev') st.page--; else if (b.dataset.rhPg === 'next') st.page++; else st.all = !st.all; applyView(t, st); });
+          st.texts = st.rows.map(r => r.textContent.toLowerCase());
+          applyView(t, st);
+        }
+        const run = () => {
+          const q = inp.value.trim().toLowerCase();
+          if (isTblPaged) { const r = window.__RH_TBL.search(t, q); cnt.textContent = q && r ? r.matched + ' / ' + r.total : ''; return; }
+          if (!st.texts) st.texts = st.rows.map(r => r.textContent.toLowerCase());
+          st.q = q; st.page = 0;
+          const matched = applyView(t, st);
+          cnt.textContent = q ? matched + ' / ' + st.rows.length : '';
+        };
         inp.oninput = run;
         const pdfButton = bar.querySelector('[data-table-pdf]'); if(pdfButton) pdfButton.onclick=()=>tablePdf(t);
         const exportButton = bar.querySelector('[data-table-excel]');
-        if (exportButton) exportButton.onclick = () => { if (!canExport(t)) return; const head = headerRows(t).flatMap(r=>[...r.cells].map(displayedText)); const body = visibleRows(t).map(r => [...r.children].map(c => { const s = displayedText(c), x = s.replace(/,/g, ''); return /^-?\d+(\.\d+)?$/.test(x) && !/^-?0\d/.test(x) ? parseFloat(x) : s; })); const ctx = tableContext(t); const nm = (tableHeading(t) || 'تقرير').replace(/[\\/:*?\[\]]/g, ' ').slice(0, 28); const sheets=[[nm || 'تقرير', [head].concat(body), head.map(() => 18)]]; if(ctx.length) { const title=window.I18N?.en?.()?'Export details':'تفاصيل التصدير'; sheets.push([nm===title ? title+' 2' : title,[[tableHeading(t)||nm],...ctx.map(([label,value])=>[label,value])],[54,46]]); } H().download(sheets, nm.trim() + '.xlsx'); };
+        if (exportButton) exportButton.onclick = () => { if (!canExport(t)) return; const head = headerRows(t).flatMap(r=>[...r.cells].map(displayedText)); const pd = pagedData(t); const body = pd ? pd.rows.map(r => r.map(v => typeof v === 'number' ? v : stripTags(String(v == null ? '' : v)))) : visibleRows(t).map(r => [...r.children].map(c => { const s = displayedText(c), x = s.replace(/,/g, ''); return /^-?\d+(\.\d+)?$/.test(x) && !/^-?0\d/.test(x) ? parseFloat(x) : s; })); const ctx = tableContext(t); const nm = (tableHeading(t) || 'تقرير').replace(/[\\/:*?\[\]]/g, ' ').slice(0, 28); const sheets=[[nm || 'تقرير', [head].concat(body), head.map(() => 18)]]; if(ctx.length) { const title=window.I18N?.en?.()?'Export details':'تفاصيل التصدير'; sheets.push([nm===title ? title+' 2' : title,[[tableHeading(t)||nm],...ctx.map(([label,value])=>[label,value])],[54,46]]); } H().download(sheets, nm.trim() + '.xlsx'); };
       });
     } finally { busy = false; }
   }
-  new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(enhance, 150); }).observe(view, { childList: true, subtree: true });
+  // Only react when a table/row actually arrived, not on every DOM mutation.
+  const hasTable = nodes => { for (const nd of nodes) { if (nd.nodeType !== 1) continue; if (nd.tagName === 'TABLE' || nd.tagName === 'TR' || nd.tagName === 'TBODY' || (nd.querySelector && nd.querySelector('table'))) return true; } return false; };
+  new MutationObserver(muts => { if (!muts.some(m => hasTable(m.addedNodes))) return; clearTimeout(timer); timer = setTimeout(enhance, 100); }).observe(view, { childList: true, subtree: true });
+  // Printing a generically-paged table shows every matching row.
+  window.addEventListener('beforeprint', () => view.querySelectorAll('table').forEach(t => { const st = tState.get(t); if (st && st.pager && !st.all) { st._printAll = true; st.all = true; applyView(t, st); } }));
+  window.addEventListener('afterprint', () => view.querySelectorAll('table').forEach(t => { const st = tState.get(t); if (st && st._printAll) { st._printAll = false; st.all = false; applyView(t, st); } }));
   setTimeout(enhance, 500);
   (function () { let t0 = null; window.addEventListener('beforeprint', () => { t0 = document.title; const pt=document.getElementById('page-title'); document.title = (pt && pt.textContent.trim()) || 'تقرير'; }); window.addEventListener('afterprint', () => { if (t0 !== null) document.title = t0; t0 = null; }); })();
   // save an xlsx with neutral file properties (the library writes its own name into docProps/app.xml)
@@ -266,8 +329,8 @@
     if (busy) return; busy = true;
     try {
       const small = window.innerWidth <= 700; const en = window.I18N && I18N.en && I18N.en();
-      view.querySelectorAll('.scrollhint').forEach(h => { const t = h.nextElementSibling; if (!small || !t || t.scrollWidth <= t.clientWidth + 4) h.remove(); });
-      if (!small) return;
+      if (!small) { view.querySelectorAll('.scrollhint').forEach(h => h.remove()); return; }
+      view.querySelectorAll('.scrollhint').forEach(h => { const t = h.nextElementSibling; if (!t || t.scrollWidth <= t.clientWidth + 4) h.remove(); });
       view.querySelectorAll('.tbl,.card,.rp,.fs,.vatbox').forEach(el => {
         if (!el.querySelector('table') || el.scrollWidth <= el.clientWidth + 4) return; const ox = getComputedStyle(el).overflowX; if (ox !== 'auto' && ox !== 'scroll') return;
         const p = el.previousElementSibling; if (p && p.classList.contains('scrollhint')) return;
@@ -286,7 +349,7 @@
 
 /* rh-pw-toggle: show/hide for API-key (password) inputs */
 (function(){const add=()=>document.querySelectorAll('input[type=password]:not([data-rhpw])').forEach(i=>{i.dataset.rhpw='1';const b=document.createElement('button');b.type='button';b.textContent='👁';b.title='إظهار/إخفاء المفتاح';b.style.cssText='margin-inline-start:4px;padding:2px 8px;cursor:pointer';b.onclick=()=>{i.type=i.type==='password'?'text':'password';};i.insertAdjacentElement('afterend',b);});
-try{new MutationObserver(add).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(add,300);})();
+let _t=null;const kick=()=>{clearTimeout(_t);_t=setTimeout(add,30);};try{new MutationObserver(kick).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(add,300);})();
 
 /* rh-combobox: ONE unified field for every long dropdown — click or type and the
    matching list appears immediately below the input (no separate search box +
@@ -325,7 +388,7 @@ const enhance=()=>document.querySelectorAll('select:not([data-rhsearch]):not([da
  clr.onclick=()=>{sel.selectedIndex=0;inp.value='';close();sel.dispatchEvent(new Event('change',{bubbles:true}));inp.focus();render();};
  sel.addEventListener('change',()=>{if(document.activeElement!==inp)sync();});
  sync();});
-try{new MutationObserver(enhance).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(enhance,300);})();
+let _t=null;const kick=()=>{clearTimeout(_t);_t=setTimeout(enhance,30);};try{new MutationObserver(kick).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(enhance,300);})();
 
 /* rh-zero-hide: Ahmed — أي حساب في صفر مش يظهر في التقرير.
    Zero-balance/zero-amount account rows hidden by default in ALL report tables;
@@ -351,21 +414,25 @@ try{new MutationObserver(enhance).observe(document.documentElement,{childList:tr
  }
  let show=false; try{show=localStorage.getItem('rh-show-zero')==='1';}catch(e){}
  let hiddenCount=0, applying=false;
- function apply(){
+ const verdict=new WeakMap(); // row -> isZero (row text is static after render)
+ function apply(force){
    if(applying)return; applying=true;
    try{
      hiddenCount=0;
      const view=document.getElementById('view'); if(!view)return;
      view.querySelectorAll('table:not([data-nozero])').forEach(t=>{
-       const headRows=t.tHead?[...t.tHead.rows]:[];
-       const headers=headRows.length?[...headRows[headRows.length-1].cells].map(c=>c.textContent.trim()):[];
-       const headSet=new Set(headRows);
+       let headers=null, headSet=null;
        [...t.rows].forEach(r=>{
-         if(headSet.has(r)||r.cells.length&&[...r.cells].every(c=>c.tagName==='TH'))return;
-         if(r.querySelector('input,select,textarea'))return;
-         const zero=isZeroRow([...r.cells].map(c=>c.textContent),headers);
+         if(r.cells.length&&[...r.cells].every(c=>c.tagName==='TH'))return;
+         let zero=verdict.get(r);
+         if(zero===undefined){
+           if(r.querySelector('input,select,textarea')){verdict.set(r,false);return;}
+           if(!headers){const headRows=t.tHead?[...t.tHead.rows]:[];headers=headRows.length?[...headRows[headRows.length-1].cells].map(c=>c.textContent.trim()):[];}
+           zero=isZeroRow([...r.cells].map(c=>c.textContent),headers);
+           verdict.set(r,zero);
+         }
          if(zero&&!show){r.dataset.rhzero='1';r.style.display='none';hiddenCount++;}
-         else if(r.dataset.rhzero){delete r.dataset.rhzero;if(r.style.display==='none')r.style.display='';}
+         else if(r.dataset.rhzero){delete r.dataset.rhzero;if(r.style.display==='none'&&!r.dataset.rhpage&&!r.dataset.rhsearch)r.style.display='';}
        });
      });
      const lbl=document.getElementById('rh-zero-lbl');
@@ -380,12 +447,12 @@ try{new MutationObserver(enhance).observe(document.documentElement,{childList:tr
    wrap.style.cssText='display:inline-flex;gap:5px;align-items:center;font-size:13px;margin-inline-start:10px;cursor:pointer;color:#fff';
    wrap.innerHTML='<input type="checkbox" id="rh-zero-cb"> <span id="rh-zero-lbl">إظهار الحسابات الصفرية</span>';
    header.appendChild(wrap);
-   wrap.querySelector('input').onchange=e=>{show=e.target.checked;try{localStorage.setItem('rh-show-zero',show?'1':'0');}catch(x){}apply();};
+   wrap.querySelector('input').onchange=e=>{show=e.target.checked;try{localStorage.setItem('rh-show-zero',show?'1':'0');}catch(x){}apply(true);};
  }
- window.__RHZERO={isZeroRow,parseNum,apply:()=>{ensureToggle();apply();},hidden:()=>hiddenCount,setShow:v=>{show=!!v;apply();}};
+ window.__RHZERO={isZeroRow,parseNum,apply:()=>{ensureToggle();apply();},hidden:()=>hiddenCount,show:()=>show,setShow:v=>{show=!!v;apply(true);}};
  let timer=null;
  const kick=()=>{clearTimeout(timer);timer=setTimeout(()=>{ensureToggle();apply();},120);};
- try{new MutationObserver(kick).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
- document.addEventListener('input',kick,true);
+ const hasTable=nodes=>{for(const nd of nodes){if(nd.nodeType!==1)continue;if(nd.tagName==='TABLE'||nd.tagName==='TR'||nd.tagName==='TBODY'||(nd.querySelector&&nd.querySelector('table')))return true;}return false;};
+ try{new MutationObserver(muts=>{if(muts.some(m=>hasTable(m.addedNodes)))kick();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
  setTimeout(()=>{ensureToggle();apply();},400);
 })();

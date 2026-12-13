@@ -65,13 +65,29 @@
     return String(v).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
   }
   function cleanRows(rows) {
-    let out = rows.map(r => (r || []).map(c => (typeof c === 'number' ? c : cellStr(c))));
-    out = out.filter(r => r.some(c => c !== ''));
-    const w = Math.max(0, ...out.map(r => r.length));
-    out = out.map(r => { const x = r.slice(); while (x.length < w) x.push(''); return x; });
+    // Single pass: width + non-empty columns found while cleaning (the old
+    // version spread 10k lengths into Math.max and rescanned every column).
+    const out = []; let w = 0; const colHas = [];
+    for (const r0 of rows) {
+      const r = (r0 || []).map(c => (typeof c === 'number' ? c : cellStr(c)));
+      let any = false;
+      for (let j = 0; j < r.length; j++) if (r[j] !== '') { any = true; colHas[j] = 1; }
+      if (!any) continue;
+      if (r.length > w) w = r.length;
+      out.push(r);
+    }
     const keep = [];
-    for (let j = 0; j < w; j++) if (out.some(r => r[j] !== '')) keep.push(j);
-    return out.map(r => keep.map(j => r[j]));
+    for (let j = 0; j < w; j++) if (colHas[j]) keep.push(j);
+    if (keep.length === w) return out.map(r => { while (r.length < w) r.push(''); return r; });
+    return out.map(r => keep.map(j => (j < r.length ? r[j] : '')));
+  }
+  // Page window over a full row set: totals/exports always use ALL rows,
+  // only the rendered page is sliced. Page is clamped, never silent-truncated.
+  function paginate(rows, page, size) {
+    const total = rows.length, sz = Math.max(1, size | 0) || 200;
+    const pages = Math.max(1, Math.ceil(total / sz));
+    const p = Math.min(Math.max(0, page | 0), pages - 1);
+    return { page: p, pages, size: sz, total, from: total ? p * sz + 1 : 0, to: Math.min(total, (p + 1) * sz), rows: rows.slice(p * sz, (p + 1) * sz) };
   }
   const KEYS = {
     date: /تاريخ|date|\bday\b|value\s*date|posting/i,
@@ -158,7 +174,10 @@
     return { checked: pts.length - 1, ok: cand.ok, breaks: cand.br.slice(0, 20), nBreaks: cand.br.length };
   }
   const days = (a, b) => (a && b) ? Math.abs((Date.parse(a) - Date.parse(b)) / 86400000) : ((!a && !b) ? 0 : 1e9); // a line with no date never matches a dated line
-  const toks = s => new Set(normDigits(s).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1));
+  // Token sets cached by description: sim() runs inside sort comparators, so
+  // rebuilding both sets per comparison made reconcile quadratic in practice.
+  const _tokCache = new Map();
+  const toks = s => { const k = String(s == null ? '' : s); let v = _tokCache.get(k); if (!v) { if (_tokCache.size > 8000) _tokCache.clear(); v = new Set(normDigits(k).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1)); _tokCache.set(k, v); } return v; };
   function sim(a, b) {
     const A = toks(a), B = toks(b); if (!A.size || !B.size) return 0;
     let n = 0; A.forEach(w => { if (B.has(w)) n++; });
@@ -385,6 +404,6 @@
   toNum.AMB = AMB;
   let _pw = null;
   const pdfWorker = () => _pw || (_pw = (async () => { const u = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; const r = await fetch(u, { integrity: 'sha384-SnzOobpRMLXZ52iJvZm/C0fYw0OQemTXzTjIsdsfMcrCtCEe9qgzxTd3RSklO5x2', mode: 'cors' }); if (!r.ok) throw new Error('pdf worker'); const b = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: 'text/javascript' })); root.pdfjsLib.GlobalWorkerOptions.workerSrc = b; return b; })().catch(e => { _pw = null; throw e; }));
-  root.Core = { pdfWorker, pdfToRows, normDigits, toNum, toDate, cellStr, cleanRows, autoMap, detectHeader, uniqueHeaders, normalize, balanceCheck, reconcile, dupes, groupBy, monthly, join, compareReports, flatten, jsonToTable, r2, KEYS, nk };
+  root.Core = { pdfWorker, pdfToRows, normDigits, toNum, toDate, cellStr, cleanRows, paginate, autoMap, detectHeader, uniqueHeaders, normalize, balanceCheck, reconcile, dupes, groupBy, monthly, join, compareReports, flatten, jsonToTable, r2, KEYS, nk };
   if (typeof module !== 'undefined') module.exports = root.Core;
 })(typeof window !== 'undefined' ? window : globalThis);

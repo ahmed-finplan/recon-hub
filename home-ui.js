@@ -38,11 +38,11 @@
   function view() {
     const S = H().S, A = window.__ACCT, nds = S.ds ? S.ds.length : 0;
     const has = A && A.built;
-    let h = '<div class="card"><h3>' + T('التقارير', 'Reports') + '</h3><div class="hint">' + T('اختر مصدر البيانات أولًا، ثم افتح أي تقرير. كل التقارير تُبنى من ميزان المراجعة ودليل الحسابات المحمّلين.', 'Pick the data source first, then open any report. All reports are built from the loaded trial balance and chart of accounts.') + '</div>';
+    let h = '<div class="card"><h3>' + T('🏠 الرئيسية', '🏠 Home') + '</h3><div class="hint">' + T('التقارير: اختر مصدر البيانات أولًا، ثم افتح أي تقرير. كل التقارير تُبنى من ميزان المراجعة ودليل الحسابات المحمّلين.', 'Pick the data source first, then open any report. All reports are built from the loaded trial balance and chart of accounts.') + '</div>';
     h += '<div class="row" style="margin:10px 0"><button class="btn big" id="hm-up">⬆ ' + T('١. ارفع ملفاتي (CSV / Excel / PDF)', '1. Upload my files') + '</button><button class="btn big" id="hm-api">☁ ' + T('٢. اسحب من دفترة (API)', '2. Pull from Daftra (API)') + '</button></div>';
     h += '<div class="hint">' + (has || nds ? '✓ ' + T('البيانات محمّلة: ', 'Data loaded: ') + nds + ' ' + T('جدول', 'tables') : T('لا توجد بيانات بعد. اختر ١ أو ٢ أعلاه.', 'No data yet. Choose 1 or 2 above.')) + '</div></div>';
-    h += '<div class="homegrid" style="margin-bottom:12px">' + [['guide2','📊 التحليل المالي','📊 Financial analysis'],['notes','🔎 تقارير Audit — مراجعة القيود والملاحظات','🔎 Audit reports — entry review & notes'],['full:owner','👑 تقرير صاحب رأس المال','👑 Owner report'],['full:acct','🧮 التقرير الشامل للمحاسب','🧮 Accountant comprehensive report'],['cmp2','⚖️ تقارير المقارنات','⚖️ Comparison reports']].map(p => '<button class="homebtn" data-top="' + p[0] + '" style="border:3px solid #b45309;font-weight:800;font-size:16px">' + T(p[1], p[2]) + '</button>').join('') + '</div>' + '<div class="homegrid" style="margin-bottom:12px">' + [['pinc', '👥', 'كشف حساب العميل', 'Customer statement'], ['pins', '🏭', 'كشف حساب المورد', 'Supplier statement'], ['pincc', '🏷️', 'مراكز التكلفة (مربوطة بالعملاء)', 'Cost centers (linked to customers)'], ['pinct', '📑', 'العقود', 'Contracts'], ['pindb', '📊', 'لوحة التحكم (Dashboard)', 'Dashboard']].map(p => '<button class="homebtn" data-pin="' + p[0] + '" style="border:3px solid #2563eb;font-weight:700"><span>' + p[1] + '</span>⭐ ' + T(p[2], p[3]) + '</button>').join('') + '</div>' + '<div class="homegrid">' + R.map((r, i) => '<button class="homebtn" data-hb="' + i + '"><span>' + r[2] + '</span>' + T(r[3], r[4]) + '</button>').join('') + '</div>';
-    h += '<div class="card"><small class="hint">' + T('أدوات إضافية: ', 'More tools: ') + [['files', 'الملفات', 'Files'], ['cmp', 'فروقات التقارير', 'Report differences'], ['sup', 'الموردين ومراكز التكلفة', 'Suppliers & cost centers'], ['merge', 'دمج الملفات', 'Merge files'], ['alink', 'الربط التلقائي', 'Auto-link'], ['fs', 'دراسة الجدوى الكاملة', 'Full feasibility study'], ['guides', 'أدلة الربط', 'Guides']].map(m => '<a href="#" data-mt="' + m[0] + '">' + T(m[1], m[2]) + '</a>').join(' · ') + '</small></div>';
+    h += '<div class="homegrid" style="margin-bottom:12px">' + [['guide2','📊 التحليل المالي','📊 Financial analysis'],['notes','🔎 تقارير Audit — مراجعة القيود والملاحظات','🔎 Audit reports — entry review & notes'],['full:owner','👑 تقرير صاحب رأس المال','👑 Owner report'],['full:acct','🧮 التقرير الشامل للمحاسب','🧮 Accountant comprehensive report'],['cmp2','⚖️ تقارير المقارنات','⚖️ Comparison reports']].map(p => '<button class="homebtn" data-top="' + p[0] + '" style="border:3px solid #b45309;font-weight:800;font-size:16px">' + T(p[1], p[2]) + '</button>').join('') + '</div>' + '<div class="homegrid" style="margin-bottom:12px">' + [['pinc', '👥', 'كشف حساب العميل', 'Customer statement'], ['pins', '🏭', 'كشف حساب المورد', 'Supplier statement'], ['pincc', '🏷️', 'مراكز التكلفة (مربوطة بالعملاء)', 'Cost centers (linked to customers)'], ['pinct', '📑', 'العقود', 'Contracts'], ['pindb', '📊', 'لوحة التحكم', 'Dashboard']].map(p => '<button class="homebtn" data-pin="' + p[0] + '" style="border:3px solid #2563eb;font-weight:700"><span>' + p[1] + '</span>⭐ ' + T(p[2], p[3]) + '</button>').join('') + '</div>' + '<div class="homegrid">' + R.map((r, i) => '<button class="homebtn" data-hb="' + i + '"><span>' + r[2] + '</span>' + T(r[3], r[4]) + '</button>').join('') + '</div>';
+    h += '<div class="card"><small class="hint">' + T('أدوات إضافية: ', 'More tools: ') + [['files', 'الملفات', 'Files'], ['cmp', 'فروقات التقارير', 'Report differences'], ['sup', 'الموردين ومراكز التكلفة', 'Suppliers & cost centers'], ['merge', 'دمج الملفات', 'Merge files'], ['alink', 'الربط التلقائي', 'Auto-link'], ['feas', 'دراسة جدوى مبسطة (قوالب جاهزة)', 'Simplified feasibility (templates)'], ['fs', 'دراسة جدوى تفصيلية', 'Detailed feasibility study'], ['guides', 'أدلة الربط', 'Guides']].map(m => '<a href="#" data-mt="' + m[0] + '">' + T(m[1], m[2]) + '</a>').join(' · ') + '</small></div>';
     return h;
   }
   function go(tab, sub) { const S = H().S; if (sub) window.__ACCT.sub = sub; S.tab = tab; window.__render(); window.scrollTo(0, 0); }
@@ -55,7 +55,7 @@
     document.getElementById('hm-api').onclick = () => go('conn');
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  EXT.tabs.push(['home', 'الرئيسية: التقارير']); EXT.views.home = view; EXT.binds.home = bind;
+  EXT.tabs.push(['home', '🏠 الرئيسية']); EXT.views.home = view; EXT.binds.home = bind;
   EXT.fsxUrl = '1-fs-export.js?v=1796682100';
   EXT.menu = [['home', '🏠 الرئيسية', '🏠 Home'],
     ['#', 'التقارير', 'Reports'],
@@ -80,7 +80,8 @@
     ['ai', '🤖 المساعد الذكي', '🤖 AI assistant'],
     ['#', 'أدوات أخرى', 'Other'],
     ['invread', '🧾 قراءة الفواتير وتحليلها', '🧾 Invoice reader'],
-    ['fs', '📐 دراسة جدوى', '📐 Feasibility study'],
+    ['feas', '📐 دراسة جدوى مبسطة (قوالب جاهزة)', '📐 Simplified feasibility (templates)'],
+    ['fs', '📐 دراسة جدوى تفصيلية', '📐 Detailed feasibility study'],
     ['pbi3', '🔌 Power BI', '🔌 Power BI'],
     ['act', '🧊 ميزانية مصغرة لنشاط', '🧊 Activity mini balance sheet'],
     ['guide', '📖 دليل المستخدم', '📖 User guide'],
@@ -104,10 +105,27 @@
     ['١١. الطباعة والتصدير', 'زر الطباعة / PDF يفتح نافذة الطباعة بنظافة. زر Excel يحفظ ملفًا بنفس الأرقام. لا يظهر أي اسم برنامج في الطباعة أو الملف، فقط اسما المعدّين.'],
     ['١٢. مشاكل شائعة', 'لا تظهر أرقام: تأكد من اختيار الفترة وتحميل الملف. حساب غير موجود في المعاينة: اكتب اسمه أو كوده كما في دليل حساباتك. الفاتورة لم تُقرأ: صوّر بوضوح أو جرّب PDF.']
   ];
+  const GEN = [
+    ['1. Loading files', 'Open the Files tab. Drop the journal or statement file (Excel or CSV) or click to choose it. Upload all files at once. Check the columns were recognised (date, entry number, account, debit, credit, cost center). Files stay in your browser only.'],
+    ['2. Direct Daftra connection', 'From the menu choose Pull from Daftra. Enter the company name (subdomain) and the API key from your Daftra account settings, then pull. The key stays in your browser and is sent only to Daftra. Pulling is read-only: writing to Daftra is disabled in this version, so nothing is created or changed there from here.'],
+    ['3. Period filter', 'In any report pick From and To only. Headline figures use entries inside the period. What is before the period enters the opening balance for custodies and partners.'],
+    ['4. Reports', 'Expenses report: totals per account with folded detail. Comprehensive report: income, balance sheet and cost centers. Asset purchases (such as cars) appear in their own column and do not enter cost or profit. Every report has print/PDF and Excel export, with only the preparers names.'],
+    ['5. Notes report', 'Shows possibly duplicated entries at three levels (A, B, C); these are possibilities, not confirmed errors. Review both entries together before judging.'],
+    ['6. Custodies and partners', 'Custody: a positive balance means he owes, negative means owed to him. Partner is the reverse: positive means owed to him. Opening + movement = closing. A receipt with no matching expense appears as an unjustified amount.'],
+    ['7. AI assistant: reading invoices', 'Put a free Gemini key in the AI assistant tab. Attach and upload the invoice image, PDF or Excel. It reads supplier, date, number, VAT number, barcode, discount, amount before tax, tax and total, and stops without preparing an entry if the sum does not match, tax is not about 15%, the supplier VAT number is invalid, or direction is unclear. Note: images and files are sent to the AI provider to be read, and the key is kept in the session only unless you choose to remember it; you can clear it with Clear all keys. It then prepares a purchase-entry preview for review only. Writing to Daftra is disabled in this version, so the entry is not sent there (draft or otherwise); post it yourself in Daftra after reviewing the preview.'],
+    ['8. Matching a bank transfer receipt', 'Upload the invoice and the transfer receipt together or one after the other, in any order. They are linked by amount, supplier name, reference and date into one entry: purchases + tax + supplier + payment from bank. If the amount differs, the difference is shown and you write: partial payment, bank fees, or withholding. The result is an entry preview for review only, because writing to Daftra is disabled in this version.'],
+    ['9. Checking a supplier before adding', 'Write: add supplier (name). It first searches the loaded/pulled data with approximate name matching and replies exists with its details, or not found. Actually adding to Daftra is disabled in this version, so add it yourself in Daftra when needed.'],
+    ['10. Posting in Daftra', 'Writing to Daftra is disabled in this version: no entries or invoices are sent to it, neither as draft nor final. The tool prepares previews and files for review, and actual posting is done by you inside Daftra. AI invoice reading runs on your own key, and uploaded files are sent to the AI provider you chose.'],
+    ['10b. Activity mini balance sheet', 'Open Activity mini balance sheet. Pick the cost center or type a word such as air-conditioning, then Show. Revenue, expense, cash and bank movement, manager and partner positions and unclear points appear. It relies on loaded or Daftra-pulled data.'],
+    ['11. Printing and export', 'The print/PDF button opens a clean print window. The Excel button saves a file with the same figures. No software name appears in print or file, only the preparers names.'],
+    ['12. Common problems', 'No figures appear: check the period selection and file loading. Account not found in the preview: write its name or code as in your chart of accounts. Invoice not read: photograph clearly or try a PDF.']
+  ];
+  const enG = () => !!(window.I18N && I18N.en && I18N.en());
+  const TG = (a, e) => enG() ? e : a;
   const norm = s => String(s).replace(/[\u064B-\u0652ـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').toLowerCase();
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const body = q => { const n = norm(q || '').trim(); const rows = G.filter(g => !n || norm(g[0] + ' ' + g[1]).includes(n)); return rows.length ? rows.map(g => '<div class="card" style="margin:8px 0"><h3 style="margin:0 0 6px">' + esc(g[0]) + '</h3><p style="margin:0;line-height:1.9">' + esc(g[1]) + '</p></div>').join('') : '<p class="muted">لا نتائج.</p>'; };
-  const view = () => '<div class="card"><h3>📖 دليل المستخدم</h3><input id="gd-q" placeholder="ابحث في الدليل..." style="width:100%;max-width:420px"></div><div id="gd-b">' + body('') + '</div>';
+  const body = q => { const n = norm(q || '').trim(); const L = enG() ? GEN : G; const rows = L.filter(g => !n || norm(g[0] + ' ' + g[1]).includes(n)); return rows.length ? rows.map(g => '<div class="card" style="margin:8px 0"><h3 style="margin:0 0 6px">' + esc(g[0]) + '</h3><p style="margin:0;line-height:1.9">' + esc(g[1]) + '</p></div>').join('') : '<p class="muted">' + TG('لا نتائج.', 'No results.') + '</p>'; };
+  const view = () => '<div class="card"><h3>📖 ' + TG('دليل المستخدم', 'User guide') + '</h3><input id="gd-q" placeholder="' + TG('ابحث في الدليل...', 'Search the guide...') + '" style="width:100%;max-width:420px"></div><div id="gd-b">' + body('') + '</div>';
   const bind = () => { const i = document.getElementById('gd-q'); if (i) i.oninput = () => { document.getElementById('gd-b').innerHTML = body(i.value); }; };
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   E.tabs.push(['guide', '📖 دليل المستخدم']); E.views.guide = view; E.binds.guide = bind;
@@ -128,8 +146,9 @@
     ensureMenu();
     if (window.__render) try { window.__render(); } catch (e) { }
   };
+  const renameFsTab = () => { const E = window.EXT; if (!E || !E.tabs) return; const t = E.tabs.find(x => x[0] === 'fs'); const lbl = '📐 دراسة جدوى تفصيلية'; if (t && t[1] !== lbl) t[1] = lbl; };
   setInterval(() => {
-    reg(); ensureMenu();
+    reg(); ensureMenu(); renameFsTab();
     const h = document.getElementById('fs-host'); if (!h) return;
     let b = document.getElementById('fs-keybtn');
     { const sr = hostRoot(); if (sr && !sr.getElementById && !sr.__rhs) { } if (sr && !sr.querySelector('#rh-sty')) { const s = document.createElement('style'); s.id = 'rh-sty'; s.textContent = '.asb{display:none!important}.asp{inset-inline-start:auto!important;inset-inline-end:16px!important}'; sr.appendChild(s); } }
