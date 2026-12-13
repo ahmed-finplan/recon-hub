@@ -635,7 +635,7 @@
     if (/^(expense_direct_cost|cost_of_revenue)$/.test(t)) return 'تكلفة المبيعات';
     if (/^(expense_depreciation|depreciation)$/.test(t)) return 'مصروفات الإهلاك';
     if (/^(expense|expenses)$/.test(t)) return /commission|advertising|marketing|تسويق|عمولات تطبيقات/i.test(n) ? 'مصروفات بيعية وتسويقية' : /raw material|consumables|goods for resale|تكلفة مشتريات|مواد خام/i.test(n) ? 'تكلفة المبيعات' : 'مصروفات إدارية وعمومية';
-    return null;
+    const CM = root.ChartMap; return CM && CM.typeCat ? CM.typeCat(type, name) : null;
   }
   function classifyInfo(name, code, type) {
     const tc = typeCat(type, name); if (tc) return { cat: tc, src: 'type', codeCat: defaultL2(code, name) };
