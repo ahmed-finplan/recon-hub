@@ -43,15 +43,16 @@
     A.BAD.n = 0; A.BAD.ex = []; Core.toNum.AMB.n = 0; Core.toNum.AMB.ex = [];
     const by = k => ST.files.filter(f => f.kind === k); const B = { pipes: [], err: [] };
     const run = (label, fn) => { try { return fn(); } catch (e) { B.err.push(label + ': ' + e.message); return null; } };
-    const tbAll = by('tb').concat(by('tbg'));
+    const isRepSubset = f => /(?:^|[-_])(?:isr|bsr)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(f.name || '') || (/القسم/.test((f.aoa[0] || []).join('|')) && /القيمة/.test((f.aoa[0] || []).join('|')) && /المستوى/.test((f.aoa[0] || []).join('|'))); // ISR/BSR comparison subsets never compete with the full TB/chart
+    const tbAll = by('tb').concat(by('tbg')).filter(f => !isRepSubset(f));
     // One cumulative TB only: a fresh pull replaces old files at intake, and
     // here the cumulative pull file wins over year TBs / old uploads. Any
     // remaining same-scope duplicates block reports via the gate below.
     const tbCum = tbAll.filter(f => !/(?:-|_)20\d\d\.(?:csv|xlsx?)$/i.test(f.name));
-    const tbF = tbCum.find(f => /(?:daftra|odoo)-trial-balance\.csv$/i.test(f.name)) || tbCum[0] || tbAll.slice().sort((a, b) => ((b.name.match(/20\d\d/) || [0])[0]) - ((a.name.match(/20\d\d/) || [0])[0]))[0], coaF = by('coa')[0];
+    const tbF = tbCum.find(f => /(?:daftra|odoo)-trial-balance\.csv$/i.test(f.name)) || tbCum[0] || tbAll.slice().sort((a, b) => ((b.name.match(/20\d\d/) || [0])[0]) - ((a.name.match(/20\d\d/) || [0])[0]))[0], coaF = by('coa').filter(f => !isRepSubset(f))[0];
     B.dupSources = [];
     if (tbCum.length > 1) B.dupSources.push('ميزان مراجعة تراكمي مكرر: ' + tbCum.map(f => f.name).join(' + '));
-    if (by('coa').length > 1) B.dupSources.push('دليل حسابات مكرر: ' + by('coa').map(f => f.name).join(' + '));
+    if (by('coa').filter(f => !isRepSubset(f)).length > 1) B.dupSources.push('دليل حسابات مكرر: ' + by('coa').filter(f => !isRepSubset(f)).map(f => f.name).join(' + '));
     if (tbF) {
       const tbP = run('ميزان المراجعة', () => tbF.kind === 'tb' ? A.pqTB(tbF.aoa) : A.genericTB(tbF.aoa));
       if (tbP) {
@@ -185,7 +186,7 @@
   }
 
   // ------------------------------------------------------------ statements
-  const ACCDEP_UI = /مجمع\s*(ال)?(إهلاك|اهلاك)|accumulated\s+depreciation/i;
+  const ACCDEP_UI = /مجمع\s*(ال)?(إهلاك|اهلاك)|(إهلاك|اهلاك|استهلاك)\s*(متراكم|مجمع)|accum\.?\s*(ulated)?\s*(depreciation|amorti[sz]ation)|allowance for (doubtful|bad)|مخصص (ال)?ديون (الم)?مشكوك/i;
   const NOTE_OF = t => /ثابتة|ممتلكات/.test(t) ? '٧' : /متداولة/.test(t) && /أصول/.test(t) ? '٤–٦' : /خصوم متداولة/.test(t) ? '٩–١٠' : /حقوق/.test(t) ? '١١' : '';
   function sectHTML(sec, sign) {
     let h = '<tr class="grp"><td colspan="4">' + esc(sec.title) + '</td></tr>';
@@ -361,13 +362,17 @@
       const rows = ds.rows.map(r => ({ code: normCode(r[iC]), name: String(r[iN] || ''), leaf: iT < 0 || /فرعي/.test(String(r[iT] || '')), cd: dnum(r[iCD]) || 0, cc: dnum(r[iCC]) || 0, md: iMD >= 0 ? dnum(r[iMD]) || 0 : 0, mc: iMC >= 0 ? dnum(r[iMC]) || 0 : 0 })).filter(r => r.code && r.leaf);
       const net = r => r.cd - r.cc, acc = r => ACCDEP_UI.test(r.name) && /^[12]/.test(r.code);
       const sum = pred => R2(rows.filter(pred).reduce((a, r) => a + net(r), 0));
-      const fixedCost = sum(r => /^11/.test(r.code) && !acc(r)), accDep = R2(-sum(acc));
+      const fixedName = r => /معدات|آلات|الات|أثاث|اثاث|سيارات|مركبات|مباني|أراضي|اراضي|أصول ثابتة|اصول ثابتة|equipment|furniture|vehicle|building|land|fixed asset/i.test(r.name) && !/مصروف|إيجار|ايجار|صيانة|expense|rent/i.test(r.name);
+      const currName = r => /بنك|مصرف|نقد|صندوق|خزين|عملاء|عميل|مدينون|مخزون|بضاعة|مقدم|عهد|bank|cash|receivable|inventory|stock|prepaid|custody/i.test(r.name);
+      const isFixed = r => !acc(r) && (fixedName(r) || (/^11/.test(r.code) && !currName(r))); // bank 1101 is current, equipment under 12xx is PPE: substance beats prefix (live trial PPE showed 106,750)
+      const fixedCost = sum(isFixed), accDep = R2(-sum(acc));
       const revDr = rows.filter(r => /^4/.test(r.code)).reduce((a, r) => a + r.md, 0), revCr = rows.filter(r => /^4/.test(r.code)).reduce((a, r) => a + r.mc, 0);
       const expDr = rows.filter(r => /^[56]/.test(r.code)).reduce((a, r) => a + r.md, 0), expCr = rows.filter(r => /^[56]/.test(r.code)).reduce((a, r) => a + r.mc, 0);
       const rev = R2(Math.abs(revCr - revDr) < 0.5 && revCr > 0.5 ? revCr : revCr - revDr);
       const exp = R2(Math.abs(expDr - expCr) < 0.5 && expDr > 0.5 ? expDr : expDr - expCr);
       const eqBook = R2(-sum(r => /^3/.test(r.code)));
-      return { fixedCost, accDep, fixedNet: R2(fixedCost - accDep), currA: sum(r => /^12/.test(r.code)),
+      const assetsTot = R2(sum(r => /^1/.test(r.code)) + sum(r => acc(r) && !/^1/.test(r.code)));
+      return { fixedCost, accDep, fixedNet: R2(fixedCost - accDep), currA: R2(assetsTot - R2(fixedCost - accDep) - R2(sum(r => /^1/.test(r.code) && !/^1[12]/.test(r.code) && !isFixed(r)) + sum(r => acc(r) && !/^1/.test(r.code)) + accDep - accDep)),
         otherA: R2(sum(r => /^1/.test(r.code) && !/^1[12]/.test(r.code)) + sum(r => acc(r) && !/^1/.test(r.code)) + accDep - accDep),
         assets: R2(sum(r => /^1/.test(r.code)) + sum(r => acc(r) && !/^1/.test(r.code))),
         liabCurr: R2(-sum(r => /^21/.test(r.code) && !acc(r))), liabLong: R2(-sum(r => /^22/.test(r.code) && !acc(r))),

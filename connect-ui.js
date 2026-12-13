@@ -146,7 +146,8 @@
   async function pullTry(base, hdr, gf, t) { const today = new Date().toISOString().slice(0, 10); const r = await gf(base + t.path + '?date_from=2015-01-01&date_to=' + today, hdr); if (!r.ok) { log(t.en + ': HTTP ' + r.status + T(' (المسار غير متاح لهذا الحساب/المفتاح؛ البديل: قيد الافتتاحي من القيود أو ملف ميزان المراجعة)', ' (path unavailable for this account/key; fallback: opening entries from journal or trial-balance file)')); return null; } const j = await r.json(); const its = items(j); return its.length ? its.map(x => flat(x)) : null; }
   window.__DAF = { pullTaxRep: (...a) => pullTaxRep(...a), pullExpRep: (...a) => pullExpRep(...a), pullJrep: (...a) => pullJrep(...a), pullRep: (...a) => pullRep(...a), pullTB: (...a) => pullTB(...a), pullTry: (...a) => pullTry(...a) };
   const clearKey = () => { ST._key = ''; const k = document.getElementById('ckey'); if (k) k.value = ''; }; // ST._key feeds the rendered value=, so clearing the input alone would resurrect the key on re-render
-  const cfgNow = () => ({ prog: ST.prog, base: ST.base, user: ST.user, org: ST.org, proxy: ST.proxy, header: ST.header, paths: ST.paths, key: (document.getElementById('ckey') || {}).value ? document.getElementById('ckey').value.trim() : '' });
+  const rememberedKey = () => { try { const c = window.__RHCO && window.__RHCO.conn && window.__RHCO.conn(); return c && c.prog === ST.prog ? (c.key || '') : ''; } catch (e) { return ''; } }; // settings key (remembered, masked) reused in the pull form — live trial showed the field empty despite a remembered key
+  const cfgNow = () => ({ prog: ST.prog, base: ST.base, user: ST.user, org: ST.org, proxy: ST.proxy, header: ST.header, paths: ST.paths, key: ((document.getElementById('ckey') || {}).value || ST._key || rememberedKey() || '').trim() });
   async function testConn() {
     const cfg = cfgNow();
     if (cfg.prog === 'daftra') return H().toast(T('اختبار دفترة من الإعدادات، أو اضغط اسحب الكل.', 'Test Daftra in Settings, or press Pull all.'));
@@ -172,7 +173,7 @@
   async function pull() {
     if (ST.prog !== 'daftra') return pullGeneric();
     if (window.__RHCO && !window.__RHCO.allow()) return H().toast(T('الشركة المحددة غير مفعّلة. فعّلها من الإعدادات أولًا.', 'The selected company is not activated. Activate it in Settings first.'));
-    const key = document.getElementById('ckey').value.trim(), sub = ST.sub.trim().replace(/^https?:\/\//, '').replace(/\..*$/, '');
+    const key = (document.getElementById('ckey').value || ST._key || rememberedKey() || '').trim(), sub = ST.sub.trim().replace(/^https?:\/\//, '').replace(/\..*$/, '');
     if (!sub || !key) return H().toast(T('اكتب النطاق الفرعي ومفتاح الـ API', 'Enter the subdomain and API key'));
     ST.busy = true; ST.jrepOk = false; ST.log = []; ST.cors = false; ST.diag = []; ST.payRows = null; ST.maps = { acc: {}, tre: {} }; window.__render();
     const pullCo = coId(), stale = () => coId() !== pullCo, intakeCo = f => stale() ? Promise.resolve() : window.__INTAKE.intake(f);
@@ -256,7 +257,8 @@
       if (ST.prog === 'zoho') h += '<label>Organization ID<input id="corg" value="' + esc(ST.org) + '" dir="ltr" autocomplete="off"></label><div class="hint">' + T('Zoho يحتاج OAuth: الصق Access Token صالحًا في خانة المفتاح (ينتهي عادة بعد ساعة)، وتأكد أن نطاق zohoapis يطابق مركز بيانات حسابك (السعودية .sa).', 'Zoho needs OAuth: paste a valid access token as the key (usually expires in an hour); the zohoapis domain must match your data centre (Saudi .sa).') + '</div>';
       if (ST.prog === 'generic') h += '<label>' + T('اسم هيدر المفتاح', 'Key header name') + '<input id="cheader" value="' + esc(ST.header || 'Authorization') + '" dir="ltr" autocomplete="off"></label><label>' + T('مسارات مخصصة (اختياري: journals=/...,clients=/...)', 'Custom paths (optional: journals=/...,clients=/...)') + '<input id="cpaths" value="' + esc(ST.paths) + '" dir="ltr" autocomplete="off"></label>';
     }
-    h += '<label>' + (ST.prog === 'zoho' ? 'OAuth access token' : ST.prog === 'odoo' ? T('API key من Odoo (في متصفحك بس)', 'Odoo API key (your browser only)') : 'API key') + '<input id="ckey" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(ST._key || '') + '"></label></div>';
+    if (!ST._key) ST._key = rememberedKey();
+    h += '<label>' + (ST.prog === 'zoho' ? 'OAuth access token' : ST.prog === 'odoo' ? T('API key من Odoo (في متصفحك بس)', 'Odoo API key (your browser only)') : 'API key') + '<input id="ckey" type="password" dir="ltr" autocomplete="off" spellcheck="false" value="' + esc(ST._key || '') + '"></label>' + (rememberedKey() ? '<div class="hint">' + T('المفتاح المحفوظ في الإعدادات لهذه الشركة مستخدم هنا (مخفي).', 'The key remembered in Settings for this company is used here (masked).') + '</div>' : '') + '</div>';
     h += '<details><summary>' + T('مراكز التكلفة: تُكتشف تلقائيًا. (خيار متقدم: اكتب أرقامها يدويًا إن فشل الاكتشاف)', 'Cost centers are discovered automatically. (Advanced: type IDs only if discovery fails)') + '</summary><label>' + T('أرقام مراكز التكلفة (اختياري)', 'Cost-center IDs (optional)') + '<input id="ccids" dir="ltr" placeholder="8,9" style="min-width:160px"></label></details>';
     h += '<div class="hint">' + (ST.prog === 'daftra' ? DAFTRA : window.__APIPROV.TABLES).map(t => '<label style="margin-inline-end:12px"><input type="checkbox" data-t="' + t.id + '"' + (ST.sel[t.id] ? ' checked' : '') + '> ' + esc(t[en() ? 'en' : 'ar']) + '</label>').join('') + '</div>';
     if (window.__APIPROV) { const cov = window.__APIPROV.coverageFor(ST.prog); const stTxt = { ok: '✅ نجح', computed: '🧮 نجح (محسوب)', fail: '✗ فشل', unavailable: '— غير متاح', empty: '○ فارغ' };

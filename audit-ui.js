@@ -279,7 +279,7 @@
     const balEntries = o => o.lines.slice().sort((a, b) => Math.abs(net(b)) - Math.abs(net(a))).slice(0, 8).map(entryRef);
     const negSoft = [];
     Object.values(bal).forEach(o => {
-      if (/مجمع|accumulated|مردودات|مرتجع|خصم مسموح|ضريبة.*(مدفوع|مدخلات|مشتريات)/i.test(o.acct) || /شريك|عهد/.test(o.acct)) return; // natural contra: مردودات مبيعات مدينة، ضريبة مدفوعة مدينة
+      if (/مجمع|متراكم|accum|allowance|مخصص.*(ديون|مشكوك)|مردودات|مرتجع|خصم مسموح|ضريبة.*(مدفوع|مدخلات|مشتريات|مستردة)|vat (receivable|recoverable)/i.test(o.acct) || /شريك|عهد/.test(o.acct)) return; // natural contra: accumulated depreciation/amortisation, allowance, مردودات مبيعات مدينة، ضريبة مدفوعة/مستردة مدينة — credit/debit balance is their normal side
       const debitNature = /^[156]/.test(o.code), creditNature = /^[234]/.test(o.code);
       if (!((debitNature && o.v < -0.01) || (creditNature && o.v > 0.01))) return;
       const hard = /بنك|مصرف|نقد|صندوق|خزين|مخزون|bank|cash|inventory/i.test(o.acct) || /^120[12]/.test(o.code);

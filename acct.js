@@ -56,6 +56,12 @@
     const flat = (aoa.slice(0, 4).map(r => r.map(S).join('|')).join('||'));
     const h0 = (aoa[0] || []).map(S).join('|');
     if (/(?:^|[-_])tax(?:[-_.]|$)|tax-computed/i.test(String(fname || ''))) return null; // tax-rate/computed-tax dataset: its amount column is a rate/total, never a trial balance
+    // ISR/BSR report subsets (Daftra pull daftra-isr.csv / daftra-bsr.csv + year variants,
+    // computed prog-isr/bsr too) are comparison reports, NOT competing trial balances:
+    // detecting them as tbg made the duplicate-source guard block every classified
+    // report and chart setup picked the 10-account ISR instead of the full TB (live trial).
+    if (/(?:^|[-_])(?:isr|bsr)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(String(fname || ''))) return null;
+    if (/القسم/.test(h0) && /القيمة/.test(h0) && /المستوى/.test(h0)) return null; // report-subset shape whatever the file name
     if (/كود الحساب/.test(h0) && /مستوى|مستوي/.test(h0)) return 'coa';
     if (/(^|\|)(code|account code)(\||$)/i.test(h0) && /account name/i.test(h0) && /(^|\|)(type|account_type)(\||$)/i.test(h0)) return 'coa'; // Odoo chart export: Code | Account Name | Type
     if (/الأرصدة/.test(h0) && /الكود/.test(h0)) return 'tb';
@@ -100,7 +106,7 @@
   // inside their level-1 total, so every section sums to the statement total.
   const SHORT_LOAN_RE = /(?:الجزء\s+(?:ال)?متداول|current\s+portion)[^]{0,40}(?:قرض|قروض|تمويل|تسهيلات|loan|financ)|(?:قرض|قروض|تسهيلات|تمويل|loan|borrow|financ)[^]{0,30}(?:قصير|قصيرة|متداول|short|current)|(?:قصير|قصيرة|short)[^]{0,20}(?:قرض|قروض|تسهيلات|loan)/i;
   const LONG_LOAN_RE = /(?:قرض|قروض|تمويل|تسهيلات|loan|mortgage|borrow)[^]{0,30}(?:طويل|طويلة|long)|(?:طويل|طويلة|long)[^]{0,20}(?:قرض|قروض|تمويل|loan)/i;
-  const ACCDEP_RE = /مجمع\s*(ال)?(إهلاك|اهلاك)|accumulated\s+depreciation/i;
+  const ACCDEP_RE = /مجمع\s*(ال)?(إهلاك|اهلاك)|(إهلاك|اهلاك|استهلاك)\s*(متراكم|مجمع)|accum\.?\s*(ulated)?\s*(depreciation|amorti[sz]ation)|allowance for (doubtful|bad)|مخصص (ال)?ديون (الم)?مشكوك/i;
   function defaultL2(code, name) {
     const c = String(code || ''), nm = String(name || ''), d2 = c.slice(0, 2);
     if (ACCDEP_RE.test(nm) && /^[12]/.test(c)) return 'الأصول الثابتة'; // contra-asset by substance, even coded 213xxx under liabilities
@@ -254,7 +260,7 @@
     // documented reclassification (reclass) says otherwise; unknown prefixes get the explicit other bucket
     rows.forEach(r => { const c = String(r['كود الحساب'] || ''); const nc = typeCat(r['نوع الحساب'], r['اسم الحساب']);
       if (nc && !r.reclass) { r['المستوى الثاني'] = nc; r['المستوى الأول'] = ['الأصول المتداولة','الأصول الثابتة'].includes(nc) ? 'الأصول' : ['الخصوم المتداولة','الخصوم طويلة الأجل'].includes(nc) ? 'الخصوم' : nc === 'حقوق الملكية' ? 'حقوق الملكية' : ['إيرادات المبيعات','إيرادات أخرى'].includes(nc) ? 'الإيرادات' : 'المصروفات'; }
-      else if (!r.reclass && /^[1-9]/.test(c)) { const l1c = ACCDEP_RE.test(String(r['اسم الحساب'] || '')) && /^[12]/.test(c) ? 'الأصول' : L1[c[0]]; if (r['المستوى الأول'] !== l1c) { r['المستوى الأول'] = l1c; r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } else if (!r['المستوى الثاني']) r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } });
+      else if (!r.reclass && /^[1-9]/.test(c)) { const nm0 = String(r['اسم الحساب'] || ''); const l1c = (ACCDEP_RE.test(nm0) && /^[12]/.test(c)) || /ضريب[ةه].{0,30}(مدخلات|مستردة|مستحقة لنا|مدينة)|input vat|vat (receivable|recoverable|input)/i.test(nm0) ? 'الأصول' : /ضريب[ةه].{0,30}(مخرجات|مستحقة|دائنة)|output vat|vat payable/i.test(nm0) ? 'الخصوم' : L1[c[0]]; if (r['المستوى الأول'] !== l1c) { r['المستوى الأول'] = l1c; r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } else if (!r['المستوى الثاني']) r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } });
     const byCode = {}; merged.t.rows.forEach(r => { if (!r.directParent) byCode[r['كود الحساب']] = r; });
     const sum = f => rows.filter(f).reduce((a, r) => a + r.net, 0);
     const st = pre => sum(r => r['كود الحساب'].startsWith(pre));
@@ -650,7 +656,8 @@
     const nm = nameCat(name, type);
     if (codeCat) {
       // the name overrides the code only when it clearly says cost of sales or depreciation expense and the code puts it on the balance sheet or in revenue
-      if (codeCat === 'الأصول الثابتة' && /ضريب[ةه].{0,30}مدخلات|مدخلات.{0,20}ضريب|input vat|vat (receivable|recoverable|input)/i.test(String(name || ''))) return { cat: 'الأصول المتداولة', src: 'code+name', codeCat };
+      if (/ضريب[ةه].{0,30}(مدخلات|مستردة|مستحقة لنا|مدينة)|(مدخلات|مستردة).{0,20}ضريب|input vat|vat (receivable|recoverable|input)/i.test(String(name || ''))) return { cat: 'الأصول المتداولة', src: 'code+name', codeCat }; // VAT receivable is a current asset even coded 215xxx under liabilities
+      if (/ضريب[ةه].{0,30}(مخرجات|مستحقة|دائنة)|(مخرجات|مستحقة).{0,20}ضريب|output vat|vat payable/i.test(String(name || ''))) return { cat: 'الخصوم المتداولة', src: 'code+name', codeCat };
       // presentation: bank/cash/receivables/inventory/prepaid are current even under a fixed-asset code prefix (e.g. bank 1101)
       if (codeCat === 'الأصول الثابتة' && /بنك|مصرف|نقد|صندوق|خزين|عملاء|عميل|مدينون|ذمم مدينة|مخزون|بضاعة|مقدم|عهد|bank|cash|receivable|inventory|stock|prepaid|custody/i.test(String(name || '')) && !/مجمع|إهلاك|اهلاك|accumulated/i.test(String(name || ''))) return { cat: 'الأصول المتداولة', src: 'code+name', codeCat };
       // presentation: VAT/tax payable is current even under a long-term code prefix (e.g. VAT 2212)
@@ -731,8 +738,8 @@
     // Ahmed's evidence for the quarter's net (4-5k) — vanished; classifying it
     // as output (مستحقة) counted settlement + payment twice.
     const isSettleAcct = l => (/تحت التسوية|تسويات ضريبية|تسوية ضريبة|هيئة الزكاة|zatca|under settlement|tax settlement/i.test(String(l.acct || '')) && (/^215/.test(l.code) || /^2212/.test(l.code) || /^[12]/.test(l.code) || !l.code)) || (/مستحقة|payable/i.test(String(l.acct || '')) && /^215/.test(l.code) && !/^2150+1/.test(l.code) && /قيمة مضافة|value added|\bvat\b/i.test(String(l.acct || '')));
-    const isIn = l => isVat(l) && !isSettleAcct(l) && (/^2150+2/.test(l.code) || /مدخلات|مشتريات|مدفوعة|قابلة للخصم|مستردة|input|recoverable/i.test(String(l.acct || '')));
-    const isOut = l => isVat(l) && !isSettleAcct(l) && !isIn(l) && (/^2150+1/.test(l.code) || /مخرجات|مبيعات|محصلة|مستحقة|output/i.test(String(l.acct || '')));
+    const isIn = l => isVat(l) && !isSettleAcct(l) && (/^2150+2/.test(l.code) || /مدخلات|مشتريات|مدفوعة|قابلة للخصم|مستردة|مستحقة لنا|input|recoverable|receivable/i.test(String(l.acct || '')));
+    const isOut = l => isVat(l) && !isSettleAcct(l) && !isIn(l) && (/^2150+1/.test(l.code) || /مخرجات|مبيعات|محصلة|مستحقة|output|payable/i.test(String(l.acct || '')));
     const isGenVat = l => isVat(l) && !isSettleAcct(l) && !isOut(l) && !isIn(l);
     // Purchase base lines: expenses/cost (5xxx), fixed assets, inventory, WIP.
     // Receivables, custody and partner current accounts are never a purchase base.
@@ -842,7 +849,15 @@
       if (!e.excluded) {
         // A clearing shape inside a closing/depreciation/fee/income-tax entry
         // is not a VAT settlement; returns are never clearing either.
-        const clearing = !blockKind && !e.retSales && !e.retPurch && outDr > 0.005 && inCr > 0.005 && e.revDr < 0.005 && e.purchCr < 0.005;
+        // Gross-by-center settlement (live trial): per center, Dr VAT output / Cr VAT input /
+        // Cr VAT payable (Operations 9,750/5,400/4,350) and Dr VAT receivable / Cr VAT input
+        // (Admin 4,500, Marketing 600). All lines are VAT accounts and there is no revenue,
+        // purchase, cash, customer or supplier counterpart: by substance this nets the
+        // period's output against input. Reading the receivable debits as carried input and
+        // only Operations as settled showed payable 4,350 instead of net receivable 750.
+        const netting = !blockKind && L.length >= 2 && L.every(l => isVat(l) || isSettleAcct(l)) && (outDr > 0.005 || inCr > 0.005) && (genL.length > 0 || stL.length > 0 || descSettle || (outDr > 0.005 && inCr > 0.005)) && e.revDr < 0.005 && e.revCr < 0.005 && e.purchDr < 0.005 && e.purchCr < 0.005;
+        if (netting) { e.retSales = false; e.retPurch = false; }
+        const clearing = netting || (!blockKind && !e.retSales && !e.retPurch && outDr > 0.005 && inCr > 0.005 && e.revDr < 0.005 && e.purchCr < 0.005);
         const cashPartnerCr = sum(L.filter(l => (isCashL(l) || /جاري|شريك|partner/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.cr);
         const cashPartnerDr = sum(L.filter(l => (isCashL(l) || /جاري|شريك|partner/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.dr);
         if (clearing) {
