@@ -47,8 +47,10 @@
     const ds = ((window.__H && window.__H.S && window.__H.S.ds) || []).find(d => d.headers && (d.headers.includes('كود الحساب') || d.headers.some(h => /^(code|account code)$/i.test(String(h).trim()))) && (d.headers.includes('اسم الحساب') || d.headers.some(h => /^account name$/i.test(String(h).trim()))) && !d.headers.includes('مدين') && !d.headers.includes('دائن'));
     const bal = {}; [...((D && D.opnAll) || []), ...((D && D.L) || [])].forEach(l => { const k = String(l.code || ''); bal[k] = (bal[k] || 0) + net(l); });
     const move = {}; ((D && D.L) || []).forEach(l => { move[String(l.code || '')] = (move[String(l.code || '')] || 0) + 1; });
-    if (ds) { const ic = ds.headers.findIndex(h => /^(كود الحساب|code|account code)$/i.test(String(h).trim())), inm = ds.headers.findIndex(h => /^(اسم الحساب|account name)$/i.test(String(h).trim())), ity = ds.headers.findIndex(h => /^(نوع الحساب|type|account_type)$/i.test(String(h).trim()));
-      return { src: 'دليل الحسابات المحمّل', hasCoa: true, list: ds.rows.map(r => ({ code: String(r[ic] || '').trim(), name: String(r[inm] || '').trim(), type: ity >= 0 ? String(r[ity] || '').trim() : '' })).filter(a => a.code || a.name).map(a => ({ ...a, bal: r2(bal[a.code] || 0), moves: move[a.code] || 0 })) }; }
+    if (ds) { const ic = ds.headers.findIndex(h => /^(كود الحساب|code|account code)$/i.test(String(h).trim())), inm = ds.headers.findIndex(h => /^(اسم الحساب|account name)$/i.test(String(h).trim())), ity = ds.headers.findIndex(h => /^(نوع الحساب|type|account_type)$/i.test(String(h).trim())), ipar = ds.headers.findIndex(h => /^(الحساب الأب|parent code|parent account)$/i.test(String(h).trim()));
+      const seenC = {}; // z61: dedupe identical code+name (chart loaded twice) — duplicate rows spawned duplicate classification notes for 1111/1121/1131/1144
+      const list = ds.rows.map(r => ({ code: String(r[ic] || '').trim(), name: String(r[inm] || '').trim(), type: ity >= 0 ? String(r[ity] || '').trim() : '', parent: ipar >= 0 ? String(r[ipar] || '').trim() : '' })).filter(a => (a.code || a.name) && !(seenC[a.code + '|' + a.name] && (seenC[a.code + '|' + a.name] = 1)) && (seenC[a.code + '|' + a.name] = 1)).map(a => ({ ...a, bal: r2(bal[a.code] || 0), moves: move[a.code] || 0 }));
+      return { src: 'دليل الحسابات المحمّل', hasCoa: true, list }; }
     const seen = {}; ((D && D.L) || []).forEach(l => { seen[String(l.code || '') + '|' + l.acct] = { code: String(l.code || ''), name: l.acct, type: l.acctType || '', bal: r2(bal[String(l.code || '')] || 0), moves: move[String(l.code || '')] || 0 }; });
     return { src: 'الحسابات الظاهرة في القيود (لا يوجد ملف دليل حسابات محمّل)', list: Object.values(seen) };
   }
@@ -60,6 +62,13 @@
     if (/^2211|^221/.test(c)) return ['2', 'التزامات — موردون (طرف مقابل، الاسم لا يغير المجموعة)', 'عالية'];
     if (/دفعات?\s*مقدمة\s*من\s*(ال)?عملاء|مقدمات?\s*(من\s*)?(ال)?عملاء|التزام\s*عقد|contract\s*liability|customer\s*advance/i.test(n)) return ['2', 'التزامات — دفعات مقدمة من عملاء (التزام عقد IFRS 15)', 'عالية'];
     if (/^1204/.test(c)) return ['1', 'أصول — عملاء (طرف مقابل، الاسم لا يغير المجموعة)', 'عالية'];
+    // z61 substance first: prepaid/deferred/accrued/provision/advance names are
+    // balance-sheet accounts even when they contain إيجار/تأمين/مورد/إيرادات.
+    if (/مقدم|prepaid/i.test(n) && !/من\s*(ال)?عملاء/.test(n)) return ['1', 'أصول — مدفوع مقدمًا/دفعات مقدمة', 'عالية'];
+    if (/مؤجلة|مؤجل|deferred/i.test(n)) return ['2', 'التزامات — إيرادات مؤجلة/التزام عقد', 'عالية'];
+    if (/مخصص|provision/i.test(n) && !/مصروف/.test(n)) return ['2', 'التزامات — مخصصات', 'عالية'];
+    if (/مستحق|accrued/i.test(n) && /^2/.test(c)) return ['2', 'التزامات — مستحقات', 'عالية'];
+    if (/مستحق|accrued/i.test(n)) return null; // expense-side accrued (5205 رواتب مستحقة) is legitimate by substance
     // Operating-expense context beats asset nouns: maintenance, rental, licences, fuel...
     if (/صيانة|إصلاح|اصلاح|تأجير|ايجار|إيجار|تجديد\s*(رخص|استمار)|رخص|لوحات|محروقات|وقود|تأمين|maintenance|repair|rental|licen[cs]e/i.test(n)) return ['5', 'مصروفات تشغيلية (صيانة/تأجير/رخص ليست أصلًا)', 'عالية'];
     if (/جاري\s+(الشريك|الشركاء)|رأس\s*المال|راس\s*المال|أرباح\s+(مبقاة|محتجزة|مرحلة)|احتياطي|capital|retained/i.test(n)) return ['3', 'حقوق ملكية (جاري الشريك ممكن 33/34 أو 1212)', 'عالية'];
@@ -101,7 +110,7 @@
     const actualParent = code => { const c = String(code || ''); let best = '';
       Object.keys(nameByCode).forEach(k => { if (k !== c && c.startsWith(k) && k.length > best.length) best = k; });
       return best; };
-    const parentKey = code => { const c = String(code || ''), ap = actualParent(c); if (ap) return ap;
+    const parentKey = (code, acct) => { if (acct && acct.parent) return String(acct.parent); const c = String(code || ''), ap = actualParent(c); if (ap) return ap; // z61: chart parent column wins; prefix alone made siblings (611/6110) parent/child
       if (/^12041/.test(c)) return '12041'; if (/^1204/.test(c)) return '1204';
       if (/^2211/.test(c)) return '2211'; if (/^1212/.test(c)) return '1212';
       const imp = implicitParent(c); return imp ? imp.split(' ')[0] : (c.length >= 2 ? c.slice(0, 1) : c); };
@@ -111,7 +120,7 @@
     Object.values(names).forEach(group => {
       const byCode = {}; group.forEach(a => { if (a.code && !byCode[a.code]) byCode[a.code] = a; });
       const allAccts = Object.values(byCode); if (allAccts.length < 2) return;
-      const byParent = {}; allAccts.forEach(a => (byParent[parentKey(a.code)] = byParent[parentKey(a.code)] || []).push(a));
+      const byParent = {}; allAccts.forEach(a => (byParent[parentKey(a.code, a)] = byParent[parentKey(a.code, a)] || []).push(a));
       Object.values(byParent).filter(g => g.length >= 2).forEach(accts => {
       const otherParent = allAccts.filter(a => parentKey(a.code) !== parentKey(accts[0].code));
       const isClient = accts.some(a => /^1204/.test(a.code));
@@ -145,7 +154,8 @@
     const codeSet = new Set(list.map(a => a.code)), implicit = [], orphans = [];
     list.forEach(a => {
       const natT = String(a.type || '').trim().toLowerCase().replace(/[\s-]+/g, '_'); const natureKnown = /^(asset_|liability_|equity|income|expense|current_assets|fixed_assets|current_liabilities|non_current_liabilities|cost_of_revenue|other_income|depreciation|prepayments|bank_and_cash|receivable|payable|credit_card|expenses|current_year_earnings)/.test(natT); // Odoo nature is source truth: 400xxx cost / 500xxx sales / 604000 equity are NOT wrong-group
-      const exp = natureKnown ? null : expectedGroup(a.name, a.code), first = String(a.code || '')[0];
+      const typeGroup = /أصول/.test(a.type || '') ? '1' : /التزامات|خصوم/.test(a.type || '') ? '2' : /حقوق/.test(a.type || '') ? '3' : /إيرادات/.test(a.type || '') ? '4' : /تكلفة|مصروفات/.test(a.type || '') ? '5' : null; // z61: Arabic chart types are explicit nature
+      const exp = (natureKnown || (typeGroup && typeGroup === String(a.code || '')[0]) || (typeGroup === '5' && String(a.code || '')[0] === '6')) ? null : expectedGroup(a.name, a.code), first = String(a.code || '')[0];
       const partnerOk = /جاري\s+(الشريك|الشركاء)/.test(a.name) && (/^1212/.test(a.code) || /^[34]/.test(a.code));
       if (exp && first && exp[0] !== first && !(exp[0] === '5' && first === '6') && !partnerOk) {
         const sug = exp[0] + String(a.code).slice(1);
@@ -156,11 +166,11 @@
       }
       if (/^2211/.test(a.code) && /عميل|عملاء/.test(a.name)) push('دليل الحسابات', 'high', T('عميل تحت أكواد الموردين', 'Customer under supplier codes'), a.code + ' - ' + a.name, a.bal, T('2211 مجموعة موردين', '2211 is suppliers'), T('انقله لأكواد العملاء 12041 بقيد تصحيح بالرصيد.', 'Move to customer codes.'));
       if (/^12041/.test(a.code) && /مورد/.test(a.name)) push('دليل الحسابات', 'high', T('مورد تحت أكواد العملاء', 'Supplier under customer codes'), a.code + ' - ' + a.name, a.bal, T('12041 مجموعة عملاء', '12041 is customers'), T('انقله لأكواد الموردين 2211 بقيد تصحيح بالرصيد.', 'Move to supplier codes.'));
-      if (hasCoa && a.code.length >= 4 && ![...codeSet].some(c => c !== a.code && a.code.startsWith(c))) {
+      if (hasCoa && a.code.length >= 4 && !(a.parent && codeSet.has(String(a.parent))) && ![...codeSet].some(c => c !== a.code && a.code.startsWith(c))) {
         const par = implicitParent(a.code);
         if (par && /^[1-6]\d+$/.test(a.code)) implicit.push({ a, par }); else orphans.push(a);
       }
-      if (hasCoa && a.moves > 0 && list.some(b => b.code !== a.code && b.code.startsWith(a.code)))
+      if (hasCoa && a.moves > 0 && list.some(b => b.code !== a.code && (b.parent ? String(b.parent) === a.code : b.code.startsWith(a.code)))) // z61: actual children only — 6110 is sibling of 611 (parent 61), not its child
         push('دليل الحسابات', 'low', T('ترحيل على حساب أب له حسابات فرعية', 'Posting to parent account with children'), a.code + ' - ' + a.name, a.bal,
           T('عليه ' + a.moves + ' سطر قيد وله حسابات فرعية تحته', 'Has postings and child accounts'), T('رحّل على الحساب الفرعي المناسب بس.', 'Post to child accounts only.'));
     });
@@ -399,6 +409,105 @@
       fri.reduce((t, es) => t + es.reduce((a, l) => a + (l.dr || 0), 0), 0),
       T('قيود بمبالغ كبيرة مؤرخة بيوم الجمعة (عطلة). ممكن تكون ترحيل متأخر مشروع، لكن التاريخ غير المعتاد يستحق عينة مراجعة.', 'Large entries dated Friday (weekend).'),
       T('راجع عينة من المستندات وتأكد إن تاريخ القيد هو تاريخ العملية فعلًا.', 'Sample-check source documents and dates.'), fri.slice(0, 10).map(es => entryRef(es[0])));
+    // 16) z61 period-end review (chartered-accountant style): balances still
+    // open at period end are findings even when the last movement is recent —
+    // a partial settlement/payment must not hide the aged residual (FIFO).
+    const _push0 = push; let _pe = 0; push = (...a) => { _pe++; _push0(...a); }; // as-of note only if period-end findings exist (clean data stays clean)
+    const openOldest = (o, side) => { const f = fifo(o, side); return f.open.length ? { ...f.open[0], age: age(f.open[0].d) } : null; };
+    Object.values(accts).forEach(o => {
+      const bal = r2(o.bal), nm = o.acct || '';
+      // accrued / GOSI / zakat provision unpaid at period end
+      if (bal < -0.005 && (/مستحق|accrued/i.test(nm) && /^2/.test(o.code) && !/ضريب|vat/i.test(nm) || /تأمينات اجتماعية مستحقة|gosi/i.test(nm) || /مخصص الزكاة|زكاة مستحقة/i.test(nm))) {
+        const op = openOldest(o, 'cr');
+        if (op && (op.age >= 25 || String(op.d).slice(0, 7) < String(asOf).slice(0, 7)))
+          push('مستحقات غير مسددة', op.age >= 60 ? 'high' : 'med', T('مصروف مستحق غير مسدد في نهاية الفترة', 'Accrued expense unpaid at period end'), o.k, -bal,
+            T('الرصيد الدائن ' + fmt(-bal) + ' وأقدم جزء مفتوح ' + fmt(op.a) + ' من ' + op.d + ' — ' + ageTxt(op.d, op.age) + '. الاستحقاق اتسجل لكن السداد/المعالجة لسه ما حصلتش.', 'Credit balance ' + fmt(-bal) + ', oldest open ' + fmt(op.a) + ' from ' + op.d + '.'),
+            T('طابق مع كشف الجهة/كشف الرواتب وسدد أو وثّق سبب التأخير، وتأكد إن مصروف الفترة اللي بعدها مش مكرر عند السداد.', 'Reconcile and pay or document delay; avoid double expense on payment.'), refs(o));
+      }
+      // prepaid incomplete amortisation / schedule verification
+      if (bal > 0.005 && isPrepaid(o)) {
+        const paid = o.lines.reduce((t, l) => t + (l.dr || 0), 0), amort = o.lines.reduce((t, l) => t + (l.cr || 0), 0);
+        const first = o.lines.find(l => (l.dr || 0) > 0.005), a1 = first ? age(first.date) : 0;
+        if (paid > 0.005 && amort < paid * 0.5 && a1 >= 60)
+          push('مدفوع مقدمًا', 'med', T('مدفوع مقدمًا إطفاؤه ناقص', 'Prepaid with incomplete amortisation'), o.k, bal,
+            T('اتدفع ' + fmt(paid) + ' من ' + (first ? first.date : '') + ' (' + ageTxt(first ? first.date : '', a1) + ') واتطفى منه ' + fmt(amort) + ' بس، والباقي ' + fmt(bal) + '. غالبًا إطفاء شهور فاتت ما اتسجلش فالمصروف ناقص والربح مضخّم.', 'Paid ' + fmt(paid) + ', amortised only ' + fmt(amort) + ', balance ' + fmt(bal) + '.'),
+            T('احسب الإطفاء المستحق لحد ' + asOf + ' من العقد/الوثيقة وسجله: من ح/ المصروف إلى ح/ ' + nm + '، واعمل جدول إطفاء شهري.', 'Record amortisation due to ' + asOf + ' per contract; set monthly schedule.'), refs(o));
+        else if (bal > 0.005)
+          push('مدفوع مقدمًا', 'low', T('رصيد مدفوع مقدمًا قائم — تحقق من جدول الإطفاء', 'Prepaid balance outstanding — verify amortisation schedule'), o.k, bal,
+            T('الرصيد ' + fmt(bal) + ' (مدفوع ' + fmt(paid) + '، مطفى ' + fmt(amort) + ') في نهاية الفترة ' + asOf + '.', 'Balance ' + fmt(bal) + ' at period end.'),
+            T('طابق مع العقد وتأكد إن الجزء الخاص بالفترة اتحمّل مصروف وإن الباقي يخص فترات جاية فعلًا.', 'Agree to contract; confirm current-period portion expensed.'), refs(o));
+      }
+      // supplier advance residual aged (FIFO oldest, partial settlement does not hide it)
+      if (bal > 0.005 && /دفعات\s*مقدمة\s*(للموردين|موردين)|supplier advance/i.test(nm)) {
+        const op = openOldest(o, 'dr');
+        if (op && op.age >= 60) push('مورد مدين قديم', op.age >= 180 ? 'high' : 'med', T('دفعة مقدمة لمورد باقية قديمة بدون فاتورة', 'Aged supplier advance residual without invoice'), o.k, bal,
+          T('الباقي المدين ' + fmt(bal) + ' وأقدم جزء مفتوح ' + fmt(op.a) + ' من ' + op.d + ' — ' + ageTxt(op.d, op.age) + '، حتى لو حصل تسوية جزئية بعد كده.', 'Residual ' + fmt(bal) + ', oldest open from ' + op.d + '.'),
+          T('اطلب الفاتورة/التسليم أو استرد الباقي، ولو المورد تعثر اعمل مخصص اضمحلال.', 'Obtain invoice/delivery or refund; provide if doubtful.'), refs(o));
+      }
+      // credit card unpaid at period end (FIFO open charge)
+      if (bal < -0.005 && /بطاقة\s*ائتمان|credit\s*card/i.test(nm)) {
+        const op = openOldest(o, 'cr');
+        if (op && op.age >= 10) push('بطاقة ائتمان', op.age >= 45 ? 'high' : 'med', T('بطاقة ائتمان غير مسددة/غير مطابقة في نهاية الفترة', 'Credit card unpaid/unreconciled at period end'), o.k, -bal,
+          T('الرصيد الدائن ' + fmt(-bal) + ' وأقدم حركة مفتوحة ' + fmt(op.a) + ' من ' + op.d + ' — ' + ageTxt(op.d, op.age) + '. دورة سابقة اتسددت لكن الحركة دي لسه مفتوحة.', 'Balance ' + fmt(-bal) + ', oldest open charge from ' + op.d + '.'),
+          T('طابق كشف البطاقة سطر سطر، سدد المستحق قبل الفوائد، وسجل أي رسوم/فوائد غير مسجلة.', 'Reconcile card statement line by line and pay.'), refs(o));
+      }
+      // facilities outstanding with no interest accrued on that facility
+      if (bal < -0.005 && /تسهيلات|سحب على المكشوف|facility|overdraft/i.test(nm)) {
+        const first = o.lines.find(l => (l.cr || 0) > 0.005), a1 = first ? age(first.date) : 0;
+        const entKeys = new Set(o.lines.map(l => l.ek || (String(l.date).slice(0, 4) + '|' + (l.no || ''))));
+        const intOnFac = ALL.filter(l => entKeys.has(l.ek || (String(l.date).slice(0, 4) + '|' + (l.no || ''))) && /فوائد|فائدة|تكلفة تمويل|interest/i.test(l.acct || '')).length;
+        if (a1 >= 60 && !intOnFac) push('قروض / تسهيلات', 'med', T('تسهيلات قائمة بدون فوائد مستحقة مسجلة عليها', 'Facilities outstanding with no interest accrued'), o.k, -bal,
+          T('اتسحبت من ' + (first ? first.date : '') + ' (' + ageTxt(first ? first.date : '', a1) + ') والباقي ' + fmt(-bal) + ' بعد سداد جزئي، ومفيش قيد فوائد مرتبط بالتسهيلات دي (الرسوم لوحدها مش فوائد).', 'Drawn ' + (first ? first.date : '') + ', balance ' + fmt(-bal) + ', no interest entry.'),
+          T('اطلب كشف التسهيلات من البنك وسجل الفائدة المستحقة لحد ' + asOf + ': من ح/ تكلفة تمويل إلى ح/ فوائد مستحقة، وطابق الرصيد.', 'Obtain facility statement; accrue interest to period end.'), refs(o));
+      }
+      // long-term loan: current portion not reclassified
+      if (bal < -0.005 && /قروض.*طويلة|long.?term.*loan/i.test(nm)) {
+        const paidInst = o.lines.reduce((t, l) => t + (l.dr || 0), 0);
+        const hasCurrent = Object.values(accts).some(x => /الجزء المتداول.*قروض|قروض.*قصيرة|current portion/i.test(x.acct || '') && Math.abs(x.bal) > 0.005);
+        if (paidInst > 0.005 && !hasCurrent) push('قروض / تسهيلات', 'med', T('قرض طويل الأجل بدون إعادة تصنيف الجزء المتداول', 'Long-term loan with no current portion reclassified'), o.k, -bal,
+          T('رصيد القرض ' + fmt(-bal) + ' واتسددت أقساط ' + fmt(paidInst) + ' في الفترة، لكن مفيش حساب «الجزء المتداول من القروض» برصيد. أقساط السنة الجاية التزام متداول (IAS 1) وغيابها بيحسّن السيولة شكليًا.', 'Loan ' + fmt(-bal) + ', instalments paid ' + fmt(paidInst) + ', no current portion.'),
+          T('من جدول السداد، حوّل أقساط الـ12 شهر الجاية: من ح/ ' + nm + ' إلى ح/ الجزء المتداول من القروض طويلة الأجل.', 'Reclassify next-12-month instalments to current liabilities (IAS 1).'), refs(o));
+      }
+      // partner drawings outstanding vs partner current
+      if (bal > 0.005 && /مسحوبات.*شركاء|drawings/i.test(nm)) {
+        const pc = Object.values(accts).filter(x => /جاري\s*(الشريك|الشركاء)/.test(x.acct || '')).reduce((t, x) => t + Math.max(0, -x.bal), 0);
+        push('أطراف ذات علاقة', 'med', T('مسحوبات شركاء قائمة في نهاية الفترة', 'Partner drawings outstanding at period end'), o.k, bal,
+          T('المسحوبات المدينة ' + fmt(bal) + ' مقابل جاري شركاء دائن ' + fmt(pc) + '. المسحوبات مش مصروف ولا توزيع معتمد لحد ما الشركاء يقروها، وبتقلل حقوق الملكية فعليًا.', 'Drawings ' + fmt(bal) + ' vs partner current credit ' + fmt(pc) + '.'),
+          T('وثّق قرار الشركاء: تتقفل في الجاري/الأرباح الموزعة أو تتسدد نقدًا، وافصح عنها كطرف ذي علاقة (IAS 24).', 'Document partner decision; close to current/distribution or repay; IAS 24.'), refs(o));
+      }
+      // inventory period-end verification
+      if (bal > 0.005 && /مخزون|inventory/i.test(nm) && !/مخصص|هبوط/.test(nm))
+        push('مخزون', 'low', T('مخزون قائم في نهاية الفترة — جرد وتقييم', 'Inventory on hand at period end — count and valuation'), o.k, bal,
+          T('رصيد المخزون ' + fmt(bal) + ' في ' + asOf + ' وآخر حركة ' + lastMove(o) + '. المخزون الراكد أو التالف بيضخّم الأصول والربح لو ما اتعملش هبوط.', 'Inventory ' + fmt(bal) + ' at period end.'),
+          T('اعمل جرد فعلي وطابقه، وراجع صافي القيمة القابلة للتحقق (IAS 2) وسجل هبوط المخزون الراكد/التالف.', 'Physical count; NRV review (IAS 2); write down obsolete stock.'), refs(o));
+      // deferred revenue / contract liability outstanding
+      if (bal < -0.005 && /إيرادات مؤجلة|التزامات عقود|deferred revenue|contract liabilit/i.test(nm))
+        push('إيراد مؤجل', 'med', T('إيراد مؤجل/التزام عقد قائم في نهاية الفترة', 'Deferred revenue / contract liability outstanding'), o.k, -bal,
+          T('الرصيد الدائن ' + fmt(-bal) + ' في ' + asOf + ': فلوس اتقبضت أو اتفوترت ولسه ما اتقدمتش الخدمة/البضاعة، فمش إيراد الفترة (IFRS 15).', 'Credit balance ' + fmt(-bal) + ' not yet earned (IFRS 15).'),
+          T('طابق مع العقود وجدول الاعتراف بالإيراد، واعترف بس بالجزء المنفذ، وافصح عن التزام العقد.', 'Agree to contracts and recognition schedule; recognise only performed part.'), refs(o));
+      // estimated provisions (EOS / warranty)
+      if (bal < -0.005 && /مخصص.*(نهاية الخدمة|ضمان|منافع)|end.of.service|warranty provision/i.test(nm))
+        push('مخصصات تقديرية', 'low', T('مخصص تقديري قائم — راجع أساس التقدير', 'Estimated provision outstanding — review basis'), o.k, -bal,
+          T('رصيد المخصص ' + fmt(-bal) + ' في نهاية الفترة. المخصصات تقديرات: لو الأساس قديم أو المطالبات الفعلية مختلفة، الربح والالتزام غلط.', 'Provision ' + fmt(-bal) + '.'),
+          T('راجع دراسة/حساب المخصص (IAS 19 لنهاية الخدمة، IAS 37 للضمان) وحدّثه ببيانات الفترة.', 'Review provision calculation and update.'), refs(o));
+    });
+    // depreciation per class without asset cost
+    Object.values(accts).filter(o => /مجمع\s*إهلاك|accumulated depreciation/i.test(o.acct || '') && o.bal < -0.005).forEach(o => {
+      const cls = (o.acct || '').replace(/مجمع\s*إهلاك\s*/g, '').trim();
+      const cost = Object.values(accts).filter(x => x !== o && /^1/.test(x.code) && !/مجمع|مصروف/.test(x.acct || '') && cls && (x.acct || '').includes(cls.split(' ')[0]) && x.bal > 0.005).reduce((t, x) => t + x.bal, 0);
+      if (cost <= 0.005) push('أصل / إهلاك', 'high', T('إهلاك بدون تكلفة أصل في نفس الفئة', 'Depreciation with no asset cost in class'), o.k, -o.bal,
+        T('مجمع إهلاك «' + cls + '» رصيده ' + fmt(-o.bal) + ' لكن مفيش حساب تكلفة أصل بنفس الفئة برصيد مدين في القيود. يا الأصل مش مسجل، يا الإهلاك اترحل على فئة غلط، يا الأصل اتباع ومجمعه ما اتقفلش.', 'Accumulated depreciation ' + fmt(-o.bal) + ' with no matching asset cost.'),
+        T('طابق سجل الأصول الثابتة فئة فئة: سجل الأصل الناقص أو صحح فئة الإهلاك أو اقفل مجمع الأصل المستبعد.', 'Reconcile fixed-asset register by class.'), refs(o));
+    });
+    // VAT net receivable carried forward after settlement
+    const vatNet = Object.values(accts).filter(o => /ضريبة قيمة مضافة|vat/i.test(o.acct || '')).reduce((t, o) => t + o.bal, 0);
+    if (vatNet > 0.005) push('ضريبة قيمة مضافة', 'low', T('ضريبة قيمة مضافة مستردة مرحلة لنهاية الفترة', 'VAT receivable carried forward at period end'), T('حسابات ضريبة القيمة المضافة', 'VAT accounts'), vatNet,
+      T('صافي حسابات الضريبة مدين ' + fmt(vatNet) + ' في ' + asOf + ' (تسوية سابقة + مدخلات بعدها). ده رصيد مستحق الاسترداد أو الترحيل للفترة الجاية، مش مصروف.', 'Net VAT debit ' + fmt(vatNet) + ' carried forward.'),
+      T('رحّله في إقرار الفترة الجاية كرصيد دائن مرحل أو اطلب استرداده، وطابقه مع تقرير الضريبة.', 'Carry forward in next return or claim refund; reconcile.'), []);
+    push = _push0;
+    if (_pe > 0) push('نطاق المراجعة', 'low', T('تاريخ نهاية فترة المراجعة (as-of): ' + asOf, 'Audit as-of date: ' + asOf), asOf, 0,
+      T('الأعمار محسوبة حتى ' + ((D && D.to) ? 'نهاية الفترة المختارة ' : 'أحدث تاريخ قيد محمّل ') + asOf + '. الأرصدة المفتوحة في التاريخ ده هي موضوع ملاحظات نهاية الفترة.', 'Ages computed to ' + asOf + '.'),
+      T('لو الفترة لسه مفتوحة، حدّث القيود لنهايتها وأعد المراجعة قبل الاعتماد.', 'Refresh journals to period end before relying.'));
   }
   function auditNotes(D) {
     const L = (D && D.L) || [], out = [];
@@ -454,7 +563,7 @@
     Object.values(D.partners || {}).forEach(p => { if (p.close < -1000) push('جاري شريك', 'med', T('جاري شريك رصيده مدين', 'Partner current account debit balance'),
       p.code + ' - ' + p.name, p.close, T('الشريك مدين للشركة بـ' + fmt(-p.close) + ' (رأس مال غير مسدد أو سحوبات فوق إيداعاته)', 'Partner owes the company'),
       T('اتفق على سداد أو إعادة تصنيف موثقة.', 'Agree repayment or documented reclassification.')); });
-    const jari = {}; L.forEach(l => { if (/(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])/.test(l.acct || '') && !/شريك|شركاء/.test(l.acct || '') && !/^(2211|12041|1204|221)/.test(String(l.code || ''))) jari[l.code + ' - ' + l.acct] = 1; });
+    const jari = {}; L.forEach(l => { if (/(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])/.test(l.acct || '') && !/شريك|شركاء|بنك|مصرف/.test(l.acct || '') && !/^(2211|12041|1204|221)/.test(String(l.code || ''))) jari[l.code + ' - ' + l.acct] = 1; }); // z61: بنك الراجحي - حساب جاري is a bank current account, not partner
     Object.keys(jari).forEach(k => push('جاري شريك', 'low', T('حساب فيه «جاري» ولم يُصنف شريكًا', 'Jari account not classified as partner'), k, 0,
       T('كلمة جاري كاملة بدون شريك', 'Whole word jari without partner'), T('راجع دليل الحسابات: هل هو جاري شريك فعلًا؟', 'Check chart of accounts.')));
     try { auditPro(D, push, entryRef); } catch (e) { }

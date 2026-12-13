@@ -42,7 +42,7 @@
   function build() {
     // Self-heal stale persisted state (pre-z57 saves / mixed cached modules):
     // re-detect every pull file from filename+headers, ignoring saved kind.
-    try { const V = '20261213z60'; window.__RH_VER = V;
+    try { const V = '20261213z61'; window.__RH_VER = V;
       ST.files.forEach(f => { const d = A.detect(f.aoa, f.name);
         if (d) f.kind = d;
         else if (/(?:^|[-_])(?:isr|bsr|tax)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(f.name || '')) f.kind = '';
@@ -71,6 +71,32 @@
           B.merged = run('الدمج', () => A.synthMerged(tbP, ST.unclass)); }
         if (B.merged && window.ChartMap) { try { const co = window.__RHCO && window.__RHCO.active ? window.__RHCO.active() : null; const sv = ChartMap.loadSaved(null, co ? co.id : 'default'); if (sv && sv.map) { B.merged.t.rows.forEach(r => { const _sv = sv.map[r['كود الحساب']] || sv.map[r['اسم الحساب']]; const cat = typeof _sv === 'string' ? _sv : (_sv && _sv.cat); if (cat) { r['المستوى الثاني'] = cat; if (_sv && _sv.targetCode) r['الكود المستهدف'] = _sv.targetCode; r['المستوى الأول'] = ChartMap.L1_OF[cat]; } }); } const hdrs = ST.files.flatMap(f => (f.aoa[0] || []).map(x => String(x || ''))); const det = ChartMap.detectProgram({ headers: hdrs, fname: ST.files.map(f => f.name).join(' '), progHint: co && co.prog ? co.prog : '' }); B.chartWizard = ChartMap.buildWizard(B.merged.t.rows.filter(r => r.posting).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], type: r['نوع الحساب'], debit: r['مدين (SAR)'], credit: r['دائن (SAR)'] })), { detection: det, savedMap: sv ? sv.map : {} }); B.chartMap = B.chartWizard.mapping; if (B.dupSources && B.dupSources.length) { B.chartMap.gate.ok = false; B.dupSources.forEach(d => B.chartMap.gate.blockers.push('مصدر بيانات مكرر يمنع التقارير: ' + d + '. احذف النسخة القديمة أو اسحب من جديد ليستبدلها.')); } } catch (e) { B.err.push('تهيئة الدليل: ' + e.message); } }
         if (B.merged) { B.pipes.push({ key: 'merge', title: 'دمج دليل الحسابات مع ميزان المراجعة', p: B.merged, raw: null }); B.fin = run('القوائم المالية', () => A.financials(B.merged, { days: ST.pdays, vatPct: ST.vatPct })); }
+      }
+    }
+    if (!B.merged) { // z61: chart+journals only — derive TB from journal lines instead of blocking classified/tax
+      const derived = run('ميزان مشتق من القيود', () => {
+        let lines = null;
+        try { const L = window.__STMT && window.__STMT.lines && window.__STMT.lines(); if (L && L.length) lines = L.map(l => ({ date: l.date, code: l.code, acct: l.acct, dr: l.dr, cr: l.cr, acctType: l.acctType || '' })); } catch (e) { }
+        if (!lines) { const d = jrnDs(); if (d) lines = parseJournalDs(d); }
+        if (!lines || !lines.length) return null;
+        let chartRows = [];
+        if (coaF) { const cP = A.pqCoA(coaF.aoa); if (cP) { B.pipes.push({ key: 'coa', title: 'دليل الحسابات', p: cP, raw: coaF.aoa, file: coaF.name }); chartRows = cP.t.rows; } }
+        if (!chartRows.length) { const ds = ((H().S && H().S.ds) || []).find(x => x.headers && !x.headers.includes('مدين') && !x.headers.some(h => /^debit$/i.test(String(h).trim())) && (x.headers.includes('كود الحساب') || x.headers.some(h => /^(account code|code)$/i.test(String(h).trim()))) && (x.headers.includes('اسم الحساب') || x.headers.some(h => /^account name/i.test(String(h).trim()))));
+          if (ds) { const ix = re => ds.headers.findIndex(h => re.test(String(h).trim())); const ic = ix(/^(كود الحساب|account code|code)$/i), inm = ix(/^(اسم الحساب|account name.*)$/i), ity = ix(/^(نوع الحساب|type.*|account type)$/i), ipar = ix(/^(الحساب الأب|parent code|parent account)$/i);
+            chartRows = ds.rows.map(r => ({ code: String(r[ic] ?? '').trim(), name: String(r[inm] ?? '').trim(), type: ity >= 0 ? String(r[ity] ?? '').trim() : '', parent: ipar >= 0 ? String(r[ipar] ?? '').trim() : '' })).filter(r => r.code); } }
+        return A.derivedMerged(lines, chartRows, ST.unclass);
+      });
+      if (derived) { B.merged = derived; B.derived = true; B.sourceLabel = 'مشتق من القيود';
+        if (window.ChartMap) { try { const co = window.__RHCO && window.__RHCO.active ? window.__RHCO.active() : null; const sv = ChartMap.loadSaved(null, co ? co.id : 'default');
+          if (sv && sv.map) B.merged.t.rows.forEach(r => { const _sv = sv.map[r['كود الحساب']] || sv.map[r['اسم الحساب']]; const cat = typeof _sv === 'string' ? _sv : (_sv && _sv.cat); if (cat) { r['المستوى الثاني'] = cat; r['المستوى الأول'] = ChartMap.L1_OF[cat]; } });
+          const hdrs = ST.files.flatMap(f => (f.aoa[0] || []).map(x => String(x || '')));
+          const det = ChartMap.detectProgram({ headers: hdrs, fname: ST.files.map(f => f.name).join(' '), progHint: co && co.prog ? co.prog : '' });
+          B.chartWizard = ChartMap.buildWizard(B.merged.t.rows.filter(r => r.posting).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], type: r['نوع الحساب'], debit: r['مدين (SAR)'], credit: r['دائن (SAR)'] })), { detection: det, savedMap: sv ? sv.map : {} });
+          B.chartMap = B.chartWizard.mapping;
+          if (B.dupSources && B.dupSources.length) { B.chartMap.gate.ok = false; B.dupSources.forEach(d => B.chartMap.gate.blockers.push('مصدر بيانات مكرر يمنع التقارير: ' + d + '.')); }
+        } catch (e) { B.err.push('تهيئة الدليل: ' + e.message); } }
+        B.pipes.push({ key: 'merge', title: 'ميزان مراجعة مشتق من القيود (لا يوجد ملف ميزان محمّل)', p: B.merged, raw: null });
+        B.fin = run('القوائم المالية', () => A.financials(B.merged, { days: ST.pdays, vatPct: ST.vatPct }));
       }
     }
     const st = by('stmt')[0]; if (st) { const p = run('كشف الحساب', () => A.pqStatement(st.aoa)); if (p) { B.stmt = p; B.pipes.push({ key: 'stmt', title: 'كشف حساب العميل', p, raw: st.aoa, file: st.name }); B.cust = A.customerSummary(p.t); } }
@@ -106,6 +132,7 @@
   }
   function reviewCards() {
     const B = ST.built; if (!B || !ST.files.length) return ''; let h = '';
+    if (B.derived) h += '<div class="card" style="border:2px solid #2563eb"><b>مصدر الميزان: مشتق من القيود</b> <span class="hint">لا يوجد ملف ميزان مراجعة محمّل، فجُمعت أرصدة الحسابات من سطور القيود وصُنّفت بشجرة دليل الحسابات. لو حمّلت ميزانًا من البرنامج سيُستخدم هو بدل الاشتقاق.</span></div>';
     if (B.bad && B.bad.n) h += '<div class="card" style="border:2px solid #c0392b"><b>⚠ ' + B.bad.n + ' خلية غير مقروءة كرقم</b> <span class="hint">(عُدّت صفرًا ولم تُدخل في الأرصدة). أمثلة: ' + B.bad.ex.map(esc).join(' ، ') + '. صحّح الملف أو تأكد أنها فعلًا خلايا نصية لا أرقام.</span></div>';
     if (B.bad && B.bad.amb) h += '<div class="card" style="border:2px solid #d9822b"><b>⚠ ' + B.bad.amb + ' رقم غامض</b> <span class="hint">مثل ' + B.bad.ambEx.map(esc).join(' ، ') + ': نقطة وبعدها ثلاث خانات قد تكون فاصل آلاف (1.234 = 1234) أو كسرًا. قُرئت كفاصل عشري. تأكد من تنسيق الأرقام في الملف.</span></div>';
     const cm = B.chartMap;
@@ -658,9 +685,16 @@
   const inp = (id, v, w) => '<input type="number" id="' + id + '" value="' + (v === null || v === undefined ? '' : v) + '" step="0.01" style="min-width:' + (w || 110) + 'px">';
   // VAT from journal lines (when sales invoices are missing or the company books sales/purchases by journal): revenue 4xxx, output VAT 215001, input VAT 215002
   const SETL = /تسوية|تسويه|إقفال|اقفال|سداد|هيئة الزكاة|zatca|settle/i;
-  function jrnDs() { const S = window.__H.S, ds = S.ds || []; const ok = d => d.headers.includes('مدين') && d.headers.includes('دائن') && d.headers.includes('التاريخ') && (d.headers.includes('كود الحساب') || d.headers.includes('الحساب')); return ds.find(d => d.name === 'daftra-api-journals' && ok(d)) || ds.find(ok); }
+  function jrnDs() { const S = window.__H.S, ds = S.ds || []; const has = (d, ar, en) => d.headers.includes(ar) || d.headers.some(h => en.test(String(h).trim())); const ok = d => has(d, 'مدين', /^debit$/i) && has(d, 'دائن', /^credit$/i) && has(d, 'التاريخ', /^date$/i) && (has(d, 'كود الحساب', /^account code$/i) || has(d, 'الحساب', /^account name$/i)); return ds.find(d => d.name === 'daftra-api-journals' && ok(d)) || ds.find(ok); }
+  function parseJournalDs(d) { // Arabic or English journal headers (z61 full-chart scenario is English)
+    const ix = (ar, en) => { const i = d.headers.indexOf(ar); return i >= 0 ? i : d.headers.findIndex(h => en.test(String(h).trim())); };
+    const iD = ix('التاريخ', /^date$/i), iNo = ix('رقم القيد', /^journal no\.?$/i), iC = ix('كود الحساب', /^account code$/i), iN = ix('الحساب', /^account name$/i),
+      iDb = ix('مدين', /^debit$/i), iCr = ix('دائن', /^credit$/i), iDs = ix('بيان القيد', /^description$/i), iCc = ix('مركز التكلفة', /^cost center$/i);
+    const n = x => Core.toNum(x) || 0;
+    return d.rows.map(r => ({ date: String(r[iD] || '').slice(0, 10), no: iNo >= 0 ? r[iNo] : '', code: iC >= 0 ? String(r[iC] ?? '').trim() : '', acct: iN >= 0 ? String(r[iN] ?? '').trim() : '', ds: iDs >= 0 ? String(r[iDs] ?? '') : '', dr: n(r[iDb]), cr: n(r[iCr]), cc: iCc >= 0 ? String(r[iCc] ?? '').trim() : '' })).filter(l => l.date && (l.dr || l.cr));
+  }
   function vatJournals(from, to) {
-    const d = jrnDs(); if (!d) return null; const hx = n => d.headers.indexOf(n), iD = hx('التاريخ'), iC = hx('كود الحساب'), iN = hx('الحساب'), iDb = hx('مدين'), iCr = hx('دائن'), iNo = hx('رقم القيد'), iDs = hx('بيان القيد'), iLs = hx('بيان السطر'), iSrc = hx('نوع المصدر'), iEid = hx('رقم المصدر'), iT = hx('نوع الحساب');
+    const d = jrnDs(); if (!d) return null; const hx = (ar, en) => { const i = d.headers.indexOf(ar); return i >= 0 ? i : (en ? d.headers.findIndex(h => en.test(String(h).trim())) : -1); }, iD = hx('التاريخ', /^date$/i), iC = hx('كود الحساب', /^account code$/i), iN = hx('الحساب', /^account name$/i), iDb = hx('مدين', /^debit$/i), iCr = hx('دائن', /^credit$/i), iNo = hx('رقم القيد', /^journal no\.?$/i), iDs = hx('بيان القيد', /^description$/i), iLs = hx('بيان السطر'), iSrc = hx('نوع المصدر'), iEid = hx('رقم المصدر'), iT = hx('نوع الحساب');
     const typeByCode = {}; (window.__H.S.ds || []).forEach(x => { if (x === d) return; const ic = x.headers.findIndex(h => /^(كود الحساب|الكود|code|account code)$/i.test(String(h).trim())), it = x.headers.findIndex(h => /^(نوع الحساب|type|account_type)$/i.test(String(h).trim())); if (ic < 0 || it < 0) return; x.rows.forEach(r => { const c = String(r[ic] ?? '').trim(), t = String(r[it] ?? '').trim(); if (c && /^(asset_|liability_|equity|income|expense|current assets|fixed assets|current liabilities|cost of revenue|other income|depreciation)/i.test(t)) typeByCode[c] = t; }); }); // Odoo nature from chart: 400xxx cost must not enter VAT sales base
     let bad = 0; const badEx = [];
     const n = x => { const v = Core.toNum(x); if (v === null && String(x === undefined || x === null ? '' : x).trim() !== '' && !/^[-–—_.]+$/.test(String(x).trim())) { bad++; if (badEx.length < 5) badEx.push(String(x)); } return v || 0; };
@@ -732,7 +766,8 @@
         '<tr><td>14</td><td>التصحيحات من الفترات السابقة (بين ±5,000 و±15,000 حسب إرشاد الهيئة الحالي، راجع البوابة)</td><td></td><td></td><td class="n">' + inp('v_corr', V.corr) + '</td><td></td></tr>' +
         '<tr><td>15</td><td>رصيد دائن مرحل من فترة سابقة</td><td></td><td></td><td class="n">' + inp('v_credit', R2(C.credit)) + '</td><td></td></tr>' +
         '<tr class="tot big"><td>16</td><td>صافي الضريبة المستحقة (أو المستردة)</td><td></td><td></td><td class="n">' + fmt(rt.b16) + '</td><td class="hint">(13) + (14) − (15). السالب = رصيد مستحق الاسترداد أو الترحيل</td></tr></tbody></table></div>';
-      h += '<div class="hint" style="margin:4px 0">مصدر أرقام الإقرار: <b>' + esc(C.srcTxt) + '</b></div>';
+      h += '<div class="hint" style="margin:4px 0">مصدر أرقام الإقرار: <b>' + esc(C.srcTxt) + '</b>' + (ST.built.derived ? ' — الميزان مشتق من القيود' : '') + '</div>';
+      if (C.jr && C.jr.settleRecon && C.jr.settleEntries && C.jr.settleEntries.length) { const SR = C.jr.settleRecon; h += '<div class="hint" style="margin:4px 0"><b>مطابقة قيود التسوية مع حسابات الضريبة (كل القيود):</b> مخرجات محسوبة ' + fmt(R2(SR.outVat)) + ' مقابل مخرجات قيد التسوية ' + fmt(R2(SR.settleOut)) + ' — الفرق <b>' + fmt(R2(SR.diffOut)) + '</b>؛ مدخلات محسوبة ' + fmt(R2(SR.inVat)) + '، سوّي منها ' + fmt(R2(SR.settleIn)) + ' والباقي بعد التسوية ' + fmt(R2(SR.remainingIn)) + '؛ صافي ' + (SR.receivable > 0.005 ? 'مسترد/مرحل <b>' + fmt(R2(SR.receivable)) + '</b>' : 'مستحق <b>' + fmt(R2(SR.payable)) + '</b>') + '.</div>'; }
       if (C.dfr) h += '<div class="hint" style="margin:4px 0"><b>مقارنة تقرير دفترة (new_taxes، accrual) لنفس الفترة:</b> مبيعات ' + fmt(R2(C.dfr.salesBase)) + '، تعديلات ' + fmt(R2(C.dfr.salesAdj)) + '، ضريبة مبيعات ' + fmt(R2(C.dfr.outVat)) + '؛ مشتريات ' + fmt(R2(C.dfr.purchBase)) + '، تعديلات ' + fmt(R2(C.dfr.purchAdj)) + '، ضريبة مدفوعة ' + fmt(R2(C.dfr.inVat)) + '؛ أخرى ' + fmt(R2(C.dfr.otherVat)) + '؛ صافي دفترة ' + (C.dfr.netTax === null ? 'غير مذكور' : fmt(R2(C.dfr.netTax))) + '. الإقرار فوق صافي ' + fmt(R2(rt.b16)) + (C.disp && C.disp.reclass === 'journal' ? ' <b>فصل المشتريات:</b> ضريبة مدخلات القيود (215002) لنفس الفترة ' + fmt(R2(C.jIn)) + ' دخلت خانة 7، والباقي من قسم «أخرى» في دفترة ' + fmt(R2(C.other.vat)) + ' سطر تسوية (مخرجات يدوية وقيود تسوية)، فالصافي ما اتغيرش.' : '') + '</div>';
       if (C.jr) h += '<div class="hint" style="margin:4px 0"><b>صافي ضريبة كل ربع في سنة ' + esc(C.jr.year) + ' (مخرجات القيود − مدخلات القيود):</b> ' + C.jr.qs.map(q => 'ربع ' + q.q + ' (' + q.a + ' إلى ' + q.b + '): مخرجات ' + fmt(R2(q.c.outVat)) + ' − مدخلات ' + fmt(R2(q.c.inVat)) + ' = صافي محسوب <b>' + fmt(R2(q.net)) + '</b>' + (q.hasSettle ? ' | قيد التسوية الفعلي <b>' + fmt(R2(q.settleNet)) + '</b> | الفرق <b>' + fmt(R2(q.diffNet)) + '</b>' : ' | لا يوجد قيد تسوية منسوب لهذا الربع')).join(' | ') + '. الإقرار فوق لـ' + esc(C.periodLbl) + ' فقط، اضغط ربع 1 أو ربع 2 لعرض إقرار الربع لوحده، أو «إجمالي السنة» لمجموع أرباع السنة.</div>';
       if (C.tbOnly) h += '<div class="card" style="border:2px solid #d9822b">⚠ <b>الإقرار هنا مبني على ميزان المراجعة فقط:</b> ضريبة المبيعات (خانة 1 و6) تقدير من رصيد ضريبة المخرجات في الميزان (' + fmt(C.tbOut) + ') والمبلغ = الضريبة ÷ 15%، وليس من فواتير أو قيود. الميزان يغطي فترة الميزان لا فترة الإقرار. راجع قبل الاعتماد.</div>';

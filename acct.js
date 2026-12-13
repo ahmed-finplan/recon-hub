@@ -63,7 +63,7 @@
     if (/(?:^|[-_])(?:isr|bsr)(?:[-_.]|$)|income[-_ ]statement|balance[-_ ]sheet/i.test(String(fname || ''))) return null;
     if (/القسم/.test(h0) && /القيمة/.test(h0) && /المستوى/.test(h0)) return null; // report-subset shape whatever the file name
     if (/trial[-_ ]balance|ميزان[-_ ]مراجعة/i.test(String(fname || ''))) return 'tbg'; // pull TB headers carry من تاريخ/إلى تاريخ + مدين/دائن: the journal guard below misread them as journal lines, so classified reports said «load files first» with 19 files loaded (live z56)
-    if (/كود الحساب/.test(h0) && /مستوى|مستوي/.test(h0)) return 'coa';
+    if (/كود الحساب/.test(h0) && /اسم الحساب/.test(h0) && (/مستوى|مستوي|نوع الحساب|الحساب الأب/.test(h0)) && !/مدين|دائن/.test(h0)) return 'coa'; // z61: full-chart daftra-chart (كود/اسم/نوع/الأب/مركز) has no مستوى column and was undetected, so chart+journals built nothing
     if (/(^|\|)(code|account code)(\||$)/i.test(h0) && /account name/i.test(h0) && /(^|\|)(type|account_type)(\||$)/i.test(h0)) return 'coa'; // Odoo chart export: Code | Account Name | Type
     if (/الأرصدة/.test(h0) && /الكود/.test(h0)) return 'tb';
     if (/رقم القيد/.test(h0) && /معّرف|معرف للتحويل/.test(h0)) return 'stmt';
@@ -85,8 +85,8 @@
     p.step('Promoted Headers', 'Table.PromoteHeaders(Source, [PromoteAllScalars=true])', () => fromAoa(aoa, 0));
     const cc = p.t.cols;
     const col = re => cc.find(c => re.test(c));
-    const cCode = col(/كود|^code$|account code/i), cName = col(/اسم|account name|^name$/i), cType = col(/نوع|^type$|account_type/i), cLvl = col(/مستو/), cCost = col(/مركز/), cDepth = col(/عمق|JournalAccount\.level$|^level$/i);
-    p.step('Text-trim account code', 'Table.TransformColumns(..., {{"كود الحساب", each Text.Trim(Text.From(_)), type text}})', t => T(['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مستوى الحساب', 'مركز التكلفة', 'عمق الحساب'], t.rows.filter(r => S(r[cCode]) !== '').map(r => ({ 'كود الحساب': S(r[cCode]), 'اسم الحساب': S(r[cName]), 'نوع الحساب': S(r[cType]), 'مستوى الحساب': S(r[cLvl]), 'مركز التكلفة': S(r[cCost]), 'عمق الحساب': S(r[cDepth]) }))));
+    const cCode = col(/كود|^code$|account code/i), cName = col(/اسم|account name|^name$/i), cType = col(/نوع|^type$|account_type/i), cLvl = col(/مستو/), cCost = col(/مركز/), cDepth = col(/عمق|JournalAccount\.level$|^level$/i), cPar = col(/الأب|parent/i);
+    p.step('Text-trim account code', 'Table.TransformColumns(..., {{"كود الحساب", each Text.Trim(Text.From(_)), type text}})', t => T(['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مستوى الحساب', 'مركز التكلفة', 'عمق الحساب', 'الحساب الأب'], t.rows.filter(r => S(r[cCode]) !== '').map(r => ({ 'كود الحساب': S(r[cCode]), 'اسم الحساب': S(r[cName]), 'نوع الحساب': S(r[cType]), 'مستوى الحساب': S(r[cLvl]), 'مركز التكلفة': S(r[cCost]), 'عمق الحساب': S(r[cDepth]), 'الحساب الأب': S(r[cPar]) }))));
     return p;
   }
   // ---- 2. Trial balance
@@ -712,6 +712,64 @@
   }
 
 
+  // ---- z61: trial balance derived from journal lines + chart classification.
+  // Chart+journals only (no TB file) used to block classified BS/IS/tax with
+  // «load files first» while the dashboard already showed the same journals.
+  // Balances are aggregated per account; classification follows the chart's
+  // own parent chain (level-2 ancestor), so a 300-account chart whose scheme
+  // is 11=current/12=non-current/21/22/41/42/51/61-65 classifies by ITS
+  // hierarchy, not by Daftra prefixes. Source is labelled «مشتق من القيود».
+  function derivedMerged(lines, chartRows, override) {
+    override = override || {};
+    const chart = {};
+    (chartRows || []).forEach(r => { const code = S(r.code || r['كود الحساب'] || r.Code); if (code) chart[code] = { code, name: S(r.name || r['اسم الحساب'] || r.Name), type: S(r.type || r['نوع الحساب'] || r.Type), parent: S(r.parent || r['الحساب الأب'] || r['Parent Code'] || r.parentCode) }; });
+    const catOfAncestor = a => {
+      if (!a) return null; const nm = a.name || '', c = a.code || '';
+      if (/غير\s*(ال)?متداولة|non.?current/i.test(nm) && /^[12]/.test(c)) return c[0] === '1' ? 'الأصول الثابتة' : 'الخصوم طويلة الأجل';
+      if (/متداولة|current/i.test(nm) && /^[12]/.test(c)) return c[0] === '1' ? 'الأصول المتداولة' : 'الخصوم المتداولة';
+      if (/تكلفة|cost of revenue|cogs/i.test(nm)) return 'تكلفة المبيعات';
+      if (/إهلاك|depreciation/i.test(nm) && /^[5-9]/.test(c)) return 'مصروفات الإهلاك';
+      if (/بيع|تسويق|selling|marketing/i.test(nm) && /^[5-9]/.test(c)) return 'مصروفات بيعية وتسويقية';
+      if (/إدارية|عمومية|general|administrative/i.test(nm) && /^[5-9]/.test(c)) return 'مصروفات إدارية وعمومية';
+      if (/مردودات|خصومات المبيعات|returns/i.test(nm)) return 'إيرادات المبيعات'; // contra-revenue nets inside sales
+      if (/إيرادات أخرى|other income/i.test(nm)) return 'إيرادات أخرى';
+      if (/إيرادات|revenue/i.test(nm)) return 'إيرادات المبيعات';
+      if (/حقوق|رأس المال|جارية للشركاء|equity|capital/i.test(nm)) return 'حقوق الملكية';
+      if (/مصروفات|expenses/i.test(nm)) return 'مصروفات أخرى';
+      return null;
+    };
+    const chartCat = code => {
+      let cur = chart[code], guard = 0, l2 = null;
+      while (cur && guard++ < 12) { const cat = catOfAncestor(cur); if (cat && cur.code !== code) l2 = cat; if (!cur.parent || !chart[cur.parent]) break; cur = chart[cur.parent]; }
+      return l2;
+    };
+    const bal = {};
+    (lines || []).forEach(l => {
+      let code = S(l.code || '').replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632)).trim();
+      let acct = S(l.acct || l.name || '');
+      if (!code && acct) { const m = acct.match(/^\s*(\d{1,10})\s*[-–—:]?\s+(.+)$/); if (m) { code = m[1]; acct = m[2].trim(); } }
+      if (!code && !acct) return;
+      const k = code || acct; const o = bal[k] = bal[k] || { code, name: (chart[code] && chart[code].name) || acct || code, type: (chart[code] && chart[code].type) || S(l.acctType || l.type || ''), net: 0 };
+      if (!o.name && acct) o.name = acct;
+      o.net += (+l.dr || 0) - (+l.cr || 0);
+    });
+    const NAMED = [], UNCL = [];
+    const rows = Object.values(bal).map(o => {
+      const net = Math.round(o.net * 100) / 100;
+      let l2 = override[o.code] || override[o.name] || chartCat(o.code);
+      if (!l2) { const inf = classifyInfo(o.name, o.code, o.type); l2 = inf.cat; if (inf.src === 'name' || inf.src === 'conflict') NAMED.push({ key: o.code || o.name, code: o.code, name: o.name, cat: l2, src: inf.src }); }
+      if (!l2) UNCL.push({ code: o.code, name: o.name });
+      return { 'كود الحساب': o.code || o.name, 'اسم الحساب': o.name, 'نوع الحساب': o.type, 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0,
+        'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(o.code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': null,
+        'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: o.code || o.name, derived: true };
+    }).sort((a, b) => String(a['كود الحساب']).localeCompare(String(b['كود الحساب']), undefined, { numeric: true }));
+    const p = new Pipe('Trial balance derived from journals', 'ميزان مراجعة مشتق من القيود', T(['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مدين (SAR)', 'دائن (SAR)', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'Yes / No'], rows));
+    p.steps.push({ label: 'اشتقاق الأرصدة من سطور القيود', m: 'Group journal lines by account code; net = debit - credit; classify by chart parent chain (level-2 ancestor), else nature/name/code. Source: مشتق من القيود (لا يوجد ملف ميزان مراجعة محمّل).', rows: rows.length, before: (lines || []).length, cols: p.t.cols, preview: [] });
+    p.named = NAMED; p.uncl = UNCL; p.derived = true; p.sourceLabel = 'مشتق من القيود';
+    p.hierarchy = { parents: 0, leaves: rows.length, remainders: 0, method: 'journal-derived' };
+    return p;
+  }
+
   // ---- VAT from journal lines. Settlement/payment entries are separated from the period's output/input VAT, quarters carry credits forward, payments are allocated first-in-first-out.
   const isCashL = l => /^120[12]/.test(l.code) || !/قرض|loan|تسهيل/i.test(l.acct || '') && /بنك|مصرف|صندوق|نقد|خزين|bank|cash/i.test(l.acct || '');
   function vatLineClass(acct) { const n = String(acct || ''); if (/صادر|export/i.test(n)) return 'export'; if (/صفري|zero.?rat/i.test(n)) return 'zero'; if (/معف|exempt/i.test(n)) return 'exempt'; return 'std'; }
@@ -742,7 +800,7 @@
     // Income tax (ضريبة الدخل المستحقة) is not VAT: it leaked into the
     // settlement evidence table as a 51,320.60 "payment" (Ahmed screenshot).
     const isIncomeTax = l => /ضريب[ةه]\s*(ال)?دخل|income tax/i.test(String(l.acct || '')) && !/قيمة مضافة|value added|\bvat\b/i.test(String(l.acct || ''));
-    const isVat = l => !isIncomeTax(l) && (/^215/.test(l.code) || ((/^2212/.test(l.code) || /^[12]/.test(l.code) || !l.code) && isVatName(l)));
+    const isVat = l => !isIncomeTax(l) && (/^2150+1|^2150+2/.test(l.code) || ((/^215/.test(l.code) || /^2212/.test(l.code) || /^[12]/.test(l.code) || !l.code) && isVatName(l))); // z61: 2153 تسهيلات ائتمانية is a facility, not VAT — ^215 alone counted its 10,000 drawdown as output VAT
     // Settlement intermediary account (Daftra: ضريبة القيمة المضافة تحت التسوية /
     // تسويات ضريبية / هيئة الزكاة, usually a 215xxx sub-account, sometimes named
     // مستحقة on a code other than 215001). It is neither output nor input VAT:
@@ -1041,7 +1099,9 @@
     entries.forEach(e => { e.scope = e.kind !== 'settlement' ? 'payment' : e.cumulative ? 'cumulative' : 'quarterly'; });
     qsAll.forEach(Q => { const cum = Q.settleEntries.find(e => e.cumulative); if (cum) { const others = Q.settleEntries.filter(e => e !== cum); cum.derivedOut = Q.settleOut - others.reduce((a, e) => a + e.settleOut, 0); cum.derivedIn = Q.settleIn - others.reduce((a, e) => a + e.settleIn, 0); cum.derivedNet = Q.settleNet - others.reduce((a, e) => a + e.settleNet, 0); } });
     const settleTotals = { out: qsAll.reduce((a, Q) => a + (Q.settleEntries.length ? Q.settleOut : 0), 0), inn: qsAll.reduce((a, Q) => a + (Q.settleEntries.length ? Q.settleIn : 0), 0), net: qsAll.reduce((a, Q) => a + (Q.settleEntries.length ? Q.settleNet : 0), 0), pay: entries.filter(e => !e.excluded && e.kind === 'payment').reduce((a, e) => a + e.pay, 0), fine: entries.filter(e => !e.excluded && e.kind).reduce((a, e) => a + (e.fine || 0), 0) };
-    return { cur, qs, qsAll, year: y0, lines: all.length, dups: dupLines.length, dupEx: dupLines.slice(0, 5).map(l => (l.no || '') + ' ' + l.code + ' ' + (l.dr || l.cr)), dedupe: opt.dedupe !== false, settlements: entries.filter(e => e.settle), settleEntries: entries.filter(e => !e.excluded && e.kind).sort((x, z) => x.date < z.date ? -1 : 1), settleTotals, excluded: entries.filter(e => e.excluded), prior };
+    const totOut = qsAll.reduce((a, Q) => a + Q.c.outVat, 0), totIn = qsAll.reduce((a, Q) => a + Q.c.inVat, 0);
+    const settleRecon = { outVat: totOut, inVat: totIn, settleOut: settleTotals.out, settleIn: settleTotals.inn, diffOut: totOut - settleTotals.out, remainingIn: totIn - settleTotals.inn, receivable: totIn - totOut, payable: totOut - totIn }; // z61: whole-journal settlement reconciliation (settlement may span quarters)
+    return { cur, qs, qsAll, year: y0, lines: all.length, dups: dupLines.length, dupEx: dupLines.slice(0, 5).map(l => (l.no || '') + ' ' + l.code + ' ' + (l.dr || l.cr)), dedupe: opt.dedupe !== false, settlements: entries.filter(e => e.settle), settleEntries: entries.filter(e => !e.excluded && e.kind).sort((x, z) => x.date < z.date ? -1 : 1), settleTotals, settleRecon, excluded: entries.filter(e => e.excluded), prior };
   }
   // ---- VAT (ZATCA return layout: 16 boxes) and tax report
   const r2 = x => Math.round(x * 100) / 100;
@@ -1190,7 +1250,7 @@
     return { warn, equity, equityAdj: internal, internal, internalCap, includesProfit, bookProfit, lt, externalRaw, external, externalCap, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, partnersDebit, blocked, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, declDisplay, vatJournalCalc, BAD, classifyInfo, typeCat, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
+  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, declDisplay, vatJournalCalc, BAD, classifyInfo, typeCat, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, derivedMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
     __clearCache: () => { _rcGen++; }, __cacheStats: () => ({ hits: _rcHits, misses: _rcMiss, gen: _rcGen }) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);
