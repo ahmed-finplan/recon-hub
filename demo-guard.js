@@ -11,9 +11,9 @@
      feasibility studies (feas/fs) removed from demo entirely — not in
      SHAREABLE, so old links carrying them are stripped by parsePages and
      the Settings checkboxes no longer offer them. */
-  var SHAREABLE = ['home','acct:cls','acct:tb','acs','pinc','pins','pincc','projd','coll','pindb','pinct','sales','recon','guide','act'];
-  var DEFAULT_PAGES = ['home','acct:cls','acct:tb','pincc','projd','pindb','guide'];
-  var LABELS = {home:'🏠 الرئيسية','acct:cls':'📊 المركز المالي وقائمة الدخل','acct:tb':'⚖️ ميزان المراجعة',acs:'🏦 كشف الحساب',pinc:'⭐ كشف حساب العميل',pins:'⭐ كشف حساب المورد',pincc:'⭐ مراكز التكلفة',projd:'📈 ربحية المشروع / العميل',coll:'💰 التحصيل والمستخلصات',pindb:'📊 لوحة التحكم',pinct:'📑 العقود',sales:'📈 تحليل المبيعات',recon:'🏦 مطابقة الحسابات',guide:'📖 دليل المستخدم',act:'🧊 ميزانية مصغرة لنشاط'};
+  var SHAREABLE = ['home','acct:tb','acs','pinc','pins','pincc','projd','coll','pindb','pinct','sales','recon','guide','act'];
+  var DEFAULT_PAGES = ['home','acct:tb','pincc','projd','pindb','guide'];
+  var LABELS = {home:'🏠 الرئيسية','acct:tb':'⚖️ ميزان المراجعة',acs:'🏦 كشف الحساب',pinc:'⭐ كشف حساب العميل',pins:'⭐ كشف حساب المورد',pincc:'⭐ مراكز التكلفة',projd:'📈 ربحية المشروع / العميل',coll:'💰 التحصيل والمستخلصات',pindb:'📊 لوحة التحكم',pinct:'📑 العقود',sales:'📈 تحليل المبيعات',recon:'🏦 مطابقة الحسابات',guide:'📖 دليل المستخدم',act:'🧊 ميزانية مصغرة لنشاط'};
   function parsePages(param) {
     var list = String(param || '').split(',').map(function (s) { return s.trim(); })
       .filter(function (s) { return SHAREABLE.indexOf(s) >= 0; });
@@ -40,9 +40,11 @@
   /* 2) navigation guard: force allowed tab on every render */
   var S = window.__H && __H.S;
   if (S && !allowedTab(pages, S.tab)) S.tab = 'home';
+  if (window.__ACCT && pages.indexOf('acct:' + window.__ACCT.sub) < 0) window.__ACCT.sub = 'tb';
   var origRender = window.__render;
   if (origRender) window.__render = function () {
     if (S && !allowedTab(pages, S.tab)) S.tab = 'home';
+    if (window.__ACCT && pages.indexOf('acct:' + window.__ACCT.sub) < 0) window.__ACCT.sub = 'tb';
     origRender(); strip();
   };
   /* 3) strip/hide anything outside the permission set */
@@ -52,20 +54,30 @@
     + '#hm-up,#hm-api{display:none!important}';
   document.head.appendChild(css);
   function strip() {
+    document.querySelectorAll('[data-sub]').forEach(function (b) { if (pages.indexOf('acct:' + b.dataset.sub) < 0) b.remove(); });
     document.querySelectorAll('#tabs button').forEach(function (b) {
       if (pages.indexOf(b.dataset.t) < 0) b.remove();
     });
-    document.querySelectorAll('[data-top],[data-pin],[data-mt]').forEach(function (b) {
-      var k = b.dataset.top || b.dataset.pin || b.dataset.mt;
-      if (pages.indexOf(k) < 0 && !allowedTab(pages, tabOf(k))) b.remove();
+    document.querySelectorAll('[data-top],[data-pin],[data-mt],[data-go]').forEach(function (b) {
+      var k = b.dataset.top || b.dataset.pin || b.dataset.mt || b.dataset.go;
+      if (pages.indexOf(k) < 0) b.remove();
+    });
+    /* home report cards carry only an index (data-hb): keep projd(10)/tb(15) cards only when allowed */
+    document.querySelectorAll('[data-hb]').forEach(function (b) {
+      var keep = (b.dataset.hb === '10' && pages.indexOf('projd') >= 0) || (b.dataset.hb === '15' && pages.indexOf('acct:tb') >= 0);
+      if (!keep) b.remove();
+    });
+    /* belt-and-braces: any clickable naming a removed report goes */
+    document.querySelectorAll('button,a').forEach(function (b) {
+      if (/Audit|دراسة جدوى|دراسات الجدوى|التحليل المالي|المركز المالي وقائمة الدخل|الميزانية وقائمة الدخل|feasibility|financial analysis/i.test(b.textContent || '')) b.remove();
     });
     var bar = document.getElementById('databar'); if (bar) bar.remove();
     document.querySelectorAll('a[href*="github.com"],a[href*="github.io/recon-hub"]').forEach(function (a) { a.remove(); });
   }
   document.addEventListener('click', function (e) {
-    var b = e.target.closest && e.target.closest('[data-t],[data-top],[data-pin],[data-mt]');
+    var b = e.target.closest && e.target.closest('[data-t],[data-top],[data-pin],[data-mt],[data-go],[data-hb]');
     if (!b) return;
-    var k = b.dataset.t || b.dataset.top || b.dataset.pin || b.dataset.mt;
+    var k = b.dataset.t || b.dataset.top || b.dataset.pin || b.dataset.mt || b.dataset.go;
     if (k && pages.indexOf(k) < 0 && !allowedTab(pages, tabOf(k))) {
       e.preventDefault(); e.stopPropagation();
     }
