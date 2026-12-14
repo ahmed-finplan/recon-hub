@@ -43,7 +43,7 @@
       const opening = /رصيد افتتاحي|أرصدة افتتاحية|قيد افتتاحي|opening balance/i.test(txt) && !/فاتورة|invoice|bill/i.test(txt);
       if (closing || opening) excludedEk.add(k);
     });
-    const L = D.L.filter(l => !excludedEk.has(l.ek || (l.date + '|' + l.no))), ccOf = l => D.effCc(l) ? D.effCc(l).split(' + ').filter(Boolean) : [];
+    const L = D.L.filter(l => !excludedEk.has(l.ek || (l.date + '|' + l.no))), ccOf = l => String(l.cc || '').split(' + ').map(x => x.trim()).filter(Boolean); // z76 own line tag only, no entry inheritance
     // shares: Daftra percentages when stored, else equal split (never full amount per center)
     const ccShares = l => { const raw = String(l.ccpct || '');
       if (raw.includes('%')) { const parts = []; const re = /([^,()]+?)\s*\(\s*(\d+(?:\.\d+)?)\s*%\)/g; let m;
@@ -152,7 +152,7 @@
     h += '<div class="card"><h3>العقود المسجلة</h3><div class="kpis"><div class="kpi"><small>عدد العقود</small><div>' + rows.length + '</div></div><div class="kpi ok"><small>إجمالي قيمة العقود (بدون ضريبة)</small><div>' + fmt(tot(4)) + '</div></div><div class="kpi"><small>المفوتر (بدون ضريبة)</small><div>' + fmt(tot(6)) + '</div></div><div class="kpi bad"><small>التكلفة الفعلية</small><div>' + fmt(tot(8)) + '</div></div></div>' +
       tbl(['#', 'المشروع', 'العميل', 'مركز التكلفة', 'قيمة العقد (بدون ضريبة)', 'قيمة العقد (شاملة)', 'المفوتر (بدون ضريبة)', 'نسبة الإنجاز % (مفوتر ÷ عقد)', 'التكلفة الفعلية', 'ربح/خسارة فعلي (إيراد − تكلفة)', 'هامش متوقع (عقد − تكلفة)', 'من', 'إلى', 'الشروط'], rows.concat([['', 'الإجمالي (العقود المسجلة فقط)', '', '', tot(4), tot(5), tot(6), tot(4) ? R2(tot(6) / tot(4) * 100) : '', tot(8), tot(9), tot(10), '', '', 'المتبقي من العقود: ' + fmt(R2(tot(4) - tot(6)))]]), { num: [4, 5, 6, 7, 8, 9, 10], limit: 301 }) +
       '<div class="row" style="margin-top:8px">' + C.items.map((c, i) => '<span style="margin:2px"><button class="b" data-ct-open="' + i + '">كشف: ' + esc(c.project) + '</button> <button class="b r" data-ct-del="' + i + '">حذف</button></span>').join('') + '</div>' +
-      '<div class="hint">الإيراد والتكلفة من قيود اليومية حسب مركز التكلفة (إن كان القيد موزعًا على عدة مراكز تُحسب الأسطر كاملة لكل مركز مذكور). لو مركز التكلفة مشترك بين أكثر من عميل، الإيراد المعروض للعقد هو إيراد عميله نفسه فقط من فواتيره، أما التكلفة فهي تكلفة المركز كاملة غير موزعة فقد تتكرر بين العقود ويكون الربح أقل من الحقيقي. المفوتر = إيراد حسابات 4 المرتبط بقيود العميل، والتكلفة من حسابات 5 و6. قيود الإقفال الحقيقية (تصفير إيراد/مصروف مقابل حقوق ملكية) والافتتاحي مستبعدة حتى لو موسومة بمركز تكلفة' + (X && X.excludedEntries ? ' (استُبعد ' + X.excludedEntries + ' قيد)' : '') + '. لم يُختبر على بيانات دفترة الحقيقية بعد.</div></div>';
+      '<div class="hint">الإيراد والتكلفة من قيود اليومية حسب مركز التكلفة (إن كان السطر موزعًا على عدة مراكز تُقسم قيمته بنسب دفترة ولا تتكرر كاملة). لو مركز التكلفة مشترك بين أكثر من عميل، الإيراد المعروض للعقد هو إيراد عميله نفسه فقط من فواتيره، أما التكلفة فهي سطور المركز الفعلية بنسبها، ولا تُجمع مراكز أخرى لمجرد ورودها في قيود تحصيل العميل. المفوتر = إيراد حسابات 4 المرتبط بقيود العميل، والتكلفة من حسابات 5 و6. قيود الإقفال الحقيقية (تصفير إيراد/مصروف مقابل حقوق ملكية) والافتتاحي مستبعدة حتى لو موسومة بمركز تكلفة' + (X && X.excludedEntries ? ' (استُبعد ' + X.excludedEntries + ' قيد)' : '') + '. لم يُختبر على بيانات دفترة الحقيقية بعد.</div></div>';
     return h;
   }
   function bindContracts() {
