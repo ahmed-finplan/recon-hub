@@ -11,9 +11,9 @@
      feasibility studies (feas/fs) removed from demo entirely — not in
      SHAREABLE, so old links carrying them are stripped by parsePages and
      the Settings checkboxes no longer offer them. */
-  var SHAREABLE = ['home','acct:tb','acs','pinc','pins','pincc','projd','coll','pindb','pinct','sales','recon','guide','act'];
-  var DEFAULT_PAGES = ['home','acct:tb','pincc','projd','pindb','guide'];
-  var LABELS = {home:'🏠 الرئيسية','acct:tb':'⚖️ ميزان المراجعة',acs:'🏦 كشف الحساب',pinc:'⭐ كشف حساب العميل',pins:'⭐ كشف حساب المورد',pincc:'⭐ مراكز التكلفة',projd:'📈 ربحية المشروع / العميل',coll:'💰 التحصيل والمستخلصات',pindb:'📊 لوحة التحكم',pinct:'📑 العقود',sales:'📈 تحليل المبيعات',recon:'🏦 مطابقة الحسابات',guide:'📖 دليل المستخدم',act:'🧊 ميزانية مصغرة لنشاط'};
+  var SHAREABLE = ['home','acct:tb','acs','pinc','pins','pincc','projd','coll','pindb','pinct','sales','recon','guide','act','conn'];
+  var DEFAULT_PAGES = ['home','conn','acct:tb','pincc','projd','pindb','guide'];
+  var LABELS = {home:'🏠 الرئيسية','acct:tb':'⚖️ ميزان المراجعة',acs:'🏦 كشف الحساب',pinc:'⭐ كشف حساب العميل',pins:'⭐ كشف حساب المورد',pincc:'⭐ مراكز التكلفة',projd:'📈 ربحية المشروع / العميل',coll:'💰 التحصيل والمستخلصات',pindb:'📊 لوحة التحكم',pinct:'📑 العقود',sales:'📈 تحليل المبيعات',recon:'🏦 مطابقة الحسابات',guide:'📖 دليل المستخدم',act:'🧊 ميزانية مصغرة لنشاط',conn:'☁ ربط الشركة بـAPI'};
   function parsePages(param) {
     var list = String(param || '').split(',').map(function (s) { return s.trim(); })
       .filter(function (s) { return SHAREABLE.indexOf(s) >= 0; });
