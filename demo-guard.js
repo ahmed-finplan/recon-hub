@@ -1,4 +1,4 @@
-/* demo-guard.js — limited-permission share/demo mode (z88).
+/* demo-guard.js — limited-permission share/demo mode (z88, z90 removals).
    Active only when auth.js set window.__RH_DEMO (link ?demo=1&pages=...).
    Owner chooses allowed pages in Settings; the share link carries them.
    Demo never sees settings/connection/AI keys/upload/export or real data:
@@ -7,9 +7,13 @@
    hides the data bar / file inputs, and seeds demo data only. */
 (function () {
   'use strict';
-  var SHAREABLE = ['home','acct:cls','acct:tb','acs','pinc','pins','pincc','projd','coll','pindb','pinct','sales','recon','notes','guide2','feas','fs','guide','act'];
-  var DEFAULT_PAGES = ['home','acct:cls','acct:tb','pincc','projd','pindb','notes','guide2','feas','fs','guide'];
-  var LABELS = {home:'🏠 الرئيسية','acct:cls':'📊 المركز المالي وقائمة الدخل','acct:tb':'⚖️ ميزان المراجعة',acs:'🏦 كشف الحساب',pinc:'⭐ كشف حساب العميل',pins:'⭐ كشف حساب المورد',pincc:'⭐ مراكز التكلفة',projd:'📈 ربحية المشروع / العميل',coll:'💰 التحصيل والمستخلصات',pindb:'📊 لوحة التحكم',pinct:'📑 العقود',sales:'📈 تحليل المبيعات',recon:'🏦 مطابقة الحسابات',notes:'🔎 تقارير Audit',guide2:'📊 التحليل المالي',feas:'📐 دراسة جدوى مبسطة',fs:'📐 دراسة جدوى تفصيلية',guide:'📖 دليل المستخدم',act:'🧊 ميزانية مصغرة لنشاط'};
+  /* z90: Audit notes/reports (notes), financial analysis (guide2) and
+     feasibility studies (feas/fs) removed from demo entirely — not in
+     SHAREABLE, so old links carrying them are stripped by parsePages and
+     the Settings checkboxes no longer offer them. */
+  var SHAREABLE = ['home','acct:cls','acct:tb','acs','pinc','pins','pincc','projd','coll','pindb','pinct','sales','recon','guide','act'];
+  var DEFAULT_PAGES = ['home','acct:cls','acct:tb','pincc','projd','pindb','guide'];
+  var LABELS = {home:'🏠 الرئيسية','acct:cls':'📊 المركز المالي وقائمة الدخل','acct:tb':'⚖️ ميزان المراجعة',acs:'🏦 كشف الحساب',pinc:'⭐ كشف حساب العميل',pins:'⭐ كشف حساب المورد',pincc:'⭐ مراكز التكلفة',projd:'📈 ربحية المشروع / العميل',coll:'💰 التحصيل والمستخلصات',pindb:'📊 لوحة التحكم',pinct:'📑 العقود',sales:'📈 تحليل المبيعات',recon:'🏦 مطابقة الحسابات',guide:'📖 دليل المستخدم',act:'🧊 ميزانية مصغرة لنشاط'};
   function parsePages(param) {
     var list = String(param || '').split(',').map(function (s) { return s.trim(); })
       .filter(function (s) { return SHAREABLE.indexOf(s) >= 0; });
