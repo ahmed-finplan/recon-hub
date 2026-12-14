@@ -86,7 +86,7 @@
   function profitability() {
     const X = data(); if (!X) return { rows: [], total: null };
     const mk = o => { o.billed = R2(o.billed || 0); o.cost = R2(o.cost || 0); o.collected = o.collected === null || o.collected === undefined ? null : R2(o.collected);
-      o.profit = R2(o.billed - o.cost); o.margin = o.billed ? R2(o.profit / o.billed * 100) : null;
+      o.costKnown = !(o.billed > 0.01 && o.cost <= 0.01); o.profit = o.costKnown ? R2(o.billed - o.cost) : null; o.margin = o.profit !== null && o.billed ? R2(o.profit / o.billed * 100) : null;
       o.warn = o.billed > 0.01 && o.cost <= 0.01 ? 'إيراد بلا تكلفة مسجلة على المركز: الهامش وهمي ومش ربح حقيقي' : (o.margin !== null && o.margin >= 50 ? 'هامش مسجل غير معقول: التكلفة المسجلة ناقصة غالبًا وباقيها بدون مركز' : '');
       o.remaining = o.contract === null || o.contract === undefined ? null : R2(o.contract - o.billed);
       o.progress = o.contract ? R2(o.billed / o.contract * 100) : null;

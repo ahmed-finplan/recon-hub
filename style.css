@@ -196,3 +196,5 @@ td.n{white-space:nowrap;text-align:end}
 .rh-sumrow:last-child{border-bottom:0}.rh-sumrow span{color:#44506a;line-height:1.6}.rh-sumrow b{direction:ltr;text-align:end;font-size:17px;color:var(--navy);white-space:nowrap}
 .rh-sec{margin:16px 0;padding-top:6px;border-top:2px solid var(--line)}.rh-sec h4{color:var(--navy);font-size:15px}
 @media(max-width:700px){main{padding:10px}.card{padding:10px}.rh-sumrow{flex-direction:column;align-items:flex-start;gap:2px}.rh-sumrow b{text-align:start}.kpis{grid-template-columns:1fr 1fr}}
+
+.rh-proj-kpis{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}.rh-bar{background:#e5e7eb;border-radius:6px;height:12px;overflow:hidden;margin:2px 0}.rh-bar i{display:block;height:12px}.rh-chartrow{display:grid;grid-template-columns:minmax(150px,1.2fr) 2fr minmax(150px,1fr);gap:10px;align-items:center;margin:8px 0}.rh-chartrow b{direction:ltr;text-align:end}@media(max-width:700px){.rh-chartrow{grid-template-columns:1fr}}

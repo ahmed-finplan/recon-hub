@@ -3,7 +3,7 @@
   'use strict';
   const H = () => window.__H, $ = id => document.getElementById(id), esc = s => H().esc(s), fmt = n => H().fmt(n), tbl = (a, b, c) => H().tbl(a, b, c);
   const R2 = x => Math.round(x * 100) / 100;
-  const ST = { kind: 'cust', from: '', to: '', pc: '1204', ps: '2211', sel: '' }; window.__STMTST = ST;
+  const ST = { kind: 'cust', from: '', to: '', pc: '12041', ps: '2211', sel: '' }; window.__STMTST = ST;
   try { const pd = localStorage.getItem('rh_period_default'), y = new Date().getFullYear(); if (pd === 'year') { ST.from = y + '-01-01'; ST.to = y + '-12-31'; } else if (pd === 'lastyear') { ST.from = (y - 1) + '-01-01'; ST.to = (y - 1) + '-12-31'; } } catch (e) { }
   const num = x => parseFloat(String(x).replace(/,/g, '')) || 0;
   const dt = x => {
@@ -21,11 +21,18 @@
   function coaInfo() {
     const d = (H().S.ds || []).find(x => x.headers.includes('كود الحساب') && x.headers.includes('اسم الحساب') && !x.headers.includes('مدين') && !x.headers.includes('دائن') && x.rows.length > 3); if (!d) return null;
     const ic = d.headers.indexOf('كود الحساب'), inm = d.headers.indexOf('اسم الحساب'), il = d.headers.indexOf('مستوى الحساب');
-    const acc = d.rows.map(r => ({ code: String(r[ic]).trim(), name: String(r[inm]).trim(), main: il >= 0 && /رئيسي/.test(String(r[il])) })).filter(a => a.code);
+    const ie = d.headers.findIndex(h => /entity_type|نوع الكيان/i.test(String(h)));
+    const acc = d.rows.map(r => ({ code: String(r[ic]).trim(), name: String(r[inm]).trim(), main: il >= 0 && /رئيسي/.test(String(r[il])), entity: ie >= 0 ? String(r[ie] || '').trim().toLowerCase() : '' })).filter(a => a.code);
     const codes = acc.map(a => a.code); const kids = a => codes.filter(c => c !== a.code && c.startsWith(a.code)).length;
     const parents = acc.filter(a => (a.main || kids(a) > 0) && kids(a) >= 0).map(a => Object.assign({ n: kids(a) }, a));
     const pick = (re1, re2, dig) => { const ps = parents.filter(p => p.code[0] === dig && p.n > 0); const ex = ps.filter(p => re1.test(p.name)).sort((a, b) => a.code.length - b.code.length || b.n - a.n)[0]; return (ex || ps.filter(p => re2.test(p.name)).sort((a, b) => a.code.length - b.code.length || b.n - a.n)[0] || {}).code || ''; };
-    return { acc, parents, cust: pick(/^(ال)?عملاء$/, /عملاء|مدينون|ذمم\s*مدين|receivable|customer/i, '1'), sup: pick(/^(ال)?موردون$/, /موردون|دائنون|ذمم\s*دائن|payable|supplier/i, '2') };
+    const common = codes2 => { if (!codes2.length) return ''; let x = codes2[0]; codes2.forEach(c => { while (x && !c.startsWith(x)) x = x.slice(0, -1); }); return x; };
+    const byEntity = t => common(acc.filter(a => a.entity === t).map(a => a.code));
+    // Daftra Rawnq: 12041=clients, 12043=custodies/other debit, 12044=advances.
+    // A broad 1204 prefix must never turn custodies/advances into clients.
+    const implicitCust = acc.some(a => /^12041\d/.test(a.code)) ? '12041' : '';
+    const implicitSup = acc.some(a => /^2211\d/.test(a.code)) ? '2211' : '';
+    return { acc, parents, cust: implicitCust || (byEntity('client').length < Math.min(...acc.filter(a=>a.entity==='client').map(a=>a.code.length), 99) ? byEntity('client') : '') || pick(/^(ال)?عملاء$/, /عملاء|مدينون|ذمم\s*مدين|receivable|customer/i, '1') || implicitCust, sup: implicitSup || (byEntity('supplier').length < Math.min(...acc.filter(a=>a.entity==='supplier').map(a=>a.code.length), 99) ? byEntity('supplier') : '') || pick(/^(ال)?موردون$/, /موردون|دائنون|ذمم\s*دائن|payable|supplier/i, '2') || implicitSup };
   }
   function ensurePrefix() { const c = coaInfo(); ST.coa = c; if (c) { if (!ST.pcSet && c.cust) ST.pc = c.cust; if (!ST.psSet && c.sup) ST.ps = c.sup; } }
   // z62: journal datasets in Arabic OR English headers (scenario-journals.csv: Date/Journal No./Debit/Credit...)
@@ -319,7 +326,8 @@
     const ccOwners = {}; C.rows.forEach(r => { const c0 = CS[r.key] || {}; [...new Set(r.ccs.concat(keptSaved(r)).concat(lmFor(r.key)))].filter(x => !(c0.hide || []).includes(x)).forEach(cc => { (ccOwners[cc] = ccOwners[cc] || []).push(r.key); }); });
     if (migrated) saveC();
     const today = new Date().toISOString().slice(0, 10);
-    const rows = C.rows.map(r => {
+    const isNonClient = k => /عهدة|عهد موظف|سلفة|سلف موظف|custody|employee advance/i.test(k) || /^1204[34]/.test(k) || /^1205/.test(k);
+    const rows = C.rows.filter(r => !isNonClient(r.key)).map(r => {
       const c = CS[r.key] || {};
       const ccs = [...new Set(r.ccs.concat(keptSaved(r)).concat(lmFor(r.key)))].filter(x => !(c.hide || []).includes(x));
       const inv = r.all.filter(l => l.dr > 0).map(l => ({ date: l.date, no: l.no, ds: l.ds, gross: R2(l.dr), ex: R2((C.byEntry[l.ek] || []).filter(x => /^4/.test(x.code)).reduce((t, x) => t + (x.cr - x.dr), 0)), cc: C.effCc(l) }));
@@ -349,11 +357,17 @@
         const al = ccAlloc.find(x => x.cc === cc); const amt = R2((l.dr - l.cr) * share * (al ? al.ratio / 100 : 1));
         costLines.push({ date: l.date, no: l.no, code: l.code, acct: l.acct, ds: l.ds, cc, amt, fullAmt: R2((l.dr - l.cr) * share), ccOrig: l.ccOrig || '', ccNote: l.ccNote || '' }); }); });
       costLines.sort((a, b) => a.date.localeCompare(b.date));
-      const rev = sharedCcs.length && exFromRev ? ownRev : ccRev;
-      const profit = R2((rev || billedEx) - cost);
-      const warn = sharedCcs.length ? 'مركز تكلفة مشترك (' + sharedCcs.join('، ') + '): التكلفة المنسوبة لهذا العميل موزعة بنسبة إيراده من إيراد المركز فقط، ولا تُجمع تكلفة المركز كاملة عنده. التكلفة الكاملة للمركز وباقيها غير المنسوب ظاهرين في جدول المراكز.' : '';
-      return { key: r.key, c, ccs, ccAlloc, costLines, fullCost, unallocCost, inv, pays, billed, billedEx, exFromRev, collected, collectedEx, vatBilled, vatCollected, value, pct, tot, el, tpct, remDays: c.end ? days(today, c.end) : null, remValue: value ? R2(value - billedEx) : null, balance: R2(billed - collected), rev, ccRev, ownRev, sharedCcs, warn, cost, profit, margin: (rev || billedEx) ? R2(profit / (rev || billedEx) * 100) : null };
-    }).filter(x => x.billed > 0 || x.value > 0 || x.ccs.length);
+      const rev = exFromRev ? billedEx : ccRev;
+      const linked = ccs.length > 0, costKnown = linked && (costLines.length > 0 || Math.abs(fullCost) > 0.005);
+      const linkState = !linked && billedEx > 0.005 ? 'unlinked' : !linked ? 'collection-only' : !costKnown && billedEx > 0.005 ? 'linked-no-cost' : 'linked';
+      const profit = costKnown ? R2(rev - cost) : null;
+      const toks = x => [...new Set(normCcTxt(x).replace(/^(120\d+|221\d+)\s*-?\s*/, '').split(' ').filter(t => t.length > 2 && !['شركه','مؤسسه','مشروع','للمقاولات','المحدوده','العامه','مدارس'].includes(t)))];
+      const ct = toks(r.key); const sug = Object.keys(ccAgg).filter(x => !ccs.includes(x)).map(x => ({ cc: x, score: toks(x).filter(t => ct.includes(t)).length })).filter(x => x.score > 0).sort((a,b) => b.score - a.score);
+      const suggestedCc = !linked && sug.length && (sug.length === 1 || sug[0].score > sug[1].score) ? sug[0].cc : '';
+      const warn0 = linkState === 'unlinked' ? '⚠ إيراد بلا مركز تكلفة مربوط: التكلفة والربح والهامش غير معروفين، مش صفر ومش 100%. اربط مركز التكلفة من الجدول أو صفحة المشروع.' : linkState === 'linked-no-cost' ? '⚠ مركز مربوط لكن لا توجد سطور تكلفة عليه: الربح والهامش غير معروفين.' : linkState === 'collection-only' ? 'تحصيل/دفعة فقط بلا مستخلصات في الفترة: لا ربحية مشروع بعد.' : '';
+      const warn = warn0 + (sharedCcs.length ? 'مركز تكلفة مشترك (' + sharedCcs.join('، ') + '): التكلفة المنسوبة لهذا العميل موزعة بنسبة إيراده من إيراد المركز فقط، ولا تُجمع تكلفة المركز كاملة عنده. التكلفة الكاملة للمركز وباقيها غير المنسوب ظاهرين في جدول المراكز.' : '');
+      return { key: r.key, linked, costKnown, linkState, suggestedCc, revenue: rev, remainingCollect: R2(billed - collected), c, ccs, ccAlloc, costLines, fullCost, unallocCost, inv, pays, billed, billedEx, exFromRev, collected, collectedEx, vatBilled, vatCollected, value, pct, tot, el, tpct, remDays: c.end ? days(today, c.end) : null, remValue: value ? R2(value - billedEx) : null, balance: R2(billed - collected), rev, ccRev, ownRev, sharedCcs, warn, cost, profit, margin: profit !== null && rev ? R2(profit / rev * 100) : null };
+    }).filter(x => x.billed > 0 || x.collected > 0 || x.value > 0 || x.ccs.length);
     return { rows, ccAgg, ccNames: Object.keys(ccAgg).sort(), shared: Object.keys(ccOwners).filter(x => ccOwners[x].length > 1) };
   }
   const bar = p => '<div style="background:#e5e7eb;border-radius:8px;height:18px;overflow:hidden"><div style="background:' + (p > 100 ? '#dc2626' : '#16a34a') + ';height:18px;width:' + Math.max(0, Math.min(100, p || 0)) + '%"></div></div>';
@@ -363,10 +377,37 @@
     h += '<div class="card"><div class="row"><label>العميل<select id="pdsel"><option value="">— كل العملاء (ملخص) —</option>' + D.rows.map(r => '<option value="' + esc(r.key) + '"' + (PD.sel === r.key ? ' selected' : '') + '>' + esc(r.key) + '</option>').join('') + '</select></label><button class="b" id="pdexp">حفظ العقود (ملف JSON)</button><button class="b" id="pdimp">فتح ملف عقود</button></div>';
     const cur = D.rows.find(r => r.key === PD.sel);
     if (D.shared && D.shared.length) h += '<div class="hint" style="border:2px solid #b45309;padding:6px;margin:4px 0">⚠ مراكز تكلفة مشتركة بين أكثر من عميل: ' + esc(D.shared.join('، ')) + '. عند المشاركة الإيراد لكل عميل هو إيراده نفسه من فواتيره فقط، والتكلفة تُنسب بنسبة إيراد كل عميل من المركز ولا تتكرر كاملة.</div>';
-    if (!cur) { h += tbl(['العميل', 'مراكز التكلفة', 'قيمة العقد', 'مستخلصات (قبل الضريبة)', 'تحصيل شامل الضريبة', 'تحصيل قبل الضريبة', 'رصيد العميل شامل', 'إنجاز %', 'المتبقي من العقد', 'التكلفة المنسوبة', 'ربح', 'هامش %'], D.rows.map(r => [r.key, r.ccs.join('، '), r.value || '', r.billedEx, r.collected, r.collectedEx === null ? '' : r.collectedEx, r.balance, r.pct === null ? '' : r.pct, r.remValue === null ? '' : r.remValue, r.cost, r.profit, r.margin === null ? '' : r.margin]), { num: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11], limit: 500 }); return h + '</div>'; }
+    if (!cur) {
+      const sum = f => R2(D.rows.reduce((t,r)=>t+(f(r)||0),0)), known = D.rows.filter(r=>r.costKnown), un = D.rows.filter(r=>r.linkState==='unlinked'||r.linkState==='linked-no-cost');
+      const kRev=sum(r=>r.revenue), kCost=sum(r=>r.costKnown?r.cost:0), kProfit=R2(known.reduce((t,r)=>t+r.profit,0)), kRevKnown=sum(r=>r.costKnown?r.revenue:0);
+      const card=(t,v,sub,cls)=>'<div class="kpi '+(cls||'')+'"><small>'+t+'</small><div>'+v+'</div><span class="hint">'+sub+'</span></div>';
+      h += '<div class="kpis rh-proj-kpis">'
+        + card('الإيراد / المستخلصات قبل الضريبة',fmt(kRev),'شامل الضريبة '+fmt(sum(r=>r.billed)))
+        + card('التكاليف المعروفة',fmt(kCost),known.length+' مشروع مربوط بتكلفة','bad')
+        + card('التحصيلات / الإيداعات شامل الضريبة',fmt(sum(r=>r.collected)),'قبل الضريبة '+fmt(sum(r=>r.collectedEx||0)),'ok')
+        + card('ربح المشاريع المعروفة التكلفة',fmt(kProfit),'هامش '+(kRevKnown?R2(kProfit/kRevKnown*100):'—')+'% على إيرادها '+fmt(kRevKnown),kProfit>=0?'ok':'bad')
+        + card('المتبقي من العقود المسجلة',fmt(sum(r=>r.remValue||0)),'رصيد عملاء شامل '+fmt(sum(r=>r.balance)))
+        + card('⚠ غير مربوط / بلا تكلفة',un.length+' مشروع','إيرادها '+fmt(sum(r=>un.includes(r)?r.revenue:0))+' — ربحها غير معروف','bad') + '</div>';
+      const top=D.rows.slice().sort((a,b)=>b.revenue-a.revenue).slice(0,10), mx=Math.max(1,...top.map(r=>Math.max(r.revenue,r.costKnown?r.cost:0,r.collected)));
+      const bar2=(v,col)=>'<div class="rh-bar"><i style="width:'+Math.max(0,Math.min(100,v/mx*100))+'%;background:'+col+'"></i></div>';
+      h += '<div class="card"><h4>رسم أكبر المشاريع: إيراد / تكلفة / تحصيل</h4><div class="hint"><span style="color:#2563eb">■ إيراد قبل الضريبة</span> <span style="color:#b45309">■ تكلفة معروفة</span> <span style="color:#16a34a">■ تحصيل شامل</span></div>'
+        + top.map(r=>'<div class="rh-chartrow"><span>'+esc(r.key)+'</span><div>'+bar2(r.revenue,'#2563eb')+bar2(r.costKnown?r.cost:0,'#b45309')+bar2(r.collected,'#16a34a')+'</div><b>'+fmt(r.revenue)+' / '+(r.costKnown?fmt(r.cost):'غير مربوطة ⚠')+' / '+fmt(r.collected)+'</b></div>').join('') + '</div>';
+      const stateTxt=r=>r.linkState==='linked'?'مربوط ✓':r.linkState==='unlinked'?'⚠ غير مربوط':r.linkState==='linked-no-cost'?'⚠ مربوط بلا تكلفة':'تحصيل فقط';
+      h += tbl(['العميل / المشروع','الحالة','مراكز التكلفة / الربط','قيمة العقد','مستخلصات قبل الضريبة','تحصيل شامل','تحصيل قبل الضريبة','رصيد العميل','إنجاز %','المتبقي من العقد','التكلفة','الربح','هامش %'], D.rows.map((r,i)=>[r.key,stateTxt(r),r.ccs.length?r.ccs.join('، '):'__LINK'+i,r.value||'غير مسجل',r.billedEx,r.collected,r.collectedEx===null?'':r.collectedEx,r.balance,r.pct===null?'':r.pct,r.remValue===null?'':r.remValue,r.costKnown?r.cost:'غير معروف ⚠',r.profit===null?'غير معروف ⚠':r.profit,r.margin===null?'—':r.margin]),{num:[4,5,6,7,8,9],limit:500,totals:['','', '',sum(r=>r.value||0),kRev,sum(r=>r.collected),sum(r=>r.collectedEx||0),sum(r=>r.balance),'',sum(r=>r.remValue||0),kCost,kProfit,kRevKnown?R2(kProfit/kRevKnown*100):'']});
+      h = h.replace(/__LINK(\d+)/g,(m,i)=>{const r=D.rows[+i];return (r.suggestedCc?'<button class="btn sm" data-pdsug="'+i+'">تأكيد اقتراح: '+esc(r.suggestedCc)+'</button> ':'')+'<select data-pdlink="'+i+'"><option value="">اربط مركز تكلفة…</option>'+D.ccNames.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join('')+'</select>';});
+      return h + '<div class="hint">الإجمالي للربح والهامش للمشاريع معروفة التكلفة فقط؛ غير المربوط لا يدخل بهامش وهمي. الربط اليدوي يُحفظ ويُستخدم في كل الصفحات.</div></div>'; }
     const c = cur.c;
     h += '<h4>' + esc(cur.key) + '</h4>';
     const sumRow = (k, v, cls) => '<div class="rh-sumrow"><span>' + k + '</span><b class="' + (cls || '') + '">' + v + '</b></div>';
+    const dcard=(t,v,sub,cls)=>'<div class="kpi '+(cls||'')+'"><small>'+t+'</small><div>'+v+'</div><span class="hint">'+sub+'</span></div>';
+    h += '<div class="kpis rh-proj-kpis">' + dcard('الإيراد قبل الضريبة',fmt(cur.revenue),'مستخلصات شامل '+fmt(cur.billed))
+      + dcard('التكاليف',cur.costKnown?fmt(cur.cost):'غير معروف ⚠',cur.ccs.join('، ')||'لا مركز مربوط','bad')
+      + dcard('التحصيلات / الإيداعات شامل',fmt(cur.collected),'قبل الضريبة '+(cur.collectedEx===null?'غير معروف':fmt(cur.collectedEx)),'ok')
+      + dcard('الربح والهامش',cur.profit===null?'غير معروف ⚠':fmt(cur.profit),cur.margin===null?'اربط التكلفة أولًا':'هامش '+cur.margin+'%',cur.profit!==null&&cur.profit>=0?'ok':'bad')
+      + dcard('المتبقي من العقد',cur.remValue===null?'العقد غير مسجل':fmt(cur.remValue),'إنجاز '+(cur.pct===null?'—':cur.pct+'%'))
+      + dcard('المتبقي تحصيله شامل',fmt(cur.remainingCollect),'رصيد العميل '+fmt(cur.balance)) + '</div>';
+    const mx2=Math.max(1,cur.revenue,cur.costKnown?cur.cost:0,cur.collected), brow=(t,v,col)=>'<div class="rh-chartrow"><span>'+t+'</span><div class="rh-bar"><i style="width:'+Math.max(0,Math.min(100,v/mx2*100))+'%;background:'+col+'"></i></div><b>'+fmt(v)+'</b></div>';
+    h += '<div class="card"><h4>مقارنة المشروع</h4>'+brow('إيراد قبل الضريبة',cur.revenue,'#2563eb')+(cur.costKnown?brow('تكلفة',cur.cost,'#b45309'):'<div class="hint">⚠ التكلفة غير مربوطة</div>')+brow('تحصيل شامل',cur.collected,'#16a34a')+'</div>';
     h += '<div class="rh-stack">' + sumRow('قيمة العقد (قبل الضريبة)', cur.value ? fmt(cur.value) : 'لم تُدخل')
       + sumRow('المستخلصات شامل الضريبة', fmt(cur.billed))
       + sumRow('ضريبة المستخلصات', cur.vatBilled === null ? 'غير معروفة *' : fmt(cur.vatBilled))
@@ -376,8 +417,8 @@
       + sumRow('ضريبة التحصيلات', cur.vatCollected === null ? 'غير معروفة *' : fmt(cur.vatCollected))
       + sumRow('التحصيلات قبل الضريبة', cur.collectedEx === null ? 'غير معروفة *' : fmt(cur.collectedEx), 'pos')
       + sumRow('رصيد العميل شامل الضريبة (مستخلصات شامل − تحصيلات شامل)', fmt(cur.balance), cur.balance > 0 ? 'neg' : 'pos')
-      + sumRow('التكاليف الفعلية قبل الضريبة (سطور مراكز المشروع فقط)', fmt(cur.cost), 'neg')
-      + sumRow('الربح (إيراد قبل الضريبة − تكاليف قبل الضريبة)', fmt(cur.profit) + (cur.margin === null ? '' : ' (' + cur.margin + '%)'), cur.profit >= 0 ? 'pos' : 'neg') + '</div>';
+      + sumRow('التكاليف الفعلية قبل الضريبة (سطور مراكز المشروع فقط)', cur.costKnown ? fmt(cur.cost) : 'غير معروف ⚠', 'neg')
+      + sumRow('الربح (إيراد قبل الضريبة − تكاليف قبل الضريبة)', cur.profit === null ? 'غير معروف ⚠ — اربط مركز التكلفة' : fmt(cur.profit) + (cur.margin === null ? '' : ' (' + cur.margin + '%)'), cur.profit !== null && cur.profit >= 0 ? 'pos' : 'neg') + '</div>';
     h += '<div>نسبة الإنجاز ' + (cur.pct === null ? '—' : cur.pct + '%') + (c.pct !== undefined && c.pct !== '' ? ' (يدوية)' : '') + bar(cur.pct) + '</div>';
     h += '<div style="margin-top:8px">المدة ' + (cur.tpct === null ? '— (أدخل البداية والنهاية)' : 'مرّ ' + cur.tpct + '% من ' + cur.tot + ' يوم' + (cur.remDays !== null ? '، متبقي ' + cur.remDays + ' يوم' : '')) + (cur.tpct === null ? '' : bar(cur.tpct)) + '</div>';
     if (!cur.exFromRev) h += '<div class="hint">* لم أجد إيرادات 4xxx في قيود الفواتير، فالمستخلصات المعروضة بالشامل. الإنجاز قد يزيد قليلًا عن الحقيقي بقدر الضريبة.</div>';
@@ -393,6 +434,10 @@
   }
   function pdBind() {
     const D = pdData(); const set = (k, v) => { const c = CS[PD.sel] = CS[PD.sel] || {}; if (v === '' || v === null) delete c[k]; else c[k] = v; saveC(); window.__render(); };
+    const linkCc = (key, cc) => { if (!key || !cc) return; const c = CS[key] = CS[key] || {}; c.ccs = [...new Set((c.ccs || []).concat([cc]))]; c.ccsManual = true; c.hide = (c.hide || []).filter(x => x !== cc); saveC();
+      if (window.__LINKMAP && !window.__LINKMAP.list().some(m => m.cc === cc && m.client === key)) window.__LINKMAP.add({ client: key, cc, contract: '' }); window.__render(); };
+    document.querySelectorAll('[data-pdlink]').forEach(sel => sel.onchange = e => { const r = D.rows[+e.target.dataset.pdlink]; if (r) linkCc(r.key, e.target.value); });
+    document.querySelectorAll('[data-pdsug]').forEach(b => b.onclick = () => { const r = D.rows[+b.dataset.pdsug]; if (r) linkCc(r.key, r.suggestedCc); });
     if ($('pdsel')) $('pdsel').onchange = e => { PD.sel = e.target.value; PD.note = ''; window.__render(); };
     if ($('cv')) $('cv').onchange = e => set('value', e.target.value === '' ? '' : +e.target.value); if ($('cs')) $('cs').onchange = e => set('start', e.target.value.trim()); if ($('ce')) $('ce').onchange = e => set('end', e.target.value.trim()); if ($('cp')) $('cp').onchange = e => set('pct', e.target.value === '' ? '' : +e.target.value);
     if ($('ccadd')) $('ccadd').onchange = e => { if (!e.target.value) return; const c = CS[PD.sel] = CS[PD.sel] || {}; c.ccs = (c.ccs || []).concat([e.target.value]); c.ccsManual = true; c.hide = (c.hide || []).filter(x => x !== e.target.value); saveC(); window.__render(); };
