@@ -185,6 +185,25 @@
     });
     rows.forEach(r => { if (r._groupRows && !r._groupRows.length) delete r._groupRows; });
   }
+  // z80: ONE hierarchy builder for every path (API pull / file upload / chart+TB merge /
+  // journal-derived). Explicit parent/depth from the chart wins; code-prefix nesting is
+  // only a fallback when neither exists, and the source is marked on the result.
+  // No balance-equality guessing: two siblings with equal balances stay siblings.
+  // Explicit Daftra scheme rule (not a guess): 241 «شحن مبيعات» is a child of
+  // 2212 «شركات الشحن» even though the codes do not nest — documented, name-checked.
+  function buildHierarchy(rows, opts) {
+    opts = opts || {};
+    const code = r => String(r['كود الحساب'] || '');
+    let explicit = 0, typed = 0;
+    rows.forEach(r => { if (r['الحساب الأب'] || r.Parent || r.parent) explicit++; });
+    const shipParent = rows.find(r => code(r) === '2212' && /شحن/.test(String(r['اسم الحساب'] || '')));
+    if (shipParent) rows.forEach(r => { if (/^241\d*$/.test(code(r)) && /شحن/.test(String(r['اسم الحساب'] || '')) && !(r['الحساب الأب'] || r.Parent || r.parent)) { r['الحساب الأب'] = '2212'; r._parentRule = 'daftra-2212-shipping-explicit'; } });
+    if (opts.typeOf) { const before = rows.filter(r => r._groupRows).length; markTypedGroups(rows, opts.typeOf); typed = rows.filter(r => r._groupRows).length - before; }
+    const h = settleHierarchy(rows, opts.hasOwnBalance || (() => true));
+    const source = explicit ? 'explicit-parent/depth' : typed ? 'typed-groups' : 'code-prefix-fallback';
+    rows.forEach(r => { r._hierarchySource = (r['الحساب الأب'] || r.Parent || r.parent) ? 'explicit-parent' : source; });
+    return { parents: h.parents, leaves: h.leaves, remainders: h.remainders, method: 'buildHierarchy:' + source, source };
+  }
   function pqMerge(coaP, tbP) {
     const coa = coaP.t, tb = tbP.t;
     const p = new Pipe('Merge Chart Of Account & Trial Balance', 'دمج دليل الحسابات مع ميزان المراجعة', coa);
@@ -211,8 +230,7 @@
     const rows = p.t.rows;
     rows.forEach(r => { const c = r['كود الحساب']; r.net = r['مدين (SAR)'] - r['دائن (SAR)']; if ((/^24\d*$/.test(c) || /^2212/.test(c)) && /شحن مبيعات|إيراد شحن|إيرادات شحن/.test(String(r['اسم الحساب'] || '')) && r.net < 0) { r['المستوى الأول'] = 'الإيرادات'; r['المستوى الثاني'] = 'إيرادات أخرى'; r.reclass = 'شحن المبيعات إيراد وليس التزامًا (Daftra يعرضه في قائمة الدخل)'; } });
     // main account with no branches stays posting; parent direct postings = remainder line only
-    markTypedGroups(rows, r => r['مستوى الحساب']);
-    p.hierarchy = settleHierarchy(rows, r => r.Code !== null && r.Code !== undefined);
+    p.hierarchy = buildHierarchy(rows, { typeOf: r => r['مستوى الحساب'], hasOwnBalance: r => r.Code !== null && r.Code !== undefined });
     return p;
   }
 
@@ -703,18 +721,11 @@
     
     // Parents/branches without double counting (same rule as pqMerge): main with no branches
     // stays posting; parent direct postings appear once as the labelled remainder line.
-    // Non-nesting parent (e.g. 2212 followed by child 241 with the same balance) is kept via _att.
+    // z80: balance-equality parent guessing removed; 2212/241 handled by explicit rule in buildHierarchy.
     (function () {
       const all = p.t.rows;
-      const L = r => String(r['كود الحساب']).length, nv = r => r['مدين (SAR)'] - r['دائن (SAR)'];
-      for (let i = all.length - 2; i >= 0; i--) {
-        const r = all[i], me = nv(r); if (Math.abs(me) < 0.005) continue;
-        const nx = all[i + 1], cr = String(r['كود الحساب']), cn = String(nx['كود الحساب']);
-        if (L(nx) < L(r) && cn[0] === cr[0] && Math.abs(me) >= 5 && cn.slice(0, cr.length - 1) !== cr.slice(0, cr.length - 1) && Math.abs(nv(nx) - me) < 0.01 && !all.some(x => x !== r && String(x['كود الحساب']).length > cr.length && String(x['كود الحساب']).startsWith(cr))) r._att = cn;
-      }
-      { const typeByRow = new Map(all.map((r, i) => [r, (tbP.t.rows[i] || {}).Type])); markTypedGroups(all, r => typeByRow.get(r)); }
-      const h = settleHierarchy(all, () => true);
-      p.hierarchy = { parents: h.parents, leaves: h.leaves, remainders: h.remainders, method: 'code-prefix+remainder' };
+      const typeByRow = new Map(all.map((r, i) => [r, (tbP.t.rows[i] || {}).Type]));
+      p.hierarchy = buildHierarchy(all, { typeOf: r => typeByRow.get(r) });
     })();
     return p;
   }
@@ -730,7 +741,7 @@
   function derivedMerged(lines, chartRows, override) {
     override = override || {};
     const chart = {};
-    (chartRows || []).forEach(r => { const code = S(r.code || r['كود الحساب'] || r.Code); if (code) chart[code] = { code, name: S(r.name || r['اسم الحساب'] || r.Name), type: S(r.type || r['نوع الحساب'] || r.Type), parent: S(r.parent || r['الحساب الأب'] || r['Parent Code'] || r.parentCode) }; });
+    (chartRows || []).forEach(r => { const code = S(r.code || r['كود الحساب'] || r.Code); if (code) chart[code] = { code, name: S(r.name || r['اسم الحساب'] || r.Name), type: S(r.type || r['نوع الحساب'] || r.Type), parent: S(r.parent || r['الحساب الأب'] || r['Parent Code'] || r.parentCode), depth: S(r.depth || r['عمق الحساب'] || r.level || r.Level) }; });
     const catOfAncestor = a => {
       if (!a) return null; const nm = a.name || '', c = a.code || '';
       if (/غير\s*(ال)?متداولة|non.?current/i.test(nm) && /^[12]/.test(c)) return c[0] === '1' ? 'الأصول الثابتة' : 'الخصوم طويلة الأجل';
@@ -769,12 +780,12 @@
       if (!l2) UNCL.push({ code: o.code, name: o.name });
       return { 'كود الحساب': o.code || o.name, 'اسم الحساب': o.name, 'نوع الحساب': o.type, 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0,
         'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(o.code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': null,
-        'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: o.code || o.name, derived: true };
+        'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: o.code || o.name, derived: true, 'الحساب الأب': (chart[o.code] && chart[o.code].parent) || '', 'عمق الحساب': (chart[o.code] && chart[o.code].depth) || '' };
     }).sort((a, b) => String(a['كود الحساب']).localeCompare(String(b['كود الحساب']), undefined, { numeric: true }));
     const p = new Pipe('Trial balance derived from journals', 'ميزان مراجعة مشتق من القيود', T(['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مدين (SAR)', 'دائن (SAR)', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'Yes / No'], rows));
     p.steps.push({ label: 'اشتقاق الأرصدة من سطور القيود', m: 'Group journal lines by account code; net = debit - credit; classify by chart parent chain (level-2 ancestor), else nature/name/code. Source: مشتق من القيود (لا يوجد ملف ميزان مراجعة محمّل).', rows: rows.length, before: (lines || []).length, cols: p.t.cols, preview: [] });
     p.named = NAMED; p.uncl = UNCL; p.derived = true; p.sourceLabel = 'مشتق من القيود';
-    p.hierarchy = { parents: 0, leaves: rows.length, remainders: 0, method: 'journal-derived' };
+    p.hierarchy = buildHierarchy(rows, {}); p.hierarchy.method += '+journal-derived';
     return p;
   }
 
@@ -1323,7 +1334,7 @@
     return { warn, notes, equity, equityAdj: internal, internal, internalRaw, unpaidCapital, unpaidEvidence: unpaidInfo.evidence || [], partnersDebitUnexplained, internalCap, includesProfit, bookProfit, lt, externalRaw, external, externalCap, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, partnersDebit, blocked, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, declDisplay, vatJournalCalc, BAD, classifyInfo, typeCat, vatReport, vatReturn, zakatWorksheet, detectUnpaidCapital, genericTB, synthMerged, derivedMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
+  const api = { defaultL2, settleHierarchy, buildHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, declDisplay, vatJournalCalc, BAD, classifyInfo, typeCat, vatReport, vatReturn, zakatWorksheet, detectUnpaidCapital, genericTB, synthMerged, derivedMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
     __clearCache: () => { _rcGen++; }, __cacheStats: () => ({ hits: _rcHits, misses: _rcMiss, gen: _rcGen }) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);

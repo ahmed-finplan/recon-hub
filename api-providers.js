@@ -106,7 +106,7 @@
     const acc = {};
     (jrows || []).forEach(r => {
       const key = (r['كود الحساب'] || '') + '|' + (r['الحساب'] || r['معرف الحساب'] || '');
-      const a = acc[key] = acc[key] || { code: r['كود الحساب'] || '', name: r['الحساب'] || String(r['معرف الحساب'] || ''), type: r['نوع الحساب'] || r.acctType || '', ob: 0, oc: 0, pd: 0, pc: 0 }; if (!a.type && (r['نوع الحساب'] || r.acctType)) a.type = r['نوع الحساب'] || r.acctType;
+      const a = acc[key] = acc[key] || { code: r['كود الحساب'] || '', name: r['الحساب'] || String(r['معرف الحساب'] || ''), type: r['نوع الحساب'] || r.acctType || '', parent: r['الحساب الأب'] || r.Parent || r.parent || '', depth: r['عمق الحساب'] || r.Depth || r.depth || '', ob: 0, oc: 0, pd: 0, pc: 0 }; if (!a.type && (r['نوع الحساب'] || r.acctType)) a.type = r['نوع الحساب'] || r.acctType; if (!a.parent) a.parent = r['الحساب الأب'] || r.Parent || r.parent || ''; if (!a.depth) a.depth = r['عمق الحساب'] || r.Depth || r.depth || '';
       const d = String(r['التاريخ'] || ''), dr = num(r['مدين']), cr = num(r['دائن']);
       if (!year || (d >= year + '-01-01' && d <= year + '-12-31')) { a.pd += dr; a.pc += cr; }
       else if (d && d < year + '-01-01') { a.ob += dr; a.oc += cr; }
@@ -114,7 +114,7 @@
     return Object.values(acc).map(a => {
       const netO = a.ob - a.oc, netC = netO + a.pd - a.pc;
       const ob = netO > 0 ? netO : 0, oc = netO < 0 ? -netO : 0, dr = netC > 0 ? netC : 0, cr = netC < 0 ? -netC : 0;
-      return { 'الاسم': a.name, 'الكود': a.code, 'نوع الحساب': a.type || 'حساب فرعي', 'طبيعة الحساب': a.type || '', 'سنة الميزان': year || '', 'افتتاحي مدين': ob, 'افتتاحي دائن': oc, 'حركة مدين': a.pd, 'حركة دائن': a.pc, 'ختامي مدين': dr, 'ختامي دائن': cr, 'مدين': dr, 'دائن': cr, 'مدين قبل': ob, 'دائن قبل': oc, 'مدين الفترة': a.pd, 'دائن الفترة': a.pc };
+      return { 'الاسم': a.name, 'الكود': a.code, 'نوع الحساب': a.type || 'حساب فرعي', 'طبيعة الحساب': a.type || '', 'سنة الميزان': year || '', 'افتتاحي مدين': ob, 'افتتاحي دائن': oc, 'حركة مدين': a.pd, 'حركة دائن': a.pc, 'ختامي مدين': dr, 'ختامي دائن': cr, 'مدين': dr, 'دائن': cr, 'مدين قبل': ob, 'دائن قبل': oc, 'مدين الفترة': a.pd, 'دائن الفترة': a.pc, 'الحساب الأب': a.parent || '', 'عمق الحساب': a.depth || '' };
     }).filter(r => r['افتتاحي مدين'] || r['افتتاحي دائن'] || r['حركة مدين'] || r['حركة دائن'] || r['ختامي مدين'] || r['ختامي دائن']);
   }
   function mapSimple(id, rows) {
@@ -183,11 +183,11 @@
       if (isObj(j) && 'next' in j && !j.next && cfg.prog === 'wafeq') break;
       if (page === 200) capped = true;
     }
-    if (capped) log && log('⚠ ' + cfg.prog + ' ' + id + ': وقف السحب عند سقف الأمان 200 صفحة (' + all.length + ' صف)؛ البيانات قد تكون ناقصة، ارفع CSV أو قسّم الفترة.');
+    if (capped) { all.incomplete = true; all.incompleteReason = cfg.prog + ' ' + id + ': وقف السحب عند سقف الأمان 200 صفحة (' + all.length + ' صف)؛ المصدر ناقص — التصدير والطباعة محجوبان حتى ترفع CSV أو تقسّم السحب بالتاريخ.'; log && log('⚠ ' + all.incompleteReason); }
     if (cfg.prog === 'wafeq' && (id === 'clients' || id === 'suppliers')) {
       const want = id === 'clients' ? /customer|client|عميل/i : /supplier|vendor|مورد/i;
       const f = all.filter(x => want.test(String(flat(x)['type'] || flat(x)['contact_type'] || '')));
-      return f.length ? f : all;
+      const out2 = f.length ? f : all; if (all.incomplete) { out2.incomplete = true; out2.incompleteReason = all.incompleteReason; } return out2;
     }
     return all;
   }
@@ -304,8 +304,9 @@
       if (c && c.kind === 'unavailable') { log('— ' + cfg.prog + ' ' + id + ': غير متاح في API هذا البرنامج (' + c.source + ')'); mark(id, 'unavailable', 0, c.source); continue; }
       try {
         const raw = cfg.prog === 'odoo' ? await pullOdooTable(cfg, id, fetchFn, uid) : await pullRestTable(cfg, id, fetchFn, log);
+        if (raw && raw.incomplete) { try { window.__RH_INCOMPLETE = raw.incompleteReason || 'مصدر ناقص (سقف السحب)'; } catch (e) {} mark(id, 'incomplete', raw.length, raw.incompleteReason || 'ناقص'); }
         let rows = id === 'journals' ? mapJournals(raw, cfg.prog) : mapSimple(id, raw);
-        if (id === 'journals' && pulled.coa) { const tb2 = {}; pulled.coa.forEach(r => { if (r['كود الحساب']) tb2[String(r['كود الحساب'])] = r['نوع الحساب'] || ''; }); rows.forEach(r => { if (!r['نوع الحساب'] && tb2[String(r['كود الحساب'] || '')]) r['نوع الحساب'] = tb2[String(r['كود الحساب'])]; }); } // Odoo nature from chart beats code in TB/reports
+        if (id === 'journals' && pulled.coa) { const tb2 = {}; pulled.coa.forEach(r => { if (r['كود الحساب']) tb2[String(r['كود الحساب'])] = r['نوع الحساب'] || ''; }); const coaBy={}; pulled.coa.forEach(r=>{if(r['كود الحساب'])coaBy[String(r['كود الحساب'])]=r;}); rows.forEach(r => { const cr=coaBy[String(r['كود الحساب']||'')]; if (!r['نوع الحساب'] && tb2[String(r['كود الحساب'] || '')]) r['نوع الحساب'] = tb2[String(r['كود الحساب'])]; if(cr){ if(!r['الحساب الأب'])r['الحساب الأب']=cr['الحساب الأب']||cr.Parent||cr.parent||''; if(!r['عمق الحساب'])r['عمق الحساب']=cr['عمق الحساب']||cr.Depth||cr.depth||cr.level||''; } }); } // Odoo nature from chart beats code in TB/reports
         pulled[id] = rows; if (id === 'journals') jrows = rows;
         if (rows.length) { okAny = true; await intake([new File([toCsv(rows)], cfg.prog + '-' + id + '.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' ' + id + ': ' + rows.length); mark(id, 'ok', rows.length, c ? c.source : ''); }
         else { log(cfg.prog + ' ' + id + ': empty (لا بيانات)'); mark(id, 'empty', 0, c ? c.source : ''); }

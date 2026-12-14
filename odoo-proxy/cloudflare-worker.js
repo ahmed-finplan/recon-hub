@@ -8,6 +8,10 @@
 // which the browser reports only as "Failed to fetch".
 const ORIGINS = new Set(['https://ahmed-finplan.github.io','http://localhost:8000','http://127.0.0.1:8000']);
 const READ_METHODS = new Set(['search_read','read','search','search_count','fields_get']);
+// z80: fixed Zoho data-centre whitelist — a loose accounts.zoho.<anything> pattern
+// would accept accounts.zoho.evil.com and leak OAuth secrets to it.
+// Odoo path intentionally accepts any https host (self-hosted Odoo), read-methods only.
+const ZOHO_HOSTS = new Set(['accounts.zoho.com','accounts.zoho.eu','accounts.zoho.in','accounts.zoho.com.au','accounts.zoho.jp','accounts.zoho.sa','accounts.zoho.com.cn','accounts.zoho.ca']);
 function cors(origin, req){
   const asked = (req && req.headers.get('Access-Control-Request-Headers')) || '';
   const allow = new Set(['content-type','authorization','apikey','accept','x-requested-with']);
@@ -33,7 +37,7 @@ export default { async fetch(req){
     let body; try{body=await req.json();}catch(e){return json({error:'bad json'},400,origin,req);}
     let target; try{target=new URL(body.target);}catch(e){return json({error:'bad target'},400,origin,req);}
     if(body.zoho){ // Zoho OAuth token exchange only; form passed through, secrets never stored/logged
-      if(target.protocol!=='https:'||!/^accounts\.zoho\.[a-z.]+$/.test(target.hostname)||target.pathname!=='/oauth/v2/token') return json({error:'zoho target must be https://accounts.zoho.<dc>/oauth/v2/token'},400,origin,req);
+      if(target.protocol!=='https:'||!ZOHO_HOSTS.has(target.hostname)||target.pathname!=='/oauth/v2/token') return json({error:'zoho target must be https://accounts.zoho.<dc>/oauth/v2/token'},400,origin,req);
       const form=new URLSearchParams(body.form||{}).toString(); if(!form) return json({error:'missing form'},400,origin,req);
       return upstream(target.toString(),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:form,redirect:'follow'},origin,req); }
     if(target.protocol!=='https:'||target.username||target.password||(target.pathname!=='/jsonrpc'&&!body.daftra)) return json({error:'target must be https://<odoo-host>/jsonrpc'},400,origin,req);
