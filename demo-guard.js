@@ -56,6 +56,7 @@
       if (pages.indexOf(k) < 0 && !allowedTab(pages, tabOf(k))) b.remove();
     });
     var bar = document.getElementById('databar'); if (bar) bar.remove();
+    document.querySelectorAll('a[href*="github.com"],a[href*="github.io/recon-hub"]').forEach(function (a) { a.remove(); });
   }
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-t],[data-top],[data-pin],[data-mt]');
@@ -72,6 +73,17 @@
   banner.style.cssText = 'background:#fef3c7;color:#92400e;text-align:center;padding:6px;font-weight:700;font-size:13px';
   var hdr = document.querySelector('header');
   if (hdr && hdr.parentNode) hdr.parentNode.insertBefore(banner, hdr.nextSibling);
+
+  /* code-view deterrents (honest limit: static GitHub Pages files are
+     public/downloadable; these only stop casual viewing. Real code
+     secrecy needs private hosting + server auth — see Settings). */
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  document.addEventListener('keydown', function (e) {
+    var k = String(e.key || '').toLowerCase();
+    if (k === 'f12' || ((e.ctrlKey || e.metaKey) && (k === 'u' || (e.shiftKey && (k === 'i' || k === 'j' || k === 'c'))))) {
+      e.preventDefault(); e.stopPropagation();
+    }
+  }, true);
   strip(); if (window.__render) window.__render();
 
   /* 4) seed demo data only (chart + journals, demo company) */
