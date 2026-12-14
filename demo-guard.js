@@ -51,7 +51,7 @@
   var css = document.createElement('style');
   css.textContent = '#databar{display:none!important}'
     + 'input[type=file]{display:none!important}'
-    + '#hm-up,#hm-api{display:none!important}';
+    + '#hm-up{display:none!important}';
   document.head.appendChild(css);
   function strip() {
     document.querySelectorAll('[data-sub]').forEach(function (b) { if (pages.indexOf('acct:' + b.dataset.sub) < 0) b.remove(); });
