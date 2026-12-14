@@ -198,3 +198,70 @@ td.n{white-space:nowrap;text-align:end}
 @media(max-width:700px){main{padding:10px}.card{padding:10px}.rh-sumrow{flex-direction:column;align-items:flex-start;gap:2px}.rh-sumrow b{text-align:start}.kpis{grid-template-columns:1fr 1fr}}
 
 .rh-proj-kpis{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}.rh-bar{background:#e5e7eb;border-radius:6px;height:12px;overflow:hidden;margin:2px 0}.rh-bar i{display:block;height:12px}.rh-chartrow{display:grid;grid-template-columns:minmax(150px,1.2fr) 2fr minmax(150px,1fr);gap:10px;align-items:center;margin:8px 0}.rh-chartrow b{direction:ltr;text-align:end}@media(max-width:700px){.rh-chartrow{grid-template-columns:1fr}}
+
+/* z82: professional print/PDF for every report + full notes */
+.rh-note-link{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:24px;padding:0 6px;border:1px solid #b9c4da;border-radius:99px;background:#eef3ff;color:#14285a;font-weight:800;text-decoration:none}
+.rh-note-link:hover{background:#14285a;color:#fff}
+.rh-note{scroll-margin-top:110px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:12px 0;background:#fff}
+.rh-note h4{margin:0 0 8px;color:var(--navy);font-size:15px}
+.rh-note-text{line-height:1.9;color:#26314a;margin:6px 0 10px}
+.rh-note-rec{margin-top:10px;padding:9px 11px;background:#fff8e6;border-inline-start:4px solid var(--gold);border-radius:6px;line-height:1.8;color:#4a3a08}
+.rh-print-head{display:none}
+@media print{
+ @page{size:A4;margin:15mm 13mm 16mm;@top-center{content:"النخبة — مطابقة وتحليل";font:9pt Tahoma,Arial,sans-serif;color:#68728c}@bottom-center{content:"صفحة " counter(page) " من " counter(pages);font:9pt Tahoma,Arial,sans-serif;color:#68728c}}
+ @page rhReport{size:A4;margin:15mm 13mm 16mm;@top-center{content:"النخبة — مطابقة وتحليل";font:9pt Tahoma,Arial,sans-serif;color:#68728c}@bottom-center{content:"صفحة " counter(page) " من " counter(pages);font:9pt Tahoma,Arial,sans-serif;color:#68728c}}
+ html,body{background:#fff!important;color:#17233b!important}
+ body{font:10.5pt/1.65 Tahoma,Arial,sans-serif!important}
+ header,nav,#databar,#ai-keybar,#ai-fabm,.menubtn,.langbtn,#toast,.tbar,.rh-pager,.scrollhint,button,input,select,textarea,.drop,.sub2{display:none!important}
+ main{max-width:none!important;padding:0!important;margin:0!important}
+ .card{border:0!important;border-radius:0!important;box-shadow:none!important;padding:0 0 10pt!important;margin:0 0 12pt!important;overflow:visible!important;break-inside:auto}
+ .card h3{font-size:15pt;color:#14285a;border-bottom:2px solid #14285a;padding-bottom:5pt;margin:0 0 8pt;break-after:avoid}
+ .hint{background:#f4f7fb!important;border-inline-start:3px solid #b9c4da;color:#334561;font-size:9.5pt;line-height:1.7;padding:6pt 8pt}
+ table{width:100%!important;border-collapse:collapse!important;font-size:9.5pt!important;table-layout:auto}
+ th{background:#14285a!important;color:#fff!important;font-weight:800;text-align:start;padding:6pt 7pt!important;border:1px solid #14285a!important;white-space:normal!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ td{padding:5pt 7pt!important;border:1px solid #d8e0ec!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;vertical-align:top;line-height:1.55}
+ td.n,th.n{text-align:end!important;direction:ltr;font-variant-numeric:tabular-nums;white-space:nowrap!important}
+ thead{display:table-header-group}tfoot{display:table-footer-group}tr{break-inside:avoid}
+ .fs tr.hd td{background:#14285a!important;color:#fff!important;font-weight:800;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ .fs tr.grp td{background:#e8edf7!important;font-weight:800;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ .fs tr.tot td{font-weight:800;border-top:2px solid #14285a!important;background:#f7f9fd!important}
+ .fs tr.big td{font-size:11pt;background:#fff3d6!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ .tbl{max-height:none!important;overflow:visible!important;border:0!important}
+ .kpis{grid-template-columns:repeat(3,1fr)!important;gap:7pt}
+ .kpi{border:1px solid #d8e0ec!important;border-radius:6pt;padding:7pt;break-inside:avoid}
+ .kpi div{font-size:13pt}
+ a{color:#14285a!important;text-decoration:none!important}
+ .rh-note-link{border:0;background:transparent!important;min-width:0;height:auto;padding:0;font-weight:800}
+ .rh-note{border:0;border-top:1px solid #d8e0ec;border-radius:0;padding:9pt 0;margin:0;break-inside:auto}
+ .rh-note h4{font-size:12pt;break-after:avoid}
+ .rh-note-rec{background:#fff8e6!important;print-color-adjust:exact;-webkit-print-color-adjust:exact;break-inside:avoid}
+ body.printing #printroot{display:block!important;padding:0!important;page:rhReport}
+ #printroot .rp{font:10.5pt/1.65 Tahoma,Arial,sans-serif;color:#17233b}
+ #printroot .cover{padding:42mm 8mm 0;text-align:center;break-after:page}
+ #printroot .rh-cover-brand{color:#8a6d1f;font-weight:800;letter-spacing:.4px;margin-bottom:14mm}
+ #printroot .cover h1{font-size:27pt;color:#14285a;margin:0 0 6mm;line-height:1.4}
+ #printroot .cover h2{font-size:17pt;color:#334561;margin:0 0 10mm}
+ #printroot .rh-print-meta{width:100%;margin:8mm 0;text-align:start}
+ #printroot .rh-print-meta th{width:18%;background:#e8edf7!important;color:#14285a!important;border-color:#d8e0ec!important}
+ #printroot .rh-print-meta td{width:32%}
+ #printroot .rh-cover-note{color:#55607a;line-height:1.9;max-width:150mm;margin:8mm auto 0}
+ #printroot h3.pb{break-before:page;font-size:16pt;color:#14285a;border-bottom:2.5px solid #14285a;padding-bottom:6pt;margin:0 0 4pt}
+ #printroot .rh-report-sub{color:#68728c;margin:0 0 10pt;font-size:10pt}
+ #printroot table{font-size:10pt!important}
+ #printroot th,#printroot td{font-size:10pt!important;padding:5pt 7pt!important}
+ #rh-table-print h1{font-size:16pt;color:#14285a;border-bottom:2px solid #14285a;padding-bottom:6pt}
+ #rh-table-print p{color:#334561;margin:3pt 0}
+}
+#rh-print-dochead{display:none}
+@media print{
+ @page rhSingleTable{size:A4 landscape;margin:13mm 12mm 15mm;@top-center{content:"النخبة — مطابقة وتحليل";font:9pt Tahoma,Arial,sans-serif;color:#68728c}@bottom-center{content:"صفحة " counter(page) " من " counter(pages);font:9pt Tahoma,Arial,sans-serif;color:#68728c}}
+ #rh-print-dochead{display:block!important;border-bottom:2.5px solid #14285a;padding-bottom:7pt;margin-bottom:11pt}
+ #rh-print-dochead h1{font-size:17pt;color:#14285a;margin:0 0 4pt}
+ #rh-print-dochead p{color:#55607a;margin:0;font-size:10pt}
+ .rh-print-foot{color:#68728c;border-top:1px solid #d8e0ec;padding-top:6pt;margin-top:10pt}
+}
+.rh-print-meta{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid #d8e0ec;border-radius:8px;overflow:hidden;text-align:start}
+.rh-meta-row{display:flex;justify-content:space-between;gap:14px;padding:8px 11px;border-bottom:1px solid #e6ebf4;background:#fff}
+.rh-meta-row span{color:#68728c}.rh-meta-row b{color:#14285a}
+@media(max-width:700px){.rh-print-meta{grid-template-columns:1fr}}
+@media print{.rh-print-meta{grid-template-columns:1fr 1fr}.rh-meta-row{padding:6pt 8pt}}

@@ -196,7 +196,7 @@
     fill(heads,head,'th');
     const pd=pagedData(t); // paged table: PDF gets ALL filtered rows, not the page
     if (pd) fillData(pd.rows,body,'td'); else fill(visibleRows(t),body,'td');
-    append('p','إعداد: أحمد المغازي ومحمد اللواتي');
+    const foot=append('p',(en?'Prepared: ':'تاريخ الإعداد: ')+new Date().toLocaleDateString(en?'en-GB':'ar-SA-u-ca-gregory')); foot.className='rh-print-foot';
     document.body.append(root); document.body.classList.add('rh-print-single-table');
     const cleanup=()=>{document.body.classList.remove('rh-print-single-table');root.remove();window.removeEventListener('afterprint',cleanup);};
     window.addEventListener('afterprint',cleanup,{once:true});
@@ -270,7 +270,13 @@
   window.addEventListener('beforeprint', () => view.querySelectorAll('table').forEach(t => { const st = tState.get(t); if (st && st.pager && !st.all) { st._printAll = true; st.all = true; applyView(t, st); } }));
   window.addEventListener('afterprint', () => view.querySelectorAll('table').forEach(t => { const st = tState.get(t); if (st && st._printAll) { st._printAll = false; st.all = false; applyView(t, st); } }));
   setTimeout(enhance, 500);
-  (function () { let t0 = null; window.addEventListener('beforeprint', () => { t0 = document.title; const pt=document.getElementById('page-title'); document.title = (pt && pt.textContent.trim()) || 'تقرير'; }); window.addEventListener('afterprint', () => { if (t0 !== null) document.title = t0; t0 = null; }); })();
+  (function () { let t0 = null; window.addEventListener('beforeprint', () => { t0 = document.title; const pt=document.getElementById('page-title'); document.title = (pt && pt.textContent.trim()) || 'تقرير';
+    if (!document.body.classList.contains('printing') && !document.getElementById('rh-print-dochead')) { const co=document.getElementById('coName')?.value.trim(), per=document.getElementById('coPeriod')?.value.trim(), vat=document.getElementById('coVat')?.value.trim();
+      const head=document.createElement('div'); head.id='rh-print-dochead'; head.dir=document.documentElement.dir||'rtl';
+      const h=document.createElement('h1'); h.textContent=(pt && pt.textContent.trim())||'تقرير'; head.append(h);
+      const meta=[co&&('المنشأة: '+co),per&&('الفترة: '+per),vat&&('الرقم الضريبي: '+vat),'تاريخ الإعداد: '+new Date().toLocaleDateString('ar-SA-u-ca-gregory'),'العملة: الريال السعودي'].filter(Boolean);
+      const p=document.createElement('p'); p.textContent=meta.join('  ·  '); head.append(p); document.body.prepend(head); } });
+    window.addEventListener('afterprint', () => { if (t0 !== null) document.title = t0; t0 = null; document.getElementById('rh-print-dochead')?.remove(); }); })();
   // save an xlsx with neutral file properties (the library writes its own name into docProps/app.xml)
   // native Excel charts injected into the saved workbook (free, no extra library): charts read their ranges from the sheet, so they stay linked
   function __xlcharts(z, sheetPath, charts) {
