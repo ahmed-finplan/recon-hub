@@ -25,6 +25,7 @@ async function upstream(url, init, origin, req){
   let r;
   try { r = await fetch(url, init); }
   catch(e){ return json({error:'proxy upstream failed: '+(e && e.message || e)},502,origin,req); }
+  if(r.status>=300&&r.status<400) return json({error:'proxy upstream redirect blocked: HTTP '+r.status},502,origin,req);
   const text = await r.text().catch(()=>'');
   return new Response(text || '{}',{status:r.status,headers:{'Content-Type':'application/json',...cors(origin,req)}});
 }
@@ -45,17 +46,17 @@ export default { async fetch(req){
     if(body.daftra){ // Daftra read-only: GET only, daftra host only, key in header only
       if(!/\.daftra\.com$/.test(target.hostname)||!/^\/(api2|v2)\//.test(target.pathname)) return json({error:'daftra target must be https://<sub>.daftra.com/api2/...'},400,origin,req);
       const key=String(body.apikey||''); if(!key) return json({error:'missing apikey'},400,origin,req);
-      return upstream(target.toString(),{method:'GET',headers:{apikey:key,Accept:'application/json'},redirect:'error'},origin,req);
+      return upstream(target.toString(),{method:'GET',headers:{apikey:key,Accept:'application/json'},redirect:'manual'},origin,req);
     }
     if(json2){ const h=body.headers||{}; const auth=String(h.Authorization||h.authorization||''); const db=String(h['X-Odoo-Database']||'');
       if(!/^bearer\s+\S+$/i.test(auth)) return json({error:'JSON-2 needs Authorization: bearer <RPC-scope API key>'},400,origin,req);
-      return upstream(target.toString(),{method:'POST',headers:{'Content-Type':'application/json',Authorization:auth,...(db?{'X-Odoo-Database':db}:{})},body:JSON.stringify(body.payload||{}),redirect:'error'},origin,req); }
+      return upstream(target.toString(),{method:'POST',headers:{'Content-Type':'application/json',Authorization:auth,...(db?{'X-Odoo-Database':db}:{})},body:JSON.stringify(body.payload||{}),redirect:'manual'},origin,req); }
     const p=body.payload&&body.payload.params;
     if(!p||!Array.isArray(p.args)) return json({error:'bad payload'},400,origin,req);
     const okAuth=p.service==='common'&&p.method==='authenticate';
     const okRead=p.service==='object'&&p.method==='execute_kw'&&READ_METHODS.has(p.args[4]);
     if(!okAuth&&!okRead) return json({error:'read-only proxy: method not allowed'},403,origin,req);
-    return upstream(target.toString(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body.payload),redirect:'error'},origin,req);
+    return upstream(target.toString(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body.payload),redirect:'manual'},origin,req);
   } catch(e){
     return json({error:'proxy error: '+(e && e.message || e)},502,ORIGINS.has(origin)?origin:'null',req);
   }
