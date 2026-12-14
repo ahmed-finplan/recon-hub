@@ -85,7 +85,7 @@
   new MutationObserver(strip).observe(document.body, { childList: true, subtree: true });
   /* demo banner */
   var banner = document.createElement('div');
-  banner.textContent = '👀 وضع عرض تجريبي — بيانات تجريبية فقط، وصلاحيات محدودة بالصفحات المسموحة من المالك';
+  banner.textContent = '👀 عرض بصلاحيات محدودة — الصفحات المسموحة من المالك فقط';
   banner.style.cssText = 'background:#fef3c7;color:#92400e;text-align:center;padding:6px;font-weight:700;font-size:13px';
   var hdr = document.querySelector('header');
   if (hdr && hdr.parentNode) hdr.parentNode.insertBefore(banner, hdr.nextSibling);

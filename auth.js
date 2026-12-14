@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20261214z91';
+  var CACHE = '20261214z92';
   /* Only XLSX is needed to restore data; pdf/pptx load lazily on first use
      (or idle preload) instead of blocking every refresh. */
   var CDN = [
@@ -75,7 +75,7 @@
      Fixed demo login (hash only here); owner picks allowed pages in
      Settings and the link carries them. Demo storage is in-memory and
      IndexedDB is blocked, so real data/settings/keys are unreachable. */
-  var DEMO_CRED = { user: 'demo', salt: '7lGhMRdVnyE2JzwYqTdv/g==', hash: '3m9CB1ruLFoEXeORGOMDzbZGktij/Zxkbj7BFw/+H7g=', iter: ITER };
+  var DEMO_CRED = { user: 'AhmedElmoghazy', salt: '75iOdnMLtl5p77mpElUqkQ==', hash: 'vlZJ8FhI6foV33hcWu/Z8+WvXmWsxby26FL2hY616XM=', iter: ITER };
   var DEMO_Q = null;
   try { var _q = new URLSearchParams(location.search); if (_q.get('demo') === '1') DEMO_Q = { pages: _q.get('pages') || '' }; } catch (e) {}
   function demoUnlocked() { return !!(DEMO_Q && ssGet(SESS_KEY) === 'demo'); }
@@ -167,7 +167,7 @@
       + '<h2>🔐 ' + TT('النخبة — مطابقة وتحليل', 'Elite — Reconcile and Analyze') + '</h2>'
       + '<div>' + (first
         ? TT('أول مرة على هذا المتصفح: أنشئ اسم مستخدم وكلمة سر خاصة بك. هتتخزن بصمة مشفرة منها في هذا المتصفح فقط، ومش هتتبعت لأي مكان. كل جهاز أو متصفح جديد هيطلب إنشاءها من جديد.', 'First time in this browser: create your own username and password. Only a hashed fingerprint is stored in this browser; it is sent nowhere. Each new device or browser asks you to create it again.')
-        : DEMO_Q ? TT('وضع عرض تجريبي بصلاحيات محدودة وبيانات تجريبية فقط. سجّل الدخول ببيانات العرض اللي وصلتك من المالك.', 'Limited demo mode with demo data only. Sign in with the demo login the owner sent you.') : TT('سجّل الدخول باسم المستخدم وكلمة السر اللي أنشأتها على هذا المتصفح.', 'Sign in with the username and password you created in this browser.')) + '</div>'
+        : DEMO_Q ? TT('سجّل الدخول باسم المستخدم وكلمة السر اللي وصلتك.', 'Sign in with the username and password you received.') : TT('سجّل الدخول باسم المستخدم وكلمة السر اللي أنشأتها على هذا المتصفح.', 'Sign in with the username and password you created in this browser.')) + '</div>'
       + '<label for="rh-auth-user">' + TT('اسم المستخدم', 'Username') + '</label><input id="rh-auth-user" autocomplete="username" dir="auto">'
       + '<label for="rh-auth-pass">' + TT('كلمة السر', 'Password') + '</label><input id="rh-auth-pass" type="password" autocomplete="' + (first ? 'new-password' : 'current-password') + '">'
       + (first ? '<label for="rh-auth-pass2">' + TT('تأكيد كلمة السر', 'Confirm password') + '</label><input id="rh-auth-pass2" type="password" autocomplete="new-password">' : '')
@@ -241,7 +241,7 @@
       + '<div>' + TT('اختار الصفحات المسموحة بس، وانسخ الرابط وابعه مع اسم المستخدم وكلمة السر. الزائر يشوف بيانات تجريبية فقط، ومفيش إعدادات ولا ربط ولا مفاتيح ولا رفع ملفات ولا بياناتك الحقيقية. تغيير الصفحات = رابط جديد.', 'Pick only the allowed pages, copy the link and send it with the username/password. The visitor sees demo data only — no settings, connection, keys, uploads or your real data. Changing pages means a new link.') + '</div>'
       + '<div id="rh-demo-pages" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px;margin:8px 0"></div>'
       + '<div style="display:grid;gap:8px;max-width:640px"><input id="rh-demo-link" readonly dir="ltr" style="text-align:left">'
-      + '<div>' + TT('اسم المستخدم: ', 'Username: ') + '<b>demo</b> · ' + TT('كلمة السر: ', 'Password: ') + '<b>demo@2026</b></div>'
+      + '<div>' + TT('اسم المستخدم: ', 'Username: ') + '<b>AhmedElmoghazy</b> · '</div>'
       + '<button type="button" id="rh-demo-copy" style="padding:10px;border:0;border-radius:8px;background:#0a7a33;color:#fff;font:inherit;font-weight:700;cursor:pointer">' + TT('نسخ رابط العرض', 'Copy demo link') + '</button></div>'
     card.querySelector('b').textContent = c.user;
     host.appendChild(card);
@@ -261,7 +261,7 @@
       card.querySelector('#rh-demo-copy').onclick = function () {
         var inp = card.querySelector('#rh-demo-link'); inp.select();
         if (navigator.clipboard) navigator.clipboard.writeText(inp.value);
-        this.textContent = TT('اتنسخ ✔ ابعته مع demo / demo@2026', 'Copied ✔ send it with demo / demo@2026');
+        this.textContent = TT('اتنسخ ✔ ابعته مع اسم المستخدم وكلمة السر', 'Copied ✔ send it with the username and password');
       };
     })();
 
