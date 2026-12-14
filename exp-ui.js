@@ -2644,20 +2644,24 @@
         Q.due = due !== null ? due : r2(calcNet - carryIn + carryOut);
         Q.credit = Q.due < 0 ? r2(-Q.due) : 0;
         Q.paid = 0; Q.pays = []; Q.over = 0;
-        Q.recon = { y: Q.y, q: Q.q, a: Q.a, b: Q.b, out, inn, calc: calcNet, carryIn, due, carryOut: Q.carryOut, diffAfterCarry: diffAfter, claimedOut, claimedIn, carrySource, priorUnsettled: Q.priorUnsettled, cumulative: mine.some(ac => ac.cumulative) };
+        Q.recon = { y: Q.y, q: Q.q, a: Q.a, b: Q.b, out, inn, calc: calcNet, carryIn, due, carryOut: Q.carryOut, diffAfterCarry: diffAfter, claimedOut, claimedIn, carrySource, priorUnsettled: Q.priorUnsettled, cumulative: mine.some(ac => ac.cumulative), settleRefs: mine.map(ac => ({ no: ac.no, date: ac.date, due: ac.due, cumulative: !!ac.cumulative })), reportNetAfterSettlement: due === null ? null : r2(calcNet - due) };
         Q._accruals = mine; Q._idx = idx;
       });
       // Explanations (plain, one sentence each; no مرحل داخل/خارج jargon).
       qsAll.forEach((Q, i) => {
         const R = Q.recon;
         let s;
-        if (R.due === null) s = Math.abs(R.calc) < 0.005 ? 'لا ضريبة محسوبة ولا قيد تسوية في الربع ده.' : 'لسه مفيش قيد تسوية للربع ده، فمدخلاته ' + fmt(R.inn) + ' ما دخلتش تسوية بعد والمحسوب ' + fmt(R.calc) + ' مستحق تقديري من القيود.';
+        if (R.due === null) s = Math.abs(R.calc) < 0.005 && !R.carryIn ? 'لا ضريبة محسوبة ولا قيد تسوية في الربع ده.' : 'لسه مفيش قيد تسوية للربع ده، فصافي قيوده ' + fmt(R.calc) + (R.carryIn > 0.005 ? ' ناقص مدخلات مرحلة من الربع اللي فات ' + fmt(R.carryIn) + ' (مدخلات قيود الربع اللي فات اللي ما دخلتش تسويته، وبتتخصم هنا مرة واحدة بس) = مستحق تقديري ' + fmt(R.calc - R.carryIn) : ' مستحق تقديري من القيود') + '، والربع لسه مفتوح فالرقم بيتغير مع أي فاتورة جديدة.';
         else if (R.diffAfterCarry !== null && Math.abs(R.diffAfterCarry) > 1) s = 'فيه فرق حقيقي ' + fmt(R.diffAfterCarry) + ' بين مخرجات القيود والمدخلات اللي دخلت التسوية والمستحق، ما اتخفاش؛ راجع قيود الربع مقابل قيد التسوية.';
         else if (R.priorUnsettled) s = 'قيد التسوية ده غطى الربع ده والأرباع اللي قبله اللي ما اتسوّتش (' + fmt(R.priorUnsettled) + ')، فمفيش مدخلات مرحلة للربع اللي بعده.';
         else if (R.carryOut > 0.005) s = 'دخل التسوية ' + fmt(R.claimedIn) + ' من مدخلات ' + fmt(R.inn + R.carryIn) + (R.carryIn > 0.005 ? ' (منها ' + fmt(R.carryIn) + ' مرحلة من الربع اللي فات)' : '') + '، والباقي ' + fmt(R.carryOut) + ' مدخلات مرحلة للربع اللي بعده، فالمستحق ' + fmt(R.due) + '.';
         else if (R.carryIn > 0.005) s = 'مدخلات الربع ' + fmt(R.inn) + ' ومدخلات مرحلة من الربع اللي فات ' + fmt(R.carryIn) + ' دخلت التسوية كلها (' + fmt(R.claimedIn) + ')، ومفيش مدخلات مرحلة للربع اللي بعده.';
         else s = 'كل مدخلات الربع ' + fmt(R.inn) + ' دخلت التسوية، ومفيش مدخلات مرحلة للربع اللي بعده' + (R.diffAfterCarry && Math.abs(R.diffAfterCarry) <= 0.01 && Math.abs(R.diffAfterCarry) > 0.001 ? '، وفرق ' + fmt(R.diffAfterCarry) + ' تقريب بس.' : '.');
         if (R.cumulative) s += ' إجماليات قيد التسوية متراكمة من أول السنة، لكن مستحق الربع ده لوحده هو ' + fmt(R.due) + '.';
+        if (R.due !== null && R.carryOut > 0.005) {
+          const refs = (R.settleRefs || []).map(x => 'قيد ' + (x.no == null ? '؟' : x.no) + ' بتاريخ ' + x.date).join('، ');
+          s += ' مصدر المرحّل بالأرقام: مدخلات قيود الربع ' + fmt(R.inn) + (R.carryIn > 0.005 ? ' + مرحّل داخل ' + fmt(R.carryIn) : '') + ' − مدخلات دخلت التسوية ' + fmt(R.claimedIn) + ' = مرحّل ' + fmt(R.carryOut) + (refs ? '، ودليل التسوية ' + refs + ' بمستحق ' + fmt(R.due) : '') + '. ولو تقرير دفترة أظهر صافي الربع ' + fmt(R.reportNetAfterSettlement) + ' فده مش صافي الربع ولا هو المرحّل لوحده: ده صافي القيود ' + fmt(R.calc) + ' ناقص مستحق التسوية ' + fmt(R.due) + '، لأن قسم «أخرى/تمت التسوية» في دفترة بيشمل قيد التسوية نفسه، فما يتخصمش مرة تانية.';
+        }
         R.explain = s; Q.explain = s;
       });
       // Payments allocate only to accrued dues (oldest first); excess is a
@@ -2737,7 +2741,7 @@
       h += sideHtml('ضريبة الدخل', R.recon.incomeTax) + sideHtml('الزكاة', R.recon.zakat);
       if (R.recon.overpayments.length) h += '<h4>زيادة سداد الهيئة المرحّلة (رصيد مدين منفصل)</h4><div class="hint">دي مبالغ اتسددت زيادة عن مستحق الأرباع المسوّاة، فهي رصيد مدين على حساب الهيئة ومش بتقلل مستحق ربع لسه ما اتسوّاش: '
         + R.recon.overpayments.map(x => esc(x.date) + ' قيد ' + esc(String(x.no == null ? '' : x.no)) + ' زيادة ' + fmt(x.amount)).join('، ')
-        + '. إجمالي الرصيد المدين المرحّل: <b>' + fmt(R.recon.authorityDebitBalance) + '</b>.</div>';
+        + '. إجمالي الرصيد المدين المرحّل: <b>' + fmt(R.recon.authorityDebitBalance) + '</b>. ده مش مدخلات مرحلة ومش بيقلل صافي إقرار الربع المفتوح في الجدول؛ بيقلل المبلغ اللي يتدفع فعليًا عند سداد الربع المفتوح لو رصيد الهيئة لسه مدين بنفس المبلغ.</div>';
       if (R.recon.draftEntries) h += '<div class="hint">استُبعدت ' + R.recon.draftEntries + ' قيود مسودة موسومة من كل أرقام الضريبة.</div>';
       return h + '</div>';
     }
