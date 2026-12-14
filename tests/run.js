@@ -36,4 +36,11 @@ t('8b pull cap marks incomplete',()=>{const s=fs.readFileSync(path.join(__dirnam
 // P2 zoho whitelist + CSP narrow
 t('P2 zoho whitelist',()=>{const s=fs.readFileSync(path.join(__dirname,'..','odoo-proxy','cloudflare-worker.js'),'utf8');ok(!/accounts\\\.zoho\\\.\[a-z\.\]\+/.test(s),'no loose zoho regex');ok(/accounts\.zoho\.com/.test(s),'whitelist has com')});
 t('P2 CSP narrow',()=>{const s=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');ok(!/connect-src[^;]*\bhttps:(\s|;)/.test(s),'no bare https: in connect-src');ok(/daftra\.com/.test(s),'daftra allowed')});
+t('9 refresh replaces atomically, preserves settings/links',()=>{const c=fs.readFileSync(path.join(__dirname,'..','connect-ui.js'),'utf8'),sh=fs.readFileSync(path.join(__dirname,'..','shared-ui.js'),'utf8');
+ ok(/__REFRESH_DATA/.test(c)&&/تحديث البيانات من دفترة/.test(sh),'clear refresh button wired direct');
+ ok(/staged\.push/.test(c)&&/replaceProgram\(staged, 'daftra'\)/.test(c),'collect first then replace');
+ ok(/replaceNow/.test(sh)&&/startsWith\(prefix \+ '-'\)/.test(sh),'old program datasets incl absent dropped');
+ ok(/rh-last-refresh-v1/.test(c)&&/آخر تحديث/.test(sh),'last update time/counts shown');
+ ok(/cache: 'no-store'/.test(c),'no HTTP cache on pull');
+ ok(!/localStorage\.clear|removeItem\('rh-links|removeItem\('rh-companies/.test(c+sh),'refresh never clears settings/links/keys')});
 console.log('\n'+pass+' pass, '+fail+' fail');process.exit(fail?1:0);

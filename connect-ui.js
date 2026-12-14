@@ -59,7 +59,7 @@
   window.__arabize = arabize; window.__toCsv = toCsv;
   async function daftraFetch(url, hdr) { // direct first; on CORS/network failure, Ahmed's own read-only proxy (key passes through, never stored)
     if (ST._proxyOnly && ST.proxy) return proxyFetch(url, hdr);
-    try { return await fetch(url, hdr); } catch (e) { if (!ST.proxy) throw e; const r = await proxyFetch(url, hdr); ST._proxyOnly = true; log(T('الاتصال المباشر بدفترة فشل (CORS/شبكة)، أكمل عبر وسيطك قراءة فقط.', 'Direct Daftra call failed (CORS/network); continuing via your read-only proxy.')); return r; } }
+    try { return await fetch(url, Object.assign({ cache: 'no-store' }, hdr)); } catch (e) { if (!ST.proxy) throw e; const r = await proxyFetch(url, hdr); ST._proxyOnly = true; log(T('الاتصال المباشر بدفترة فشل (CORS/شبكة)، أكمل عبر وسيطك قراءة فقط.', 'Direct Daftra call failed (CORS/network); continuing via your read-only proxy.')); return r; } }
   async function proxyFetch(url, hdr) { const proxy = String(ST.proxy || '').trim();
     return fetch(/^https?:\/\//i.test(proxy) ? proxy : 'https://' + proxy, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ target: url, daftra: true, apikey: (hdr && hdr.headers && hdr.headers.apikey) || '' }) }); }
   async function pullTB(base, key, year) { // year: trial balance for that year (opening=before, movement=period, closing=after); no year = cumulative to today
@@ -159,6 +159,7 @@
     catch (e) { ST.cors = /Failed to fetch|NetworkError|net/i.test(String(e.message)); log(cfg.prog + ' test: ' + String(e.message || e).slice(0, 320) + T(' — البديل: CSV أو السكربت المحلي.', ' — Fallback: CSV or local script.')); if (cfg.prog === 'odoo' && /خطة Odoo|CORS|Failed to fetch/i.test(String(e.message))) ST.cors = true; }
     window.__render();
   }
+  const saveRefresh = (files, rows) => { try { const all = JSON.parse(localStorage.getItem('rh-last-refresh-v1') || '{}'); all[coId()] = { at: new Date().toLocaleString('ar-EG'), files, rows }; localStorage.setItem('rh-last-refresh-v1', JSON.stringify(all)); } catch (e) {} };
   async function pullGeneric() {
     if (window.__RHCO && !window.__RHCO.allow()) return H().toast(T('الشركة المحددة غير مفعّلة. فعّلها من الإعدادات أولًا.', 'The selected company is not activated. Activate it in Settings first.'));
     const cfg = cfgNow();
@@ -168,7 +169,9 @@
     ST.busy = true; ST.log = []; ST.cors = false; window.__render();
     const pullCo = coId(), stale = () => coId() !== pullCo;
     try {
-      const ok = await window.__APIPROV.pullAll(cfg, ST.sel, ST.tbYears, f => stale() ? Promise.resolve() : window.__INTAKE.intake(f), log, null, (id, state, rows, msg) => { if (!stale()) mark(cfg.prog, id, state, rows, msg); });
+      const staged = []; let stagedRows = 0;
+      const ok = await window.__APIPROV.pullAll(cfg, ST.sel, ST.tbYears, f => { if (!stale()) staged.push(...f); return Promise.resolve(); }, log, null, (id, state, rows, msg) => { if (!stale()) { mark(cfg.prog, id, state, rows, msg); if (state === 'ok' || state === 'computed') stagedRows += rows || 0; } });
+      if (ok && staged.length && !stale()) { await window.__INTAKE.replaceProgram(staged, cfg.prog); saveRefresh(staged.length, stagedRows); }
       if (stale()) { log(T('تغيّرت الشركة أثناء السحب: أُلغي إدخال بيانات الشركة السابقة.', 'Company changed during pull: previous company data was not loaded.')); return; }
       if (ok) { H().toast(T('تم السحب. افتح أي تبويب.', 'Pulled. Open any tab.')); H().S.tab = 'home'; }
     } catch (e) { if (e.cors) { ST.cors = true; log(T('المتصفح منع الاتصال المباشر (CORS). استخدم السكربت المحلي أو ارفع CSV.', 'Browser blocked the direct call (CORS). Use the local script or upload CSV.')); } else log(String(e.message || e)); }
@@ -177,10 +180,10 @@
   async function pull() {
     if (ST.prog !== 'daftra') return pullGeneric();
     if (window.__RHCO && !window.__RHCO.allow()) return H().toast(T('الشركة المحددة غير مفعّلة. فعّلها من الإعدادات أولًا.', 'The selected company is not activated. Activate it in Settings first.'));
-    const key = (document.getElementById('ckey').value || ST._key || rememberedKey() || '').trim(), sub = ST.sub.trim().replace(/^https?:\/\//, '').replace(/\..*$/, '');
+    const key = (((document.getElementById('ckey') || {}).value) || ST._key || rememberedKey() || '').trim(), sub = ST.sub.trim().replace(/^https?:\/\//, '').replace(/\..*$/, '');
     if (!sub || !key) return H().toast(T('اكتب النطاق الفرعي ومفتاح الـ API', 'Enter the subdomain and API key'));
     ST.busy = true; ST.jrepOk = false; ST.log = []; ST.cors = false; ST.diag = []; ST.payRows = null; ST.maps = { acc: {}, tre: {} }; window.__render();
-    const pullCo = coId(), stale = () => coId() !== pullCo, intakeCo = f => stale() ? Promise.resolve() : window.__INTAKE.intake(f);
+    const pullCo = coId(), stale = () => coId() !== pullCo, staged = [], intakeCo = f => { if (!stale()) staged.push(...f); return Promise.resolve(); }; // collect first, replace atomically at the end: edits/deletes in Daftra show, a failed pull keeps old data
     const base = 'https://' + sub + '.' + ST.host + '/api2'; let okAny = false;
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     const viaDaftraProxy = async (url, hdr) => { const proxy = String(ST.proxy || '').trim(); if (!proxy) throw new Error('net');
@@ -242,7 +245,11 @@
       }
       if ((ST.sel.journals || ST.sel.jrep) && !ST.jrepOk && !ST.diag.some(d => d.table === 'journals' && d.outRows) && ST.payRows && ST.payRows.length) { const pk = (o, re) => { const k = Object.keys(o).find(x => re.test(x)); return k ? o[k] : ''; }; const bl = ST.payRows.map(r => ({ 'التاريخ': pk(r, /(^|\.)(date|payment_date)$/i), 'البيان': 'دفعة فاتورة ' + pk(r, /invoice_id$/i), 'المرجع': pk(r, /(^|\.)(no|code|id)$/i), 'مدين': +pk(r, /(^|\.)amount$/i) || 0, 'دائن': 0, 'الحساب': ST.maps.tre[pk(r, /treasury_id$/i)] || pk(r, /treasury_id$/i) || pk(r, /payment_method$/i) })); await intakeCo([new File([toCsv(bl)], 'daftra-bank-lines-from-payments.csv', { type: 'text/csv' })]); log('✓ ' + T('حركات بنك مشتقة من المدفوعات (قبض العملاء فقط، بدون مدفوعات الموردين): ', 'Bank lines derived from payments (customer receipts only, no supplier payments): ') + bl.length); }
     } finally { clearKey(); ST.busy = false; }
-    if (okAny && !stale()) { H().toast(T('تم السحب. افتح أي تبويب.', 'Pulled. Open any tab.')); H().S.tab = 'home'; } window.__render();
+    if (okAny && staged.length && !stale()) { const rows = ST.diag.reduce((a, d) => a + (d.outRows || 0), 0); await window.__INTAKE.replaceProgram(staged, 'daftra'); saveRefresh(staged.length, rows);
+      log(T('✅ تم تحديث البيانات: ', '✅ Data refreshed: ') + staged.length + T(' ملف، ', ' files, ') + rows + T(' صف، واستُبدلت البيانات القديمة كلها. الإعدادات والروابط والمفتاح زي ما هي.', ' rows; all old data replaced. Settings, links and key untouched.'));
+      H().toast(T('✅ تم تحديث البيانات من دفترة: ' + staged.length + ' ملف، ' + rows + ' صف.', '✅ Refreshed from Daftra: ' + staged.length + ' files, ' + rows + ' rows.')); H().S.tab = 'home'; }
+    else if (!stale()) { log(T('⚠ لم يكتمل السحب، ففضلت البيانات القديمة زي ما هي من غير استبدال جزئي.', '⚠ Pull did not complete; old data kept, no partial replacement.')); H().toast(T('⚠ التحديث ما كملش، البيانات القديمة زي ما هي. شوف سجل الربط.', '⚠ Refresh incomplete; old data kept. See the connect log.')); }
+    window.__render();
   }
   const script = () => ST.prog !== 'daftra' && window.__APIPROV ? window.__APIPROV.script(cfgNow()) : 'import requests, csv\nSUB = "YOURSUBDOMAIN"\nKEY = "PASTE_YOUR_KEY_HERE_ON_YOUR_OWN_PC"  # never share it\nBASE = "https://%s.' + ST.host + '/api2" % SUB\nfor name, path in [("suppliers", "/suppliers.json"), ("clients", "/clients.json"), ("invoices", "/invoices.json"), ("journal_accounts", "/journal_accounts.json"), ("treasuries", "/treasuries.json"), ("invoice_payments", "/invoice_payments.json"), ("journals", "/journals.json"), ("cost", "/cost_center/list/1.json")]:\n    rows, page, seen = [], 1, set()\n    while page <= 200:\n        r = requests.get(BASE + path, headers={"apikey": KEY}, params={"page": page, "limit": 100}, timeout=60)\n        r.raise_for_status()\n        j = r.json()\n        data = j.get("data") or j.get("items") or []\n        if not data: break\n        fp = repr(data)\n        if fp in seen: break\n        seen.add(fp); rows += data; page += 1\n    if page > 200: print(name, "WARNING: stopped at safety cap 200 pages, data may be incomplete")\n    if rows:\n        flat = [{k: (v if not isinstance(v, (dict, list)) else str(v)) for k, v in x.items()} for x in rows]\n        with open("daftra-%s.csv" % name, "w", newline="", encoding="utf-8-sig") as f:\n            w = csv.DictWriter(f, fieldnames=sorted({k for x in flat for k in x})); w.writeheader(); w.writerows(flat)\n    print(name, len(rows))\n';
   function view() {
@@ -337,5 +344,6 @@
     g('cgo').onclick = pull; const cd = g('cdiag'); if (cd) cd.onclick = () => navigator.clipboard.writeText(JSON.stringify(ST.diag, null, 1)).then(() => H().toast(T('تم النسخ', 'Copied'))); const cp = g('ccopy'); if (cp) cp.onclick = () => navigator.clipboard.writeText(script()).then(() => H().toast(T('تم النسخ', 'Copied')));
   }
   window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
+  window.__REFRESH_DATA = async () => { if (ST.busy) return; if (ST.prog !== 'daftra' || !ST.sub || !(ST._key || rememberedKey())) { H().S.tab = 'conn'; window.__render(); window.scrollTo(0, 0); H().toast(T('اكتب النطاق الفرعي والمفتاح هنا مرة، وبعدها زر التحديث يشتغل على طول.', 'Enter subdomain and key here once; then the refresh button works directly.')); return; } await pull(); };
   window.__DAFACC = () => ST.maps.acc; EXT.tabs.push(['conn', '★ ربط مباشر بالبرنامج (API)']); EXT.views.conn = view; EXT.binds.conn = bind;
 })();

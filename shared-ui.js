@@ -14,8 +14,10 @@
     if (loaded.length) h += '<div class="chips">' + loaded.map((f, i) => '<span class="chip">' + (f.state === 'err' ? '⚠ ' : '✓ ') + H().esc(f.name) + (kindName(f.name) ? ' · ' + H().esc(kindName(f.name)) : '') + '</span>').join('') + ' <button class="btn sm" id="gclr">' + T('مسح كل البيانات المحفوظة', 'Clear all saved data') + '</button></div>';
     else h += '<div class="hint">' + T('لا توجد ملفات بعد. كل التبويبات تقرأ من هنا.', 'No files yet. Every tab reads from here.') + '</div>';
     h += '<div class="hint">' + T('ملفاتك المحمّلة تُحفظ في هذا المتصفح فقط وتبقى بعد التحديث. الاستثناء: مزايا الذكاء الاصطناعي ودفترة وقيود ترسل البيانات إلى تلك الجهات عند استخدامها، وستُحذَّر قبل الإرسال.', 'Loaded files are saved in this browser only and survive refresh. Exception: AI, Daftra and Qoyod features send data to those providers when you use them, with a warning before sending.') + '</div></details>';
-    bar.innerHTML = '<div class="row"><button class="btn big" id="grefresh" style="background:#0b6e4f;color:#fff">🔄 ' + T('تحديث البيانات من دفترة', 'Refresh data from Daftra') + '</button> <button class="btn big" id="glink">🔗 ' + T('ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)') + '</button><span class="hint">' + T('التحديث يستبدل القيود المحمّلة بالجديدة (بدون نسخ قديمة). أو ارفع الملف المعدّل بنفس الاسم وسيحلّ محل القديم.', 'Refresh replaces the loaded entries with the new ones (no old copies). Or upload the corrected file with the same name and it replaces the old one.') + '</span></div>' + h;
-    const gr = document.getElementById('grefresh'); if (gr) gr.onclick = () => { H().S.tab = 'conn'; window.__render(); window.scrollTo(0, 0); }; const d = bar.querySelector('details'); d.ontoggle = () => { open = d.open; };
+    const lr = (() => { try { return (JSON.parse(localStorage.getItem('rh-last-refresh-v1') || '{}'))[cid()] || null; } catch (e) { return null; } })();
+    bar.innerHTML = '<div class="row"><button class="btn big" id="grefresh" style="background:#0b6e4f;color:#fff">🔄 ' + T('تحديث البيانات من دفترة', 'Refresh data from Daftra') + '</button> <button class="btn big" id="glink">🔗 ' + T('ربط بين الملفات (إلحاق / دمج)', 'Link files (append / merge)') + '</button><span class="hint">' + T('التحديث يسحب أحدث بيانات من دفترة دلوقتي ويستبدل المحمّلة كلها مرة واحدة، من غير مسح الإعدادات أو الروابط أو المفتاح. لو فشل السحب تفضل البيانات القديمة زي ما هي.', 'Refresh replaces the loaded entries with the new ones (no old copies). Or upload the corrected file with the same name and it replaces the old one.') + '</span></div>' + h;
+    if (lr) bar.querySelector('.row').insertAdjacentHTML('beforeend', '<span class="hint">' + T('آخر تحديث: ', 'Last refresh: ') + H().esc(lr.at) + ' · ' + lr.files + ' ' + T('ملف', 'files') + ' · ' + lr.rows + ' ' + T('صف', 'rows') + '</span>');
+    const gr = document.getElementById('grefresh'); if (gr) gr.onclick = async () => { if (!window.__REFRESH_DATA) { H().S.tab = 'conn'; window.__render(); window.scrollTo(0, 0); return; } gr.disabled = true; gr.textContent = '⏳ ' + T('جارٍ تحديث البيانات من دفترة...', 'Refreshing from Daftra...'); try { await window.__REFRESH_DATA(); } finally { paint(); } }; const d = bar.querySelector('details'); d.ontoggle = () => { open = d.open; };
     const dz = document.getElementById('gdrop'), fi = document.getElementById('gfi');
     const gl = document.getElementById('glink'); if (gl) gl.onclick = () => { H().S.tab = 'merge'; window.__render(); window.scrollTo(0, 0); };
     dz.onclick = () => fi.click(); fi.onchange = () => { intake([...fi.files]); fi.value = ''; };
@@ -112,7 +114,16 @@
   // Serialised: a restore/intake/pull for one company can never interleave
   // with the next company's restore.
   function intake(files, restoring) { const run = () => intakeNow(files, restoring); queue = queue.then(run, run); return queue; }
-  window.__INTAKE = { intake, loaded, sourceKey, unload, restore: () => { const run = () => restore(); queue = queue.then(run, run); return queue; }, company: cid, owner: () => loaded.length ? loadedOwner : null, gen: () => gen, wipe, wipeCompany: id => wipe(id), clearSaved: wipe };
+  // Atomic dataset replacement for a refresh pull: the new batch was fully
+  // collected first; only then are old program datasets (incl. ones absent
+  // from the new pull, e.g. deleted in Daftra) dropped and the batch loaded.
+  // Settings, manual links and keys live outside this store and are untouched.
+  async function replaceNow(files, prefix) { const owner = cid(), keepNames = new Set(files.map(f => f.name));
+    const old = loaded.filter(x => x.name.startsWith(prefix + '-') && !keepNames.has(x.name)).map(x => x.name);
+    old.forEach(dropByName); if (old.length) await deleteSaved(old, owner);
+    await intakeNow(files); }
+  const replaceProgram = (files, prefix) => { const run = () => replaceNow(files, prefix); queue = queue.then(run, run); return queue; };
+  window.__INTAKE = { intake, replaceProgram, loaded, sourceKey, unload, restore: () => { const run = () => restore(); queue = queue.then(run, run); return queue; }, company: cid, owner: () => loaded.length ? loadedOwner : null, gen: () => gen, wipe, wipeCompany: id => wipe(id), clearSaved: wipe };
   // every existing drop zone / file input in the app routes through the same store
   const route = (e, files) => { e.preventDefault(); e.stopImmediatePropagation(); intake([...files]); };
   document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('.drop,.dz'); if (z && z.id !== 'gdrop' && e.dataTransfer && e.dataTransfer.files.length) route(e, e.dataTransfer.files); }, true);
