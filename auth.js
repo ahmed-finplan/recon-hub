@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20261214z87';
+  var CACHE = '20261214z88';
   /* Only XLSX is needed to restore data; pdf/pptx load lazily on first use
      (or idle preload) instead of blocking every refresh. */
   var CDN = [
@@ -29,7 +29,7 @@
     });
     return lazyP[name];
   }
-  var APP = ['i18n.js','core.js','demo.js','acct.js','chart-map.js','pq.js','acct-ui.js','merge-ui.js','autolink-ui.js','loan-ui.js','feas-ui.js','guides.js','api-providers.js','connect-ui.js','pbi-ui.js','stmt-ui.js','home-ui.js','contracts-ui.js','settings-ui.js','sales-ui.js','coll-ui.js','exp-ui.js','audit-ui.js','gsearch-ui.js','ai-ui.js','ir-ui.js','fs-module.js','inventory-ui.js','cashflow-ui.js','migrate-ent.js','migrate-ui.js','daftra-currency.js','dfpush-ui.js','empl-ui.js','import-ui.js','guide-ui.js','nav-ui.js','payroll-ui.js','app.js','menu.js','shared-ui.js'];
+  var APP = ['i18n.js','core.js','demo.js','acct.js','chart-map.js','pq.js','acct-ui.js','merge-ui.js','autolink-ui.js','loan-ui.js','feas-ui.js','guides.js','api-providers.js','connect-ui.js','pbi-ui.js','stmt-ui.js','home-ui.js','contracts-ui.js','settings-ui.js','sales-ui.js','coll-ui.js','exp-ui.js','audit-ui.js','gsearch-ui.js','ai-ui.js','ir-ui.js','fs-module.js','inventory-ui.js','cashflow-ui.js','migrate-ent.js','migrate-ui.js','daftra-currency.js','dfpush-ui.js','empl-ui.js','import-ui.js','guide-ui.js','nav-ui.js','payroll-ui.js','app.js','menu.js','shared-ui.js','demo-guard.js'];
 
   function subtle() { var c = (typeof crypto !== 'undefined') ? crypto : null; return c && c.subtle ? c.subtle : null; }
   function b64(buf) { var s = '', b = new Uint8Array(buf); for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return (typeof btoa !== 'undefined' ? btoa(s) : Buffer.from(s, 'binary').toString('base64')); }
@@ -71,6 +71,25 @@
   function TT(ar, en) { return langAr() ? ar : en; }
   function cred() { try { var v = lsGet(CRED_KEY); if (!v) { v = cookieGet(CRED_KEY); if (v) lsSet(CRED_KEY, v); } var c = JSON.parse(v || 'null'); return (c && c.user && c.hash && c.salt) ? c : null; } catch (e) { return null; } }
   function unlocked() { var c = cred(); return !!(c && ssGet(SESS_KEY) === c.user); }
+  /* z88 limited demo/share link: ?demo=1&pages=home,acct:cls,...
+     Fixed demo login (hash only here); owner picks allowed pages in
+     Settings and the link carries them. Demo storage is in-memory and
+     IndexedDB is blocked, so real data/settings/keys are unreachable. */
+  var DEMO_CRED = { user: 'demo', salt: '7lGhMRdVnyE2JzwYqTdv/g==', hash: '3m9CB1ruLFoEXeORGOMDzbZGktij/Zxkbj7BFw/+H7g=', iter: ITER };
+  var DEMO_Q = null;
+  try { var _q = new URLSearchParams(location.search); if (_q.get('demo') === '1') DEMO_Q = { pages: _q.get('pages') || '' }; } catch (e) {}
+  function demoUnlocked() { return !!(DEMO_Q && ssGet(SESS_KEY) === 'demo'); }
+  function isolateDemoStorage() {
+    function mem() { var m = {}; return { getItem: function (k) { return k in m ? m[k] : null; },
+      setItem: function (k, v) { m[k] = String(v); }, removeItem: function (k) { delete m[k]; },
+      clear: function () { m = {}; }, key: function (i) { return Object.keys(m)[i] || null; },
+      get length() { return Object.keys(m).length; } }; }
+    try { Object.defineProperty(window, 'localStorage', { value: mem(), configurable: true }); } catch (e) {}
+    try { Object.defineProperty(window, 'sessionStorage', { value: mem(), configurable: true }); } catch (e) {}
+    try { Object.defineProperty(window, 'indexedDB', { value: undefined, configurable: true }); } catch (e) {}
+    window.__RH_DEMO = DEMO_Q;
+  }
+
 
   /* z58 root-cache self-heal: GitHub Pages/browser may serve a stale index/auth
      at the root URL while index.html?v=... is fresh. Fetch index no-store, and if
@@ -142,13 +161,13 @@
       + '#rh-auth-gate .err{color:#b00020;min-height:1.4em;margin-top:8px}#rh-auth-gate .note{font-size:.85em;line-height:1.8;color:#445;margin-top:14px}'
       + '#rh-auth-gate a{color:#14285a}';
     document.head.appendChild(st);
-    var first = !cred();
+    var first = !cred() && !DEMO_Q;
     var d = document.createElement('div'); d.id = 'rh-auth-gate';
     d.innerHTML = '<div class="card" role="dialog" aria-modal="true" aria-label="' + TT('تسجيل الدخول', 'Sign in') + '">'
       + '<h2>🔐 ' + TT('النخبة — مطابقة وتحليل', 'Elite — Reconcile and Analyze') + '</h2>'
       + '<div>' + (first
         ? TT('أول مرة على هذا المتصفح: أنشئ اسم مستخدم وكلمة سر خاصة بك. هتتخزن بصمة مشفرة منها في هذا المتصفح فقط، ومش هتتبعت لأي مكان. كل جهاز أو متصفح جديد هيطلب إنشاءها من جديد.', 'First time in this browser: create your own username and password. Only a hashed fingerprint is stored in this browser; it is sent nowhere. Each new device or browser asks you to create it again.')
-        : TT('سجّل الدخول باسم المستخدم وكلمة السر اللي أنشأتها على هذا المتصفح.', 'Sign in with the username and password you created in this browser.')) + '</div>'
+        : DEMO_Q ? TT('وضع عرض تجريبي بصلاحيات محدودة وبيانات تجريبية فقط. سجّل الدخول ببيانات العرض اللي وصلتك من المالك.', 'Limited demo mode with demo data only. Sign in with the demo login the owner sent you.') : TT('سجّل الدخول باسم المستخدم وكلمة السر اللي أنشأتها على هذا المتصفح.', 'Sign in with the username and password you created in this browser.')) + '</div>'
       + '<label for="rh-auth-user">' + TT('اسم المستخدم', 'Username') + '</label><input id="rh-auth-user" autocomplete="username" dir="auto">'
       + '<label for="rh-auth-pass">' + TT('كلمة السر', 'Password') + '</label><input id="rh-auth-pass" type="password" autocomplete="' + (first ? 'new-password' : 'current-password') + '">'
       + (first ? '<label for="rh-auth-pass2">' + TT('تأكيد كلمة السر', 'Confirm password') + '</label><input id="rh-auth-pass2" type="password" autocomplete="new-password">' : '')
@@ -170,6 +189,11 @@
         makeCred(user.value, pass.value).then(function (c) {
           if (!saveCred(c) || !cred()) { err.textContent = TT('⚠ مقدرناش نحفظ القفل: المتصفح حاجب التخزين. افتح الرابط في Chrome نفسه مش من جوه تطبيق، واقفل الوضع الخاص، وحاول تاني.', '⚠ Could not save the lock: this browser blocks storage. Open the link in Chrome itself, not inside an app, turn off private mode, and retry.'); return; }
           ssSet(SESS_KEY, c.user); loadApp();
+        });
+      } else if (DEMO_Q) {
+        verifyCred(DEMO_CRED, user.value, pass.value).then(function (ok) {
+          if (ok) { ssSet(SESS_KEY, 'demo'); isolateDemoStorage(); loadApp(); }
+          else { err.textContent = TT('اسم المستخدم أو كلمة السر غلط.', 'Wrong username or password.'); pass.value = ''; pass.focus(); }
         });
       } else {
         verifyCred(cred(), user.value, pass.value).then(function (ok) {
@@ -212,8 +236,35 @@
       + '<li><b>' + TT('مستودع خاص + استضافة بتحقق:</b> نقل الكود لمستودع GitHub خاص ونشره على Cloudflare Pages أو Netlify أو Vercel مع حماية وصول، وإيقاف GitHub Pages العامة.', 'Private repo + authenticated hosting:</b> move code to a private GitHub repo and publish on Cloudflare Pages, Netlify or Vercel with access protection, and stop public GitHub Pages.') + '</li>'
       + '<li><b>' + TT('خادم خاص (VPS):</b> استضافة الملفات خلف Nginx/Apache باسم مستخدم وكلمة سر من جهة الخادم أو VPN.', 'Private server (VPS):</b> host files behind Nginx/Apache with server-side username/password or VPN.') + '</li></ol>'
       + '<div>' + TT('قبل أي نقل: نسخة احتياطية كاملة، تجربة على رابط خاص، التأكد إن بيانات المتصفح والمفاتيح مش هتتنقل لوحدها (كل نطاق جديد = إعداد من جديد)، وبعدها إيقاف الرابط العام. النقل مش هيتم من غير موافقتك.', 'Before any move: full backup, trial on a private link, note browser data/keys do not move by themselves (new domain = new setup), then stop the public link. No move without your approval.') + '</div>';
+
+      + '<h4>👀 ' + TT('رابط عرض تجريبي بصلاحيات محدودة', 'Limited demo share link') + '</h4>'
+      + '<div>' + TT('اختار الصفحات المسموحة بس، وانسخ الرابط وابعه مع اسم المستخدم وكلمة السر. الزائر يشوف بيانات تجريبية فقط، ومفيش إعدادات ولا ربط ولا مفاتيح ولا رفع ملفات ولا بياناتك الحقيقية. تغيير الصفحات = رابط جديد.', 'Pick only the allowed pages, copy the link and send it with the username/password. The visitor sees demo data only — no settings, connection, keys, uploads or your real data. Changing pages means a new link.') + '</div>'
+      + '<div id="rh-demo-pages" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px;margin:8px 0"></div>'
+      + '<div style="display:grid;gap:8px;max-width:640px"><input id="rh-demo-link" readonly dir="ltr" style="text-align:left">'
+      + '<div>' + TT('اسم المستخدم: ', 'Username: ') + '<b>demo</b> · ' + TT('كلمة السر: ', 'Password: ') + '<b>demo@2026</b></div>'
+      + '<button type="button" id="rh-demo-copy" style="padding:10px;border:0;border-radius:8px;background:#0a7a33;color:#fff;font:inherit;font-weight:700;cursor:pointer">' + TT('نسخ رابط العرض', 'Copy demo link') + '</button></div>'
     card.querySelector('b').textContent = c.user;
     host.appendChild(card);
+    (function () {
+      var host2 = card.querySelector('#rh-demo-pages'); if (!host2 || !window.RH_DEMO) return;
+      var saved = null; try { saved = JSON.parse(localStorage.getItem('rh_demo_pages') || 'null'); } catch (e) {}
+      var cur = (saved && saved.length) ? saved : RH_DEMO.DEFAULT_PAGES;
+      host2.innerHTML = RH_DEMO.SHAREABLE.map(function (p) {
+        return '<label style="font-weight:400"><input type="checkbox" data-dp="' + p + '"' + (cur.indexOf(p) >= 0 ? ' checked' : '') + (p === 'home' ? ' disabled' : '') + '> ' + (RH_DEMO.LABELS[p] || p) + '</label>';
+      }).join('');
+      function upd() {
+        var sel = ['home'].concat([].slice.call(host2.querySelectorAll('input[data-dp]:checked')).map(function (x) { return x.dataset.dp; }).filter(function (p) { return p !== 'home'; }));
+        try { localStorage.setItem('rh_demo_pages', JSON.stringify(sel)); } catch (e) {}
+        card.querySelector('#rh-demo-link').value = location.origin + location.pathname + '?demo=1&pages=' + sel.join(',');
+      }
+      host2.addEventListener('change', upd); upd();
+      card.querySelector('#rh-demo-copy').onclick = function () {
+        var inp = card.querySelector('#rh-demo-link'); inp.select();
+        if (navigator.clipboard) navigator.clipboard.writeText(inp.value);
+        this.textContent = TT('اتنسخ ✔ ابعته مع demo / demo@2026', 'Copied ✔ send it with demo / demo@2026');
+      };
+    })();
+
     card.querySelector('#rh-ch-go').onclick = function () {
       var cur = card.querySelector('#rh-ch-cur').value, nu = card.querySelector('#rh-ch-user').value.trim(),
           np = card.querySelector('#rh-ch-pass').value, err = card.querySelector('#rh-ch-err');
@@ -236,5 +287,5 @@
     new MutationObserver(function () { settingsCard(); }).observe(document.body, { childList: true, subtree: true });
   }
 
-  if (unlocked()) loadApp(); else gate();
+  if (demoUnlocked()) { isolateDemoStorage(); loadApp(); } else if (!DEMO_Q && unlocked()) loadApp(); else gate();
 })();
