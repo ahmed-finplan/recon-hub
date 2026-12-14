@@ -196,7 +196,7 @@
     let base = cleanBase(cfg.base || '');
     if (base && !/^https?:\/\//i.test(base)) base = 'https://' + base;
     try { const u = new URL(base); base = u.origin; if (!cfg.org && /\.odoo\.com$/i.test(u.hostname)) cfg.org = u.hostname.replace(/\.odoo\.com$/i, ''); } catch (e) {}
-    cfg.base = base; return cfg;
+    cfg.base = base; if(cfg.key) cfg.key=String(cfg.key).trim().replace(/\s+/g,''); return cfg;
   }
   const ODOO_PLAN_MSG = 'خطة Odoo أو صلاحية المستخدم لا تسمح بالوصول الخارجي API: على Odoo Online لازم خطة Custom (مش Free ولا Standard)، والمستخدم لازم يكون عنده صلاحية قراءة المحاسبة. بديل مؤقت: ارفع CSV القيود والفواتير من Odoo.';
   function odooErr(m) { return /accesserror|access denied|not allowed|forbidden|external api|api access|upgrade|custom plan/i.test(String(m || '')) ? ODOO_PLAN_MSG + ' (' + String(m).slice(0, 80) + ')' : m; }
@@ -224,21 +224,22 @@
       catch(e){ if (/Failed to fetch|NetworkError|Load failed|net/i.test(String(e.message||e))) return viaProxy(); throw e; }
     };
     // Odoo 19/20 JSON-2 first: bearer RPC-scope API key, named args, no authenticate.
-    // Legacy /jsonrpc only as fallback for Odoo <=18 (or JSON-2 404).
+    // Legacy /jsonrpc fallback for Odoo <=18, and when JSON-2 rejects the key (401/403:
+    // plan/scope gating on Odoo Online) — the legacy path worked on this database before.
     if (service === 'object' && method === 'execute_kw' && args[4] === 'search_read') {
       const kw = args[6] || {};
       try { const out = await send(base + '/json/2/' + args[3] + '/search_read',
         { domain: (args[5] && args[5][0]) || [], fields: kw.fields, limit: kw.limit, offset: kw.offset || 0, order: kw.order },
         { 'Content-Type':'application/json', 'Authorization':'bearer ' + cfg.key, 'X-Odoo-Database': cfg.org });
         cfg._json2 = true; return out; }
-      catch(e){ if (!/HTTP 404|HTTP 405/.test(String(e.message||e))) throw e; }
+      catch(e){ if (!/HTTP 401|HTTP 403|HTTP 404|HTTP 405/.test(String(e.message||e))) throw e; cfg._json2=false; }
     }
     if (service === 'common' && method === 'authenticate') {
       try { const rows = await send(base + '/json/2/account.account/search_read',
         { domain: [], fields: ['code','name'], limit: 1 },
         { 'Content-Type':'application/json', 'Authorization':'bearer ' + cfg.key, 'X-Odoo-Database': cfg.org });
         cfg._json2 = true; cfg._probeRows = Array.isArray(rows) ? rows.length : 0; return 1; }
-      catch(e){ if (!/HTTP 404|HTTP 405/.test(String(e.message||e))) throw e; }
+      catch(e){ if (!/HTTP 401|HTTP 403|HTTP 404|HTTP 405/.test(String(e.message||e))) throw e; cfg._json2=false; }
     }
     const payload = { jsonrpc:'2.0', method:'call', id:Date.now(), params:{ service, method, args } };
     return send(base + '/jsonrpc', payload, { 'Content-Type':'application/json' });
