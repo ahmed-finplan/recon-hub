@@ -4,7 +4,7 @@
    chosen program's own HTTPS origin, never logged or stored by this file.
    Official docs consulted 2026-12-11:
    - Qoyod: https://api.qoyod.com/ (REST 2.0, API-KEY header, 19 resources)
-   - Odoo external API: JSON-RPC /jsonrpc, common.authenticate +
+   - Odoo external API: JSON-2 /json/2 (19/20, bearer RPC key) with legacy JSON-RPC fallback,
      object.execute_kw search_read on account.move.line/account.account/...
    - Zoho Books API v3: OAuth access token (Zoho-oauthtoken), organization_id
      required, regional zohoapis host must match the account data centre.
@@ -205,18 +205,43 @@
   async function odooCall(cfg, service, method, args, fetchFn) {
     odooNorm(cfg); const base = cleanBase(cfg.base);
     if (!/^https:\/\//i.test(base)) throw new Error('Odoo URL must start with https://');
-    const payload = { jsonrpc: '2.0', method: 'call', id: Date.now(), params: { service, method, args } };
     const doFetch = fetchFn || fetch;
-    const parse = async r => { if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? ODOO_PLAN_MSG + ' (HTTP ' + r.status + ')' : 'HTTP ' + r.status);
-      const j = await r.json(); if (j.error) throw new Error(odooErr(String((j.error.data && j.error.data.message) || j.error.message || 'Odoo error').slice(0, 200))); return j.result; };
-    const viaProxy = async () => { const proxy = proxyNorm(cfg); if (!proxy) throw new Error(ODOO_CORS_MSG);
-      if (!/^https:\/\//i.test(proxy)) throw new Error('رابط وسيط Odoo لازم يبدأ بـ https://');
-      let r; try { r = await doFetch(proxy, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, credentials: 'omit', cache: 'no-store', body: JSON.stringify({ target: base + '/jsonrpc', payload }) }); }
-      catch (e) { throw new Error('الوسيط ما ردش (' + String(e.message || e).slice(0, 80) + '). تأكد إن رابط الوسيط صح ومنشور.'); }
-      const out = await parse(r); cfg._proxyOnly = true; cfg._viaProxy = true; return out; };
-    if (cfg._proxyOnly && cfg.proxy) return viaProxy();
-    try { return await parse(await doFetch(base + '/jsonrpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })); }
-    catch (e) { if (/Failed to fetch|NetworkError|Load failed|net/i.test(String(e.message || e))) return viaProxy(); throw e; }
+    const parse = async r => { const txt = await r.text().catch(()=>''); let j=null; try{j=JSON.parse(txt);}catch(e){}
+      if (!r.ok) { const em = j && (j.message || (j.error && (j.error.message || (j.error.data && j.error.data.message))) || j.name) || txt.slice(0,160);
+        throw new Error((r.status === 401 || r.status === 403 ? ODOO_PLAN_MSG + ' ' : '') + '(HTTP ' + r.status + (em ? ': ' + String(em).slice(0,160) : '') + ')'); }
+      if (j && j.error) throw new Error(odooErr(String((j.error.data && j.error.data.message) || j.error.message || 'Odoo error').slice(0, 200)));
+      return j && Object.prototype.hasOwnProperty.call(j,'result') ? j.result : j; };
+    const send = async (target, payload, headers) => {
+      const proxy = proxyNorm(cfg);
+      const direct = () => doFetch(target, { method:'POST', headers, body: JSON.stringify(payload) });
+      const viaProxy = async () => { if (!proxy) throw new Error(ODOO_CORS_MSG);
+        if (!/^https:\/\//i.test(proxy)) throw new Error('رابط وسيط Odoo لازم يبدأ بـ https://');
+        let r; try { r = await doFetch(proxy, { method:'POST', headers:{'Content-Type':'text/plain;charset=UTF-8'}, credentials:'omit', cache:'no-store', body: JSON.stringify({ target, payload, headers }) }); }
+        catch(e){ throw new Error('الوسيط ما ردش ('+String(e.message||e).slice(0,80)+'). تأكد إن رابط الوسيط صح ومنشور.'); }
+        const out = await parse(r); cfg._proxyOnly = true; cfg._viaProxy = true; return out; };
+      if (cfg._proxyOnly && proxy) return viaProxy();
+      try { return await parse(await direct()); }
+      catch(e){ if (/Failed to fetch|NetworkError|Load failed|net/i.test(String(e.message||e))) return viaProxy(); throw e; }
+    };
+    // Odoo 19/20 JSON-2 first: bearer RPC-scope API key, named args, no authenticate.
+    // Legacy /jsonrpc only as fallback for Odoo <=18 (or JSON-2 404).
+    if (service === 'object' && method === 'execute_kw' && args[4] === 'search_read') {
+      const kw = args[6] || {};
+      try { const out = await send(base + '/json/2/' + args[3] + '/search_read',
+        { domain: (args[5] && args[5][0]) || [], fields: kw.fields, limit: kw.limit, offset: kw.offset || 0, order: kw.order },
+        { 'Content-Type':'application/json', 'Authorization':'bearer ' + cfg.key, 'X-Odoo-Database': cfg.org });
+        cfg._json2 = true; return out; }
+      catch(e){ if (!/HTTP 404|HTTP 405/.test(String(e.message||e))) throw e; }
+    }
+    if (service === 'common' && method === 'authenticate') {
+      try { const rows = await send(base + '/json/2/account.account/search_read',
+        { domain: [], fields: ['code','name'], limit: 1 },
+        { 'Content-Type':'application/json', 'Authorization':'bearer ' + cfg.key, 'X-Odoo-Database': cfg.org });
+        cfg._json2 = true; cfg._probeRows = Array.isArray(rows) ? rows.length : 0; return 1; }
+      catch(e){ if (!/HTTP 404|HTTP 405/.test(String(e.message||e))) throw e; }
+    }
+    const payload = { jsonrpc:'2.0', method:'call', id:Date.now(), params:{ service, method, args } };
+    return send(base + '/jsonrpc', payload, { 'Content-Type':'application/json' });
   }
   async function pullOdooTable(cfg, id, fetchFn, uid) {
     const models = { coa: ['account.account', [], ['code', 'name', 'account_type']],

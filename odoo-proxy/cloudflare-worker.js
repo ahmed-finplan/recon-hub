@@ -40,12 +40,16 @@ export default { async fetch(req){
       if(target.protocol!=='https:'||!ZOHO_HOSTS.has(target.hostname)||target.pathname!=='/oauth/v2/token') return json({error:'zoho target must be https://accounts.zoho.<dc>/oauth/v2/token'},400,origin,req);
       const form=new URLSearchParams(body.form||{}).toString(); if(!form) return json({error:'missing form'},400,origin,req);
       return upstream(target.toString(),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:form,redirect:'follow'},origin,req); }
-    if(target.protocol!=='https:'||target.username||target.password||(target.pathname!=='/jsonrpc'&&!body.daftra)) return json({error:'target must be https://<odoo-host>/jsonrpc'},400,origin,req);
+    const json2=/^\/json\/2\/[a-z0-9_.]+\/(search_read|read|search|search_count|fields_get)$/.test(target.pathname);
+    if(target.protocol!=='https:'||target.username||target.password||(target.pathname!=='/jsonrpc'&&!json2&&!body.daftra)) return json({error:'target must be https://<odoo-host>/jsonrpc or /json/2/<model>/<read-method>'},400,origin,req);
     if(body.daftra){ // Daftra read-only: GET only, daftra host only, key in header only
       if(!/\.daftra\.com$/.test(target.hostname)||!/^\/(api2|v2)\//.test(target.pathname)) return json({error:'daftra target must be https://<sub>.daftra.com/api2/...'},400,origin,req);
       const key=String(body.apikey||''); if(!key) return json({error:'missing apikey'},400,origin,req);
       return upstream(target.toString(),{method:'GET',headers:{apikey:key,Accept:'application/json'},redirect:'error'},origin,req);
     }
+    if(json2){ const h=body.headers||{}; const auth=String(h.Authorization||h.authorization||''); const db=String(h['X-Odoo-Database']||'');
+      if(!/^bearer\s+\S+$/i.test(auth)) return json({error:'JSON-2 needs Authorization: bearer <RPC-scope API key>'},400,origin,req);
+      return upstream(target.toString(),{method:'POST',headers:{'Content-Type':'application/json',Authorization:auth,...(db?{'X-Odoo-Database':db}:{})},body:JSON.stringify(body.payload||{}),redirect:'error'},origin,req); }
     const p=body.payload&&body.payload.params;
     if(!p||!Array.isArray(p.args)) return json({error:'bad payload'},400,origin,req);
     const okAuth=p.service==='common'&&p.method==='authenticate';
