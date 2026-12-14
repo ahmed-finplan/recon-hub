@@ -43,4 +43,9 @@ t('9 refresh replaces atomically, preserves settings/links',()=>{const c=fs.read
  ok(/rh-last-refresh-v1/.test(c)&&/آخر تحديث/.test(sh),'last update time/counts shown');
  ok(/cache: 'no-store'/.test(c),'no HTTP cache on pull');
  ok(!/localStorage\.clear|removeItem\('rh-links|removeItem\('rh-companies/.test(c+sh),'refresh never clears settings/links/keys')});
+t('10 active menu item highlighted every page',()=>{const a=fs.readFileSync(path.join(__dirname,'..','app.js'),'utf8'),c=fs.readFileSync(path.join(__dirname,'..','style.css'),'utf8'),m=fs.readFileSync(path.join(__dirname,'..','menu.js'),'utf8');
+ ok(/RH_ALIAS/.test(a)&&/activeKey/.test(a)&&/rh-here/.test(a),'alias map + you-are-here marker');
+ ok(/scrollIntoView\(\{ block: 'center' \}\)/.test(a),'lit item scrolled into view');
+ ok(/#tabs button\.on\{[^}]*linear-gradient/.test(c)&&/#tabs \.mgrp\.on/.test(c),'gold active + group css');
+ ok(/classList\.contains\('on'\)/.test(m),'menu search keeps active visible')});
 console.log('\n'+pass+' pass, '+fail+' fail');process.exit(fail?1:0);

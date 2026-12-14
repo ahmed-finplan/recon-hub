@@ -629,20 +629,37 @@
   function render() {
     const MENU = window.EXT && EXT.menu; const VIS = MENU ? MENU.map(m => [m[0], I18N.en() ? m[2] : term(m[1])]) : TABS;
     const cur = S.tab === 'full' && window.__FULLV ? 'full:' + window.__FULLV.v : S.tab === 'acct' && window.__ACCT ? 'acct:' + window.__ACCT.sub : S.tab;
-    const hasSub = VIS.some(t => t[0] === cur);
+    // z86 Ahmed: current page must be unmistakable in the menu on EVERY page.
+    // Many pages are reached from the reports/settings grids and are not menu
+    // items themselves (statements, connection, payroll...), so nothing lit
+    // up and he had to hunt. Map every such page to its parent menu item.
+    const RH_ALIAS = { files:'imp', cmp:'cmp2', sup:'isup', dash:'pindb', api:'settings', bi:'settings', pbi2:'settings', pbi3:'settings', conn:'settings', guides:'settings', alink:'merge', flat:'imp', fsa:'ai', payroll:'staff', settle:'full', shr:'notes', pinc:'acs', pins:'acs', jst:'acs', cclink:'projd', pincc:'projd' };
+    const visKeys = VIS.map(t => t[0]);
+    const activeKey = visKeys.includes(cur) ? cur : visKeys.includes(S.tab) ? S.tab
+      : (cur.indexOf('acct:') === 0 && visKeys.includes('acct')) ? 'acct'
+      : (cur.indexOf('full:') === 0 && visKeys.includes('full')) ? 'full'
+      : (RH_ALIAS[S.tab] && visKeys.includes(RH_ALIAS[S.tab])) ? RH_ALIAS[S.tab] : 'home';
+    window.__RH_ACTIVE_KEY = activeKey;
     // Menu DOM rebuilt only when it actually changes (every keystroke-driven
     // re-render used to rebuild + rebind the whole nav).
-    const tabSig = VIS.map(t => t[0] + ':' + t[1]).join('|') + '#' + (hasSub ? cur : S.tab);
+    const tabSig = VIS.map(t => t[0] + ':' + t[1]).join('|') + '#' + activeKey + '#' + (I18N.en() ? 'en' : 'ar');
     if (render._tsig !== tabSig) { render._tsig = tabSig;
-    $('tabs').innerHTML = VIS.map(t => t[0] === '#' ? '<span class="mgrp">' + t[1] + '</span>' : '<button data-t="' + t[0] + '" class="' + ((hasSub ? cur : S.tab) === t[0] ? 'on' : '') + '"' + ((hasSub ? cur : S.tab) === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + '</button>').join('');
+    // a group is "on" when the active item sits under it (scan backwards)
+    const grpIsOn = VIS.map((t, i) => { if (t[0] !== '#') return false; for (let j = i + 1; j < VIS.length && VIS[j][0] !== '#'; j++) if (VIS[j][0] === activeKey) return true; return false; });
+    const here = I18N.en() ? 'You are here' : 'أنت هنا';
+    $('tabs').innerHTML = VIS.map((t, i) => t[0] === '#' ? '<span class="mgrp' + (grpIsOn[i] ? ' on' : '') + '">' + (grpIsOn[i] ? '▶ ' : '') + t[1] + '</span>'
+      : '<button data-t="' + t[0] + '" class="' + (activeKey === t[0] ? 'on' : '') + '"' + (activeKey === t[0] ? ' aria-current="page"' : '') + '>' + (activeKey === t[0] ? '<span class="rh-here">📍 ' + here + '</span>' : '') + t[1] + '</button>').join('');
     document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; render(); window.scrollTo(0,0); });
+    // bring the lit item into view inside the menu so Ahmed sees it at once
+    const onBtn = document.querySelector('#tabs button.on');
+    if (onBtn && onBtn.scrollIntoView) setTimeout(() => { try { onBtn.scrollIntoView({ block: 'center' }); } catch (e) { onBtn.scrollIntoView(); } }, 0);
     }
     // Current page name in the header + browser tab (Ahmed: page name never
     // showed, only the fixed tool name). Acct sub-pages (tax/zakat, balance
     // sheet...) are not main-menu items, so label them from their sub key.
     const ACCT_SUB = { overview: 'المحاسبة والتقارير — الرئيسية والملفات', steps: 'خطوات Power Query', tb: 'تحليل ميزان المراجعة', cls: 'الميزانية وقائمة الدخل المصنفة', bs: 'الميزانية', is: 'قائمة الدخل', bva: 'الموازنة مقابل الفعلي', ratios: 'النسب والتحليل', dep: 'الإهلاك', notes: 'الإيضاحات', cust: 'العملاء', sup: 'الموردون', cc: 'تقرير مركز التكلفة', proj: 'ربحية المشاريع', sales: 'المبيعات', pay: 'مدفوعات العملاء والمشاريع', tax: 'الضريبة والزكاة', exp: 'تصدير Excel / PDF' };
     const pageLbl = (S.tab === 'acct' && window.__ACCT && ACCT_SUB[window.__ACCT.sub]) || (VIS.find(t => t[0] === cur) || VIS.find(t => t[0] === S.tab) || TABS.find(t => t[0] === S.tab) || ['', 'مطابقة وتحليل'])[1];
-    const pt = $('page-title'); if (pt) pt.textContent = pageLbl;
+    const pt = $('page-title'); if (pt) pt.textContent = '📍 ' + (I18N.en() ? 'You are here: ' : 'أنت هنا: ') + pageLbl;
     document.title = pageLbl + ' - Recon Hub';
     const v = { files: viewFiles, recon: viewRecon, cmp: viewCmp, sup: viewSup, dash: viewDash, api: viewApi, bi: viewBI }[S.tab] || (window.EXT && EXT.views[S.tab]);
     document.body.classList.remove('rh-report-print-hold');

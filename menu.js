@@ -22,7 +22,7 @@
     const nz = s => String(s || '').toLowerCase().replace(/[\u064B-\u0652ـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
     const apply = () => { const q = nz(si.value).trim(); let grp = null, any = false;
       [...nav.children].forEach(el => { if (el === si) return; if (el.classList.contains('mgrp')) { if (grp) grp.style.display = any ? '' : 'none'; grp = el; any = false; }
-        else { const hit = !q || nz(el.textContent).includes(q); el.style.display = hit ? '' : 'none'; if (hit) any = true; } });
+        else { const hit = !q || nz(el.textContent).includes(q) || el.classList.contains('on'); el.style.display = hit ? '' : 'none'; if (hit) any = true; } });
       if (grp) grp.style.display = any ? '' : 'none'; };
     si.addEventListener('input', apply);
     new MutationObserver(() => { if (!nav.contains(si)) nav.prepend(si); if (si.value) apply(); }).observe(nav, { childList: true });
