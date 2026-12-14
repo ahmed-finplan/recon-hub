@@ -287,7 +287,7 @@
     // documented reclassification (reclass) says otherwise; unknown prefixes get the explicit other bucket
     rows.forEach(r => { const c = String(r['كود الحساب'] || ''); const nc = typeCat(r['نوع الحساب'], r['اسم الحساب']);
       if (nc && !r.reclass) { r['المستوى الثاني'] = nc; r['المستوى الأول'] = ['الأصول المتداولة','الأصول الثابتة'].includes(nc) ? 'الأصول' : ['الخصوم المتداولة','الخصوم طويلة الأجل'].includes(nc) ? 'الخصوم' : nc === 'حقوق الملكية' ? 'حقوق الملكية' : ['إيرادات المبيعات','إيرادات أخرى'].includes(nc) ? 'الإيرادات' : 'المصروفات'; }
-      else if (!r.reclass && /^[1-9]/.test(c)) { const nm0 = String(r['اسم الحساب'] || ''); const l1c = (ACCDEP_RE.test(nm0) && /^[12]/.test(c)) || /ضريب[ةه].{0,30}(مدخلات|مستردة|مستحقة لنا|مدينة)|input vat|vat (receivable|recoverable|input)/i.test(nm0) ? 'الأصول' : /ضريب[ةه].{0,30}(مخرجات|مستحقة|دائنة)|output vat|vat payable/i.test(nm0) ? 'الخصوم' : L1[c[0]]; if (r['المستوى الأول'] !== l1c) { r['المستوى الأول'] = l1c; r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } else if (!r['المستوى الثاني']) r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); } });
+      else if (!r.reclass && /^[1-9]/.test(c)) { const nm0 = String(r['اسم الحساب'] || ''); const l1c = (ACCDEP_RE.test(nm0) && /^[12]/.test(c)) || /ضريب[ةه].{0,30}(مدخلات|مستردة|مستحقة لنا|مدينة)|input vat|vat (receivable|recoverable|input)/i.test(nm0) ? 'الأصول' : /ضريب[ةه].{0,30}(مخرجات|مستحقة|دائنة)|output vat|vat payable/i.test(nm0) ? 'الخصوم' : L1[c[0]]; const hasCls = r['المستوى الأول'] && r['المستوى الثاني'] && L2_CATS.includes(r['المستوى الثاني']); if (!hasCls) { if (!r['المستوى الأول']) r['المستوى الأول'] = l1c; if (!r['المستوى الثاني']) r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); if (L1_OF[r['المستوى الثاني']] && r['المستوى الأول'] !== L1_OF[r['المستوى الثاني']]) r['المستوى الأول'] = L1_OF[r['المستوى الثاني']]; } } }); // z100 existing chart/saved classification beats Daftra prefix (Odoo 4xxx cost stays cost)
     const byCode = {}; merged.t.rows.forEach(r => { if (!r.directParent) byCode[r['كود الحساب']] = r; });
     const sum = f => rows.filter(f).reduce((a, r) => a + r.net, 0);
     const st = pre => sum(r => r['كود الحساب'].startsWith(pre));
@@ -315,7 +315,7 @@
     const opProfit = gross - adminExp - dep - sellExp - operatingExp - unclExp;
     const net = opProfit - finC - otherExpOnly + otherRev + unclRev;
     const srt = (a, b) => a['كود الحساب'] < b['كود الحساب'] ? -1 : 1;
-    const sect = (title, filter, sign) => ({ title, items: rows.filter(filter).filter(r => Math.abs(r.net) > 0.005).sort(srt).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], v: sign * r.net })), total: sign * rows.filter(filter).reduce((a, r) => a + r.net, 0) });
+    const sect = (title, filter, sign) => ({ title, items: rows.filter(filter).filter(r => Math.abs(r.net) > 0.005).sort(srt).map(r => ({ code: r['كود الحساب'], name: r['اسم الحساب'], v: sign * r.net, type: r['نوع الحساب'] || '', l2: r['المستوى الثاني'] || '', l3: r['المستوى الثالث'] || '', id: r['معرف الحساب'] || '' })), total: sign * rows.filter(filter).reduce((a, r) => a + r.net, 0) });
     const l3sum = nm => rows.filter(r => r['المستوى الثالث'] === nm).reduce((a, r) => a + r.net, 0);
     const bs = {
       assetsFixed: sect('الأصول الثابتة', r => r['المستوى الثاني'] === 'الأصول الثابتة', 1),
@@ -741,7 +741,7 @@
   function derivedMerged(lines, chartRows, override) {
     override = override || {};
     const chart = {};
-    (chartRows || []).forEach(r => { const code = S(r.code || r['كود الحساب'] || r.Code); if (code) chart[code] = { code, name: S(r.name || r['اسم الحساب'] || r.Name), type: S(r.type || r['نوع الحساب'] || r.Type), parent: S(r.parent || r['الحساب الأب'] || r['Parent Code'] || r.parentCode), depth: S(r.depth || r['عمق الحساب'] || r.level || r.Level) }; });
+    (chartRows || []).forEach(r => { const code = S(r.code || r['كود الحساب'] || r.Code), nm = S(r.name || r['اسم الحساب'] || r.Name), idv = S(r.id ?? r['معرف الحساب'] ?? ''); const rec = { code, name: nm, type: S(r.type || r['نوع الحساب'] || r.Type), parent: S(r.parent || r['الحساب الأب'] || r['Parent Code'] || r.parentCode), depth: S(r.depth || r['عمق الحساب'] || r.level || r.Level) }; if (idv) chart['id|' + idv] = rec; if (code && nm) chart[code + '|' + nm] = rec; if (code && !chart[code]) chart[code] = rec; else if (code && chart[code] && chart[code].name !== nm) chart[code] = null; }); // z100 duplicate code ambiguous
     const catOfAncestor = a => {
       if (!a) return null; const nm = a.name || '', c = a.code || '';
       if (/غير\s*(ال)?متداولة|non.?current/i.test(nm) && /^[12]/.test(c)) return c[0] === '1' ? 'الأصول الثابتة' : 'الخصوم طويلة الأجل';
@@ -757,8 +757,8 @@
       if (/مصروفات|expenses/i.test(nm)) return 'مصروفات أخرى';
       return null;
     };
-    const chartCat = code => {
-      let cur = chart[code], guard = 0, l2 = null;
+    const chartCat = (code, name, idv) => {
+      let cur = (idv && chart['id|' + idv]) || chart[code + '|' + name] || chart[code], guard = 0, l2 = null;
       while (cur && guard++ < 12) { const cat = catOfAncestor(cur); if (cat && cur.code !== code) l2 = cat; if (!cur.parent || !chart[cur.parent]) break; cur = chart[cur.parent]; }
       return l2;
     };
@@ -768,19 +768,19 @@
       let acct = S(l.acct || l.name || '');
       if (!code && acct) { const m = acct.match(/^\s*(\d{1,10})\s*[-–—:]?\s+(.+)$/); if (m) { code = m[1]; acct = m[2].trim(); } }
       if (!code && !acct) return;
-      const k = code || acct; const o = bal[k] = bal[k] || { code, name: (chart[code] && chart[code].name) || acct || code, type: (chart[code] && chart[code].type) || S(l.acctType || l.type || ''), net: 0 };
+      const idv = S(l.acctId ?? l.account_id ?? l['معرف الحساب'] ?? ''); const crec = (idv && chart['id|' + idv]) || chart[code + '|' + acct] || chart[code]; const k = idv ? 'id|' + idv : (code ? code + '|' + acct : acct); const o = bal[k] = bal[k] || { code, id: idv, name: (crec && crec.name) || acct || code, type: (crec && crec.type) || S(l.acctType || l.type || ''), net: 0 };
       if (!o.name && acct) o.name = acct;
       o.net += (+l.dr || 0) - (+l.cr || 0);
     });
     const NAMED = [], UNCL = [];
     const rows = Object.values(bal).map(o => {
       const net = Math.round(o.net * 100) / 100;
-      let l2 = override[o.code] || override[o.name] || chartCat(o.code);
+      let l2 = override[o.code + '|' + o.name] || override[o.code] || override[o.name] || chartCat(o.code, o.name, o.id); if (!l2 && o.type) { const tc = typeCat(o.type, o.name); if (tc) l2 = tc; }
       if (!l2) { const inf = classifyInfo(o.name, o.code, o.type); l2 = inf.cat; if (inf.src === 'name' || inf.src === 'conflict') NAMED.push({ key: o.code || o.name, code: o.code, name: o.name, cat: l2, src: inf.src }); }
       if (!l2) UNCL.push({ code: o.code, name: o.name });
       return { 'كود الحساب': o.code || o.name, 'اسم الحساب': o.name, 'نوع الحساب': o.type, 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0,
         'المستوى الأول': l2 ? L1_OF[l2] : (L1[String(o.code || '')[0]] || null), 'المستوى الثاني': l2, 'المستوى الثالث': null,
-        'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: o.code || o.name, derived: true, 'الحساب الأب': (chart[o.code] && chart[o.code].parent) || '', 'عمق الحساب': (chart[o.code] && chart[o.code].depth) || '' };
+        'Yes / No': net === 0 ? 'No' : 'Yes', posting: true, net, _key: o.code || o.name, derived: true, 'معرف الحساب': o.id || '', 'الحساب الأب': ((o.id && chart['id|' + o.id]) || chart[o.code + '|' + o.name] || chart[o.code] || {}).parent || '', 'عمق الحساب': ((o.id && chart['id|' + o.id]) || chart[o.code + '|' + o.name] || chart[o.code] || {}).depth || '' };
     }).sort((a, b) => String(a['كود الحساب']).localeCompare(String(b['كود الحساب']), undefined, { numeric: true }));
     const p = new Pipe('Trial balance derived from journals', 'ميزان مراجعة مشتق من القيود', T(['كود الحساب', 'اسم الحساب', 'نوع الحساب', 'مدين (SAR)', 'دائن (SAR)', 'المستوى الأول', 'المستوى الثاني', 'المستوى الثالث', 'Yes / No'], rows));
     p.steps.push({ label: 'اشتقاق الأرصدة من سطور القيود', m: 'Group journal lines by account code; net = debit - credit; classify by chart parent chain (level-2 ancestor), else nature/name/code. Source: مشتق من القيود (لا يوجد ملف ميزان مراجعة محمّل).', rows: rows.length, before: (lines || []).length, cols: p.t.cols, preview: [] });

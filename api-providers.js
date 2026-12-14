@@ -105,8 +105,8 @@
   function buildTB(jrows, year) {
     const acc = {};
     (jrows || []).forEach(r => {
-      const key = (r['كود الحساب'] || '') + '|' + (r['الحساب'] || r['معرف الحساب'] || '');
-      const a = acc[key] = acc[key] || { code: r['كود الحساب'] || '', name: r['الحساب'] || String(r['معرف الحساب'] || ''), type: r['نوع الحساب'] || r.acctType || '', parent: r['الحساب الأب'] || r.Parent || r.parent || '', depth: r['عمق الحساب'] || r.Depth || r.depth || '', ob: 0, oc: 0, pd: 0, pc: 0 }; if (!a.type && (r['نوع الحساب'] || r.acctType)) a.type = r['نوع الحساب'] || r.acctType; if (!a.parent) a.parent = r['الحساب الأب'] || r.Parent || r.parent || ''; if (!a.depth) a.depth = r['عمق الحساب'] || r.Depth || r.depth || '';
+      const key = r['معرف الحساب'] ? 'id|' + r['معرف الحساب'] : (r['كود الحساب'] || '') + '|' + (r['الحساب'] || '') + '|' + (r['نوع الحساب'] || r.acctType || ''); // z100: same code in two charts (Odoo default + imported) must not merge
+      const a = acc[key] = acc[key] || { id: r['معرف الحساب'] || '', code: r['كود الحساب'] || '', name: r['الحساب'] || String(r['معرف الحساب'] || ''), type: r['نوع الحساب'] || r.acctType || '', parent: r['الحساب الأب'] || r.Parent || r.parent || '', depth: r['عمق الحساب'] || r.Depth || r.depth || '', ob: 0, oc: 0, pd: 0, pc: 0 }; if (!a.type && (r['نوع الحساب'] || r.acctType)) a.type = r['نوع الحساب'] || r.acctType; if (!a.parent) a.parent = r['الحساب الأب'] || r.Parent || r.parent || ''; if (!a.depth) a.depth = r['عمق الحساب'] || r.Depth || r.depth || '';
       const d = String(r['التاريخ'] || ''), dr = num(r['مدين']), cr = num(r['دائن']);
       if (!year || (d >= year + '-01-01' && d <= year + '-12-31')) { a.pd += dr; a.pc += cr; }
       else if (d && d < year + '-01-01') { a.ob += dr; a.oc += cr; }
@@ -114,14 +114,14 @@
     return Object.values(acc).map(a => {
       const netO = a.ob - a.oc, netC = netO + a.pd - a.pc;
       const ob = netO > 0 ? netO : 0, oc = netO < 0 ? -netO : 0, dr = netC > 0 ? netC : 0, cr = netC < 0 ? -netC : 0;
-      return { 'الاسم': a.name, 'الكود': a.code, 'نوع الحساب': a.type || 'حساب فرعي', 'طبيعة الحساب': a.type || '', 'سنة الميزان': year || '', 'افتتاحي مدين': ob, 'افتتاحي دائن': oc, 'حركة مدين': a.pd, 'حركة دائن': a.pc, 'ختامي مدين': dr, 'ختامي دائن': cr, 'مدين': dr, 'دائن': cr, 'مدين قبل': ob, 'دائن قبل': oc, 'مدين الفترة': a.pd, 'دائن الفترة': a.pc, 'الحساب الأب': a.parent || '', 'عمق الحساب': a.depth || '' };
+      return { 'الاسم': a.name, 'الكود': a.code, 'معرف الحساب': a.id || '', 'نوع الحساب': a.type || 'حساب فرعي', 'طبيعة الحساب': a.type || '', 'سنة الميزان': year || '', 'افتتاحي مدين': ob, 'افتتاحي دائن': oc, 'حركة مدين': a.pd, 'حركة دائن': a.pc, 'ختامي مدين': dr, 'ختامي دائن': cr, 'مدين': dr, 'دائن': cr, 'مدين قبل': ob, 'دائن قبل': oc, 'مدين الفترة': a.pd, 'دائن الفترة': a.pc, 'الحساب الأب': a.parent || '', 'عمق الحساب': a.depth || '' };
     }).filter(r => r['افتتاحي مدين'] || r['افتتاحي دائن'] || r['حركة مدين'] || r['حركة دائن'] || r['ختامي مدين'] || r['ختامي دائن']);
   }
   function mapSimple(id, rows) {
     return (rows || []).map(raw => {
       const r = flat(raw);
       const base = { 'الكود': pk(r, /(^|\.)(code|number|sku)$/i) || pk(r, /(^|\.)id$/i), 'الاسم': pk(r, /(^|\.)(name|display_name|business_name|contact_name|item_name)$/i) };
-      if (id === 'coa') { const tv = String(pk(r, /(^|\.)(account_type|type|nature|classification)$/i) || ''); return Object.assign({ 'كود الحساب': base['الكود'], 'اسم الحساب': base['الاسم'], 'نوع الحساب': tv, 'طبيعة الحساب': /credit|دائن|liabilit|equity|income|revenue/i.test(tv) ? 'دائن' : 'مدين', 'مستوى الحساب': 'حساب فرعي', 'مركز التكلفة': '' }, r); } // nature preserved: Odoo 400xxx cost / 500xxx sales / 604000 equity
+      if (id === 'coa') { const tv = String(pk(r, /(^|\.)(account_type|type|nature|classification)$/i) || ''); return Object.assign({ 'كود الحساب': base['الكود'], 'اسم الحساب': base['الاسم'], 'نوع الحساب': tv, 'طبيعة الحساب': /credit|دائن|liabilit|equity|income|revenue/i.test(tv) ? 'دائن' : 'مدين', 'مستوى الحساب': 'حساب فرعي', 'مركز التكلفة': '', 'معرف الحساب': raw.id ?? pk(r, /(^|\.)id$/i) }, r, { 'كود الحساب': base['الكود'], 'اسم الحساب': base['الاسم'], 'نوع الحساب': tv, 'معرف الحساب': raw.id ?? pk(r, /(^|\.)id$/i) }); } // nature+id preserved: Odoo 400xxx cost / 500xxx sales / 604000 equity
       if (id === 'invoices') return Object.assign({ 'رقم الفاتورة': pk(r, /(invoice_?number|(^|\.)number|(^|\.)name|(^|\.)id)$/i), 'التاريخ': dateOf(r), 'العميل': String(pair(raw.contact_id ?? raw.customer_id ?? raw.partner_id ?? pk(r, /contact_?name$|customer_?name$|partner_?name$/i)) || ''), 'قبل الضريبة': num(pk(r, /(^|\.)(amount_untaxed|untaxed|subtotal)$/i)), 'الضريبة': num(pk(r, /(^|\.)(amount_tax|tax_amount|vat_amount)$/i)), 'الإجمالي': num(pk(r, /(^|\.)(total|amount_total|grand_total|amount)$/i)), 'المدفوع': num(pk(r, /(paid|amount_paid|payment_made)$/i)), 'المتبقي': num(pk(r, /(balance|amount_residual|due_amount|outstanding)$/i)), 'الحالة': pk(r, /(^|\.)(status|state|payment_state)$/i) }, r);
       if (id === 'payments') return Object.assign({ 'التاريخ': dateOf(r), 'المبلغ': num(pk(r, /(^|\.)(amount|payment_amount|total)$/i)), 'العميل': String(pair(raw.contact_id ?? raw.customer_id ?? raw.partner_id ?? pk(r, /contact_?name$|customer_?name$/i)) || ''), 'رقم الفاتورة': pk(r, /invoice_?(id|number)$/i), 'طريقة الدفع': pk(r, /payment_?(mode|method|type)$/i) }, r);
       return Object.assign(base, r);
@@ -292,9 +292,9 @@
   }
   /* Computed statements from pulled journal lines (labelled computed). */
   function computedReports(jrows, invRows, expRows, coaRows) {
-    const typeByCode = {}; (coaRows || []).forEach(r => { const c = String(r['كود الحساب'] || r.code || '').trim(), t = String(r['نوع الحساب'] || r.account_type || r.type || '').trim(); if (c && t) typeByCode[c] = t; });
+    const typeById = {}, typeByCodeName = {}, codeCount = {}, typeByCode = {}; (coaRows || []).forEach(r => { const c = String(r['كود الحساب'] || r.code || '').trim(), n = String(r['اسم الحساب'] || r.name || '').trim(), t = String(r['نوع الحساب'] || r.account_type || r.type || '').trim(), id = String(r['معرف الحساب'] ?? r.id ?? '').trim(); if (id && t) typeById[id] = t; if (c && n && t) typeByCodeName[c + '|' + n] = t; if (c) { codeCount[c] = (codeCount[c] || 0) + 1; if (t) typeByCode[c] = t; } }); Object.keys(codeCount).forEach(c => { if (codeCount[c] > 1) delete typeByCode[c]; }); // z100 duplicate code = ambiguous, never guess
     const tb = buildTB(jrows || [], null), out = {};
-    const cls = r => { const t = String(typeByCode[String(r['الكود'] || '').trim()] || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const cls = r => { const t = String(r['نوع الحساب'] || typeById[String(r['معرف الحساب'] ?? '').trim()] || typeByCodeName[String(r['الكود'] || '').trim() + '|' + String(r['الاسم'] || '').trim()] || typeByCode[String(r['الكود'] || '').trim()] || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
       if (/^(asset_|current_assets|fixed_assets|non_current_assets|bank_and_cash|receivable|prepayments)/.test(t)) return '1';
       if (/^(liability_|current_liabilities|non_current_liabilities|payable|credit_card)/.test(t)) return '2';
       if (/^(equity|equity_unaffected|current_year_earnings)$/.test(t)) return '3';
@@ -332,7 +332,7 @@
         const raw = cfg.prog === 'odoo' ? await pullOdooTable(cfg, id, fetchFn, uid) : await pullRestTable(cfg, id, fetchFn, log);
         if (raw && raw.incomplete) { try { window.__RH_INCOMPLETE = raw.incompleteReason || 'مصدر ناقص (سقف السحب)'; } catch (e) {} mark(id, 'incomplete', raw.length, raw.incompleteReason || 'ناقص'); }
         let rows = id === 'journals' ? mapJournals(raw, cfg.prog) : mapSimple(id, raw);
-        if (id === 'journals' && pulled.coa) { const tb2 = {}; pulled.coa.forEach(r => { if (r['كود الحساب']) tb2[String(r['كود الحساب'])] = r['نوع الحساب'] || ''; }); const coaBy={}; pulled.coa.forEach(r=>{if(r['كود الحساب'])coaBy[String(r['كود الحساب'])]=r;}); rows.forEach(r => { const cr=coaBy[String(r['كود الحساب']||'')]; if (!r['نوع الحساب'] && tb2[String(r['كود الحساب'] || '')]) r['نوع الحساب'] = tb2[String(r['كود الحساب'])]; if(cr){ if(!r['الحساب الأب'])r['الحساب الأب']=cr['الحساب الأب']||cr.Parent||cr.parent||''; if(!r['عمق الحساب'])r['عمق الحساب']=cr['عمق الحساب']||cr.Depth||cr.depth||cr.level||''; } }); } // Odoo nature from chart beats code in TB/reports
+        if (id === 'journals' && pulled.coa) { const byId={}, byCodeName={}, byCode={}, codeN={}; pulled.coa.forEach(r=>{ const c=String(r['كود الحساب']||'').trim(), n=String(r['اسم الحساب']||'').trim(), idv=String(r['معرف الحساب']??r.id??'').trim(); if(idv)byId[idv]=r; if(c&&n)byCodeName[c+'|'+n]=r; if(c){codeN[c]=(codeN[c]||0)+1;byCode[c]=r;} }); Object.keys(codeN).forEach(c=>{if(codeN[c]>1)delete byCode[c];}); rows.forEach(r => { const cr=byId[String(r['معرف الحساب']??'').trim()]||byCodeName[String(r['كود الحساب']||'').trim()+'|'+String(r['الحساب']||'').trim()]||byCode[String(r['كود الحساب']||'').trim()]; if(cr){ if(!r['نوع الحساب'])r['نوع الحساب']=cr['نوع الحساب']||''; if(!r['الحساب الأب'])r['الحساب الأب']=cr['الحساب الأب']||cr.Parent||cr.parent||''; if(!r['عمق الحساب'])r['عمق الحساب']=cr['عمق الحساب']||cr.Depth||cr.depth||cr.level||''; } }); } // z100 Odoo nature by account id/code+name; duplicate code in mixed charts never guessed
         pulled[id] = rows; if (id === 'journals') jrows = rows;
         if (rows.length) { okAny = true; await intake([new File([toCsv(rows)], cfg.prog + '-' + id + '.csv', { type: 'text/csv' })]); log('✓ ' + cfg.prog + ' ' + id + ': ' + rows.length); mark(id, 'ok', rows.length, c ? c.source : ''); }
         else { log(cfg.prog + ' ' + id + ': empty (لا بيانات)'); mark(id, 'empty', 0, c ? c.source : ''); }

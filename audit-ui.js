@@ -677,7 +677,7 @@
         entNos(...BR.unmatchedChargeEntries.slice(0, 10)));
     }
     // duplicates: identical whole entries on same date (recurring monthly amounts on other dates are NOT flagged)
-    const sig = es => es.map(l => [l.code, Math.round((l.dr || 0) * 100), Math.round((l.cr || 0) * 100), String(l.cc || '').trim()].join(':')).sort().join(','); // cost center is part of identity: same amounts on different projects are not duplicates
+    const sig = es => es.map(l => [l.acctId || l.code, String(l.acct || '').trim(), String(l.partner || '').trim(), Math.round((l.dr || 0) * 100), Math.round((l.cr || 0) * 100), String(l.cc || '').trim()].join(':')).sort().join(','); // z100 partner/account identity: different parties are not duplicates // cost center is part of identity: same amounts on different projects are not duplicates
     const sigG = {}; Object.keys(byEnt).forEach(k => { const es = byEnt[k]; const key = es[0].date + '|' + sig(es); (sigG[key] = sigG[key] || []).push(es); });
     const dupSmall = []; const dupEntKeys = new Set(); Object.values(sigG).filter(g=>g.length>1).forEach(g=>g.forEach(es=>dupEntKeys.add(String(es[0].date)+'|'+String(es[0].no))));
     Object.values(sigG).filter(g => g.length > 1).forEach(g => {
@@ -685,8 +685,9 @@
         if (g.every(chargeMatched)) return; // matched to statement = correct, not duplicate
         if (new Set(g.map(normDesc)).size > 1) return; // same date+amount but different description: not duplicate evidence
       }
-      const amt = g[0].reduce((t, l) => t + (l.dr || 0), 0), srcs = [...new Set(g.flatMap(es => es.map(l => l.src)).filter(Boolean))];
+      const amt = g[0].reduce((t, l) => t + (l.dr || 0), 0), genericSrc = v => /^(manual|misc|journal|payment|invoice|bill|receipt|posted|draft|قيد|دفعة|فاتورة|-|—)$/i.test(String(v || '').trim()), srcs = [...new Set(g.flatMap(es => es.map(l => l.src)).filter(v => v && !genericSrc(v)))];
       const sameSrc = srcs.length === 1 && g.every(es => es.some(l => l.src === srcs[0]));
+      const descs = [...new Set(g.map(normDesc).filter(Boolean))]; if (!sameSrc && descs.length > 1) return; // distinct narrations/references = distinct transactions evidence
       if (!sameSrc && amt < 1000) { dupSmall.push({ g, amt }); return; }
       push('تكرار محتمل', sameSrc ? 'high' : 'med', T('قيود متطابقة بالكامل في نفس التاريخ', 'Identical entries on same date'),
         g.map(entLab).join(' + '), amt * (g.length - 1),
@@ -709,11 +710,14 @@
       const cp = {};
       L.forEach(l => { const sup = /مورد|supplier/i.test(l.acct||'') && (l.dr||0) >= 100, cli = /عملاء|عميل|customer/i.test(l.acct||'') && (l.cr||0) >= 100;
         if ((!sup && !cli) || splitDoc(l)) return; const amt = sup ? l.dr : l.cr;
-        const k = (sup?'sup':'cli')+'|'+l.code+'|'+Math.round(amt*100); (cp[k]=cp[k]||[]).push(l); });
+        const k = (sup?'sup':'cli')+'|'+(l.acctId||l.code)+'|'+String(l.acct||'').trim()+'|'+String(l.partner||'').trim()+'|'+Math.round(amt*100); (cp[k]=cp[k]||[]).push(l); });
       Object.values(cp).forEach(g => { g.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
         for (let i=1;i<g.length;i++){ const a=g[i-1],b=g[i]; if (entKey(a)===entKey(b)) continue;
           const dd = (dayN(b.date)!=null && dayN(a.date)!=null) ? dayN(b.date)-dayN(a.date) : 99;
           if (dd<0||dd>7) continue; const amt=Math.max(a.dr||0,a.cr||0);
+          const srcA=String(a.src||'').trim(), srcB=String(b.src||'').trim(), descA=String(a.ds||a.es||'').trim().toLowerCase(), descB=String(b.ds||b.es||'').trim().toLowerCase();
+          if (srcA && srcB && srcA!==srcB) continue; // different documents
+          if (dd>0 && !(srcA && srcA===srcB) && !(descA && descA===descB)) continue; // z100 near-date same amount alone is weak evidence
           push('تكرار محتمل', dd===0?'high':'med', T(dd===0?'نفس الطرف اتدفع/اتحصل مرتين بنفس المبلغ في نفس التاريخ':'نفس الطرف والمبلغ في أيام متقاربة — تكرار محتمل','Same counterparty and amount '+(dd===0?'twice on same date':'within days')),
             a.code+' - '+a.acct, amt,
             T('قيد '+(a.no||'')+' بتاريخ '+a.date+' بمبلغ '+fmt(amt)+' وقيد '+(b.no||'')+' بتاريخ '+b.date+' بنفس المبلغ على نفس الحساب. ممكن تكون دفعة/تحصيل مكرر أو تحويل اتسجل مرتين.', 'Entry '+(a.no||'')+' '+a.date+' and entry '+(b.no||'')+' '+b.date+', same amount/account.'),
@@ -723,9 +727,13 @@
       const invG = {};
       L.forEach(l => { const txt=String(l.ds||'')+' '+String(l.es||'')+' '+(l.src&&/^\d+$/.test(l.src)?'':''); let m; invRe.lastIndex=0;
         while ((m=invRe.exec(txt))) { const num=m[1].toUpperCase().replace(/^0+(?=\d)/,''); const k=num; (invG[k]=invG[k]||[]).push(l); } });
+      const entLines={}; L.forEach(l=>{const k=entKey(l); (entLines[k]=entLines[k]||[]).push(l);});
       Object.keys(invG).forEach(num => { const g=invG[num], ents=[...new Map(g.map(l=>[entKey(l),l])).values()];
         if (ents.length<2) return;
         const dates=[...new Set(ents.map(l=>l.date))], amt=Math.max(...g.map(l=>Math.max(l.dr||0,l.cr||0)));
+        const kindOf=l=>{const es=entLines[entKey(l)]||[l]; const hasBank=es.some(x=>/بنك|مصرف|صندوق|نقد|bank|cash/i.test(x.acct||'')), hasPL=es.some(x=>/^[456]/.test(String(x.code||''))||/إيراد|مبيعات|مصروف|تكلفة|revenue|sales|expense|cost/i.test(x.acct||'')); return hasBank&&!hasPL?'payment':hasPL?'invoice':'other';};
+        const kinds=[...new Set(ents.map(kindOf))]; if (kinds.includes('payment') && kinds.includes('invoice') && kinds.length===2) return; // invoice entry + its payment entry is the normal cycle
+        const partners=[...new Set(g.map(l=>String(l.partner||'').trim()).filter(Boolean))]; if (partners.length>1) return;
         push('تكرار محتمل', dates.length===1?'high':'med', T('نفس رقم الفاتورة/المستند مسجل في أكثر من قيد','Same invoice/document number in multiple entries'),
           T('فاتورة/مستند ','Invoice/document ')+num, amt,
           T('رقم '+num+' ظهر في قيود: '+ents.map(l=>(l.no||'')+' بتاريخ '+l.date).join('، ')+'. نفس الفاتورة ممكن تكون اتسجلت مرتين فالمصروف/الإيراد والضريبة مضخمين.', 'Number '+num+' in entries: '+ents.map(l=>(l.no||'')+' '+l.date).join(', ')+'.'),
@@ -733,7 +741,7 @@
       // (c) duplicate journal lines: same account+amount+date in different entries (not whole-entry dup already above)
       const lineG = {};
       L.forEach(l => { const amt=Math.max(l.dr||0,l.cr||0); if (amt<1000||splitDoc(l)||/بنك|مصرف|صندوق|نقدية|bank|cash/i.test(l.acct||'')) return; // bank/cash leg shared across projects is not a duplicate line
-        const k=[l.date,l.code,Math.round((l.dr||0)*100),Math.round((l.cr||0)*100),String(l.cc||'').trim()].join('|'); (lineG[k]=lineG[k]||[]).push(l); });
+        const k=[l.date,l.acctId||l.code,String(l.acct||'').trim(),String(l.partner||'').trim(),String(l.ds||l.es||'').trim().toLowerCase(),Math.round((l.dr||0)*100),Math.round((l.cr||0)*100),String(l.cc||'').trim()].join('|'); (lineG[k]=lineG[k]||[]).push(l); });
       Object.values(lineG).forEach(g => { const ents=[...new Map(g.map(l=>[entKey(l),l])).values()]; if (ents.length<2) return; if (ents.every(l=>dupEntKeys.has(String(l.date)+'|'+String(l.no)))) return; // already whole-entry duplicate note
         const a=ents[0], amt=Math.max(a.dr||0,a.cr||0);
         push('تكرار محتمل','med', T('سطر قيد مكرر: نفس الحساب والمبلغ والتاريخ','Duplicate journal line: same account, amount and date'),
@@ -744,8 +752,9 @@
       ((window.__H&&window.__H.S&&window.__H.S.ds)||[]).forEach(d => { if (!d.headers||!d.rows) return;
         const ii=d.headers.findIndex(h=>/^(رقم الفاتورة|invoice (no|number)|invoice_no|فاتورة)$/i.test(String(h).trim())); if(ii<0) return;
         const ia=d.headers.findIndex(h=>/مبلغ|إجمالي|total|amount/i.test(String(h)));
-        const seen={}; d.rows.forEach((r,i)=>{ const num=String(r[ii]??'').trim(); if(!num) return; (seen[num]=seen[num]||[]).push({r,i}); });
-        Object.keys(seen).filter(n=>seen[n].length>1).slice(0,20).forEach(num=>{ const g=seen[num];
+        const ip=d.headers.findIndex(h=>/عميل|مورد|customer|supplier|partner/i.test(String(h))), idt=d.headers.findIndex(h=>/تاريخ|date/i.test(String(h)));
+        const seen={}; d.rows.forEach((r,i)=>{ const num=String(r[ii]??'').trim(); if(!num) return; const key=num+'|'+(ip>=0?String(r[ip]??'').trim():'')+'|'+(idt>=0?String(r[idt]??'').trim():'')+'|'+(ia>=0?String(r[ia]??'').trim():''); (seen[key]=seen[key]||[]).push({r,i,num}); });
+        Object.keys(seen).filter(n=>seen[n].length>1).slice(0,20).forEach(key=>{ const g=seen[key], num=g[0].num;
           push('تكرار محتمل','high', T('رقم فاتورة مكرر في بيانات المبيعات/المشتريات','Duplicate invoice number in sales/purchase data'),
             d.name+' · '+T('فاتورة ','invoice ')+num, ia>=0?Math.abs(parseFloat(String(g[0].r[ia]).replace(/,/g,''))||0):0,
             T('الرقم '+num+' متكرر '+g.length+' مرات في '+d.name+' (صفوف '+g.map(x=>x.i+1).join('، ')+').', 'Number '+num+' repeated '+g.length+' times in '+d.name+'.'),

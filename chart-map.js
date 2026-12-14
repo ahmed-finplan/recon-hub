@@ -30,7 +30,7 @@
   ];
   function typeCat(type, name) {
     const t = norm(type), n = S(name);
-    if (!t || /^(مدين|دائن|رئيسي|فرعي|debit|credit|main|sub|posting|header|group)$/.test(t)) return null; // Daftra nature: not a class
+    if (!t || t === 'off_balance' || /^(مدين|دائن|رئيسي|فرعي|debit|credit|main|sub|posting|header|group)$/.test(t)) return null; // off-balance: review, never in BS/IS by guess // Daftra nature: not a class
     if (t === 'currliab' || t === 'liability') return 'الخصوم المتداولة';
     if (t === 'termlia' || t === 'noncurrliab') return 'الخصوم طويلة الأجل';
     if (t === 'fixed' || t === 'noncurrent') return 'الأصول الثابتة';
@@ -137,7 +137,7 @@
   function classify(a, opts) {
     opts = opts || {}; const saved = opts.savedMap || {};
     const k = keyOf(a);
-    const sv = saved[k] || saved[S(a.name)]; const svCat = typeof sv === 'string' ? sv : (sv && sv.cat);
+    const sv = saved[k + '|' + S(a.name)] || (opts.ambiguousCode ? null : saved[k]) || saved[S(a.name)]; const svCat = typeof sv === 'string' ? sv : (sv && sv.cat);
     if (svCat && CATS.includes(svCat)) return { cat: svCat, l1: L1_OF[svCat], targetCode: (sv && sv.targetCode) || '', confidence: 1, src: 'saved', reason: 'ربط معتمد محفوظ لهذه الشركة', needsReview: false };
     const tc = typeCat(a.type, a.name);
     if (tc) return { cat: tc, l1: L1_OF[tc], confidence: 0.97, src: 'type', reason: 'طبيعة الحساب من الدليل: ' + S(a.type), needsReview: false };
@@ -153,8 +153,8 @@
   function buildMapping(accounts, opts) {
     opts = opts || {};
     const det = opts.detection || detectProgram(opts);
-    const rows = (accounts || []).map(a => {
-      const c = classify(a, { program: det.program, savedMap: opts.savedMap });
+    const codeN = {}; (accounts || []).forEach(a => { const c0 = S(a.code); if (c0) codeN[c0] = (codeN[c0] || 0) + 1; }); const rows = (accounts || []).map(a => {
+      const c = classify(a, { program: det.program, savedMap: opts.savedMap, ambiguousCode: codeN[S(a.code)] > 1 });
       const debit = +a.debit || 0, credit = +a.credit || 0;
       return { code: S(a.code), name: S(a.name), type: S(a.type), debit, credit, net: debit - credit, cat: c.cat, l1: c.l1, targetCode: c.targetCode || suggestTargetCode(c.cat, a.code), confidence: c.confidence, src: c.src, reason: c.reason, status: !c.cat ? 'unclassified' : c.needsReview ? 'review' : 'auto' };
     });
