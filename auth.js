@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20261214z95';
+  var CACHE = '20261214z96';
   /* Only XLSX is needed to restore data; pdf/pptx load lazily on first use
      (or idle preload) instead of blocking every refresh. */
   var CDN = [
@@ -235,14 +235,14 @@
       + '<li><b>' + TT('Cloudflare Access (الأسهل):</b> دومين خاص + Cloudflare Pages/Workers لنفس الملفات + Access policy بإيميلك أو Google، فمحدش يوصل للملفات أصلًا من غير تسجيل دخول عند Cloudflare. الخطة المجانية تكفي عادة.', 'Cloudflare Access (easiest):</b> custom domain + Cloudflare Pages/Workers for the same files + an Access policy with your email or Google, so nobody reaches the files without signing in at Cloudflare. The free plan usually suffices.') + '</li>'
       + '<li><b>' + TT('مستودع خاص + استضافة بتحقق:</b> نقل الكود لمستودع GitHub خاص ونشره على Cloudflare Pages أو Netlify أو Vercel مع حماية وصول، وإيقاف GitHub Pages العامة.', 'Private repo + authenticated hosting:</b> move code to a private GitHub repo and publish on Cloudflare Pages, Netlify or Vercel with access protection, and stop public GitHub Pages.') + '</li>'
       + '<li><b>' + TT('خادم خاص (VPS):</b> استضافة الملفات خلف Nginx/Apache باسم مستخدم وكلمة سر من جهة الخادم أو VPN.', 'Private server (VPS):</b> host files behind Nginx/Apache with server-side username/password or VPN.') + '</li></ol>'
-      + '<div>' + TT('قبل أي نقل: نسخة احتياطية كاملة، تجربة على رابط خاص، التأكد إن بيانات المتصفح والمفاتيح مش هتتنقل لوحدها (كل نطاق جديد = إعداد من جديد)، وبعدها إيقاف الرابط العام. النقل مش هيتم من غير موافقتك.', 'Before any move: full backup, trial on a private link, note browser data/keys do not move by themselves (new domain = new setup), then stop the public link. No move without your approval.') + '</div>';
+      + '<div>' + TT('قبل أي نقل: نسخة احتياطية كاملة، تجربة على رابط خاص، التأكد إن بيانات المتصفح والمفاتيح مش هتتنقل لوحدها (كل نطاق جديد = إعداد من جديد)، وبعدها إيقاف الرابط العام. النقل مش هيتم من غير موافقتك.', 'Before any move: full backup, trial on a private link, note browser data/keys do not move by themselves (new domain = new setup), then stop the public link. No move without your approval.') + '</div>'
 
       + '<h4>👀 ' + TT('رابط عرض تجريبي بصلاحيات محدودة', 'Limited demo share link') + '</h4>'
       + '<div>' + TT('اختار الصفحات المسموحة بس، وانسخ الرابط وابعه مع اسم المستخدم وكلمة السر. الزائر يشوف بيانات تجريبية فقط، ومفيش إعدادات ولا ربط ولا مفاتيح ولا رفع ملفات ولا بياناتك الحقيقية. تغيير الصفحات = رابط جديد.', 'Pick only the allowed pages, copy the link and send it with the username/password. The visitor sees demo data only — no settings, connection, keys, uploads or your real data. Changing pages means a new link.') + '</div>'
       + '<div id="rh-demo-pages" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px;margin:8px 0"></div>'
       + '<div style="display:grid;gap:8px;max-width:640px"><input id="rh-demo-link" readonly dir="ltr" style="text-align:left">'
-      + '<div>' + TT('اسم المستخدم: ', 'Username: ') + '<b>AhmedElmoghazy</b> · '</div>'
-      + '<button type="button" id="rh-demo-copy" style="padding:10px;border:0;border-radius:8px;background:#0a7a33;color:#fff;font:inherit;font-weight:700;cursor:pointer">' + TT('نسخ رابط العرض', 'Copy demo link') + '</button></div>'
+      + '<div>' + TT('اسم المستخدم: ', 'Username: ') + '<b>AhmedElmoghazy</b></div>'
+      + '<button type="button" id="rh-demo-copy" style="padding:10px;border:0;border-radius:8px;background:#0a7a33;color:#fff;font:inherit;font-weight:700;cursor:pointer">' + TT('نسخ رابط العرض', 'Copy demo link') + '</button></div>';
     card.querySelector('b').textContent = c.user;
     host.appendChild(card);
     (function () {
