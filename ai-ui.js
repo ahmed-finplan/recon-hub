@@ -11,7 +11,11 @@
   const legacy = p => { for (const M of [gs, gl]) { for (const k of Object.keys(M)) { if (p === 'gemini' ? (k !== '_ai' && M[k] && k.indexOf('|') < 0) : k.endsWith('|' + p)) return M[k] || ''; } } return ''; };
   const rawKey = p => gs[kk(p)] || gl[kk(p)] || legacy(p);
   const SPL = s => String(s || '').split(/[\s,;]+/).filter(Boolean), OV = {};
-  const pkeys = p => SPL(rawKey(p)), pkey = p => OV[p] || pkeys(p)[0] || '';
+  const pkeys = p => Array.from(new Set(SPL(rawKey(p)))), pkey = p => OV[p] || pkeys(p)[0] || '';
+  const AIST={last:'',tried:[]}; const COOL={}; const coolKey=(pv,k)=>pv+'|'+k.slice(-6);
+  const keyOrder=pv=>{const ks=pkeys(pv),now=Date.now();const ok=ks.filter(k=>!(COOL[coolKey(pv,k)]>now)),bad=ks.filter(k=>COOL[coolKey(pv,k)]>now);return ok.concat(bad);};
+  const markAI=(pv,k,st)=>{const n=pkeys(pv).indexOf(k)+1;if(st===429)COOL[coolKey(pv,k)]=Date.now()+60000;AIST.tried.push(pv+' #'+n+(st?' '+st:' OK'));if(!st)AIST.last=pv+' key #'+n;try{window.__AISTATUS={last:AIST.last,tried:AIST.tried.slice(-12),counts:Object.fromEntries(PV.map(x=>[x[0],pkeys(x[0]).length]))};}catch(e){}};
+  window.__AISTATUS={last:'',tried:[],counts:{}};
   const setPKey = (p, k, rem) => { const K = kk(p); [gs, gl].forEach(M => Object.keys(M).forEach(k => { if (k !== K && (p === 'gemini' ? k.indexOf('|') < 0 : k.endsWith('|' + p))) delete M[k]; })); if (k) gs[K] = k; else delete gs[K]; if (rem && k) gl[K] = k; else delete gl[K]; try { localStorage.setItem(GK, JSON.stringify(gl)); } catch (e) { } };
   const gkey = () => pkey('gemini');
   let qyMem = ''; const qyGet = () => qyMem || (() => { try { return localStorage.getItem('rh_qyk') || ''; } catch (e) { return ''; } })();
@@ -93,18 +97,18 @@
       let body; try { body = JSON.parse(opts.body); } catch (e) { return F0(url, opts); }
       let lastGem = null; const errs = [];
       const gk = pkeys('gemini');
-      for (const k of gk) {
-        try { const h = Object.assign({}, opts.headers, { 'x-goog-api-key': k }); const r = await F0(url, Object.assign({}, opts, { headers: h })); if (r.ok || r.status === 404) return r; lastGem = r; errs.push('gemini ' + r.status); } catch (e) { errs.push('gemini net'); }
+      for (const k of keyOrder('gemini')) {
+        try { const h = Object.assign({}, opts.headers, { 'x-goog-api-key': k }); const r = await F0(url, Object.assign({}, opts, { headers: h })); if (r.ok) { markAI('gemini', k, 0); return r; } if (r.status === 404) return r; markAI('gemini', k, r.status); lastGem = r; errs.push('gemini#' + (gk.indexOf(k)+1) + ' ' + r.status); } catch (e) { errs.push('gemini net'); }
       }
       const P = parse(body), ord = PV.slice().sort((x, y) => (y[0] === prefPv()) - (x[0] === prefPv())).map(x => x[0]).filter(x => x !== 'gemini');
       for (const pv of ord) {
-        const ks = pkeys(pv); if (!ks.length) continue;
+        const ks = keyOrder(pv); if (!ks.length) continue;
         if (pv === 'anthropic') {
-          for (const k of ks) for (const m of (P.img || P.pdf) ? CLAUDE.vision : CLAUDE.text) { try { return okResp(await callClaude(k, m, P), 'anthropic:' + m); } catch (e) { errs.push('anthropic ' + (e.st || 'err')); if (e.st === 401 || e.st === 403 || e.st === 429) break; } }
+          for (const k of ks) for (const m of (P.img || P.pdf) ? CLAUDE.vision : CLAUDE.text) { try { const t = await callClaude(k, m, P); markAI(pv, k, 0); return okResp(t, 'anthropic:' + m); } catch (e) { markAI(pv, k, e.st || 0); errs.push('anthropic#' + (pkeys(pv).indexOf(k)+1) + ' ' + (e.st || 'err')); if (e.st === 401 || e.st === 403 || e.st === 429) break; } }
           continue;
         }
         const o = OAI[pv]; if (!o || P.pdf) continue; const models = P.img ? o.vision : o.text;
-        for (const k of ks) for (const m of models) { try { return okResp(await callOAI(pv, k, m, P), pv + ':' + m); } catch (e) { errs.push(pv + ' ' + (e.st || 'err')); if (e.st === 401 || e.st === 403 || e.st === 429) break; } }
+        for (const k of ks) for (const m of models) { try { const t = await callOAI(pv, k, m, P); markAI(pv, k, 0); return okResp(t, pv + ':' + m); } catch (e) { markAI(pv, k, e.st || 0); errs.push(pv + '#' + (pkeys(pv).indexOf(k)+1) + ' ' + (e.st || 'err')); if (e.st === 401 || e.st === 403 || e.st === 429) break; } }
       }
       if (lastGem) return lastGem;
       return errResp(401, 'No working AI key: ' + (errs.join(', ') || 'none entered'));
@@ -122,8 +126,8 @@
   const why2 = (pv, st) => pv + ': ' + why(st, '');
   const run1 = (pv, t) => pv === 'gemini' ? gemini(t) : pv === 'anthropic' ? claude(t) : openai(pv, t);
   async function tryProv(pv, t) {
-    const ks = pkeys(pv); let last = null;
-    for (const k of ks) { OV[pv] = k; try { return await run1(pv, t); } catch (e) { last = e; } finally { delete OV[pv]; } }
+    const ks = keyOrder(pv); let last = null;
+    for (const k of ks) { OV[pv] = k; try { const r = await run1(pv, t); markAI(pv, k, 0); return r; } catch (e) { last = e; const m = String(e && e.message || '').match(/\((\d{3})\)/); markAI(pv, k, m ? +m[1] : 0); } finally { delete OV[pv]; } }
     throw last || new Error(pv + ': no key');
   }
   const xrevOn = () => { try { return localStorage.getItem('rh_xrev') === '1'; } catch (e) { return false; } };
@@ -141,7 +145,7 @@
         return res;
       } catch (e) { errs.push(pv + ': ' + (e instanceof SyntaxError ? T('رد غير مفهوم من الخدمة', 'Unreadable reply from the service') : e.message)); }
     }
-    const er = new Error(errs.length ? errs.join(' | ') : T('الذكاء الاصطناعي الخارجي موقوف (disabled) لحد ما تدخل مفتاحك بنفسك من شريط المفاتيح.', 'External AI is disabled until you enter your own key in the keys bar.')); throw er;
+    const er = new Error(errs.length ? errs.join(' | ') + ' — ' + T('جرّبنا كل المفاتيح المدخلة: ', 'Tried every entered key: ') + AIST.tried.slice(-12).join(', ') : T('الذكاء الاصطناعي الخارجي موقوف (disabled) لحد ما تدخل مفتاحك بنفسك من شريط المفاتيح.', 'External AI is disabled until you enter your own key in the keys bar.')); throw er;
   }
   function rules(text) {
     const t = text.trim(); let m;
@@ -468,7 +472,7 @@
   // ---- ONE key box for every AI feature (invoice reader, study assistant, smart assistant)
   const KB = { open: false };
   function kbHtml() {
-    const has = !!window.__AIKEY(), st = has ? '<span style="color:#0b6e4f;font-weight:700">✅ ' + T('مُدخل', 'Set') + '</span>' : '<span style="color:#b45309;font-weight:700">⚠️ ' + T('غير مُدخل', 'Not set') + '</span>';
+    const has = !!window.__AIKEY(), counts = PV.map(x=>x[1].split(' ')[0]+':'+pkeys(x[0]).length).join(' · '), st = has ? '<span style="color:#475569">'+counts+(AIST.last?' · '+T('آخر نجاح: ','Last success: ')+AIST.last:'')+'</span> ' + '<span style="color:#0b6e4f;font-weight:700">✅ ' + T('مُدخل', 'Set') + '</span>' : '<span style="color:#b45309;font-weight:700">⚠️ ' + T('غير مُدخل', 'Not set') + '</span>';
     let h = '<b>🔑 ' + T('مفتاح الذكاء الاصطناعي (مرة واحدة لكل الأدوات)', 'AI key (once, for all tools)') + '</b> ' + st + ' <button class="btn" id="kb-tg" style="padding:3px 10px">' + (KB.open ? T('إخفاء', 'Hide') : has ? T('تغيير', 'Change') : T('إدخال المفتاح', 'Enter key')) + '</button>';
     if (KB.open) h += '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;max-height:340px;overflow:auto"><div style="flex:1 1 360px"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:6px">' + PV.map(x => { const ks = pkeys(x[0]); if (!ks.length) ks.push(''); return '<div class="kb-prov" data-p="' + x[0] + '" style="margin:6px 0;padding:6px 8px;border:1px solid #fcd34d;border-radius:8px;background:#fff"><b>' + x[1] + '</b> <small><a href="' + x[2] + '" target="_blank" rel="noopener">' + T('احصل على مفتاح', 'get key') + '</a></small><div class="kb-list">' + ks.map(k => '<div style="margin:3px 0"><input type="password" autocomplete="off" spellcheck="false" data-kbp="' + x[0] + '" placeholder="' + T('الصق مفتاح ', 'Paste ') + x[1] + T('', ' key') + '" value="' + esc(k) + '" style="width:100%;max-width:420px"></div>').join('') + '</div><button class="btn" type="button" data-kbadd="' + x[0] + '" style="padding:2px 10px">+ ' + T('إضافة مفتاح آخر', 'Add another key') + '</button></div>'; }).join('') + '</div><label style="display:block;margin:4px 0"><input type="checkbox" id="kb-rem"> ' + T('تذكّر المفاتيح على هذا الجهاز (أدخلها مرة واحدة فقط)', 'Remember the keys on this device (enter once only)') + '</label><div style="margin:4px 0"><small>' + T('المزوّد الأساسي للمساعد الذكي:', 'Default provider for the assistant:') + '</small> <select id="kb-pref">' + PV.map(x => '<option value="' + x[0] + '"' + (prefPv() === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select></div><div style="margin:4px 0"><label><input type="checkbox" id="kb-xrev"' + (xrevOn() ? ' checked' : '') + '> ' + T('مراجعة ثانية: نموذج آخر يراجع رد الأول (يلزم مفتاحان مختلفان)', 'Cross-review: a second model checks the first answer (needs two different keys)') + '</label></div><div class="muted"><small>' + T('كل الأدوات (قراءة الفواتير، دراسة الجدوى، المساعد) تستخدم كل المفاتيح: لو فشل مفتاح أو انتهى يقرأ التالي. الصور تُقرأ بالنماذج التي تدعم الصور، وملفات PDF عبر Gemini أو Claude فقط. المفاتيح تبقى في هذا المتصفح فقط.', 'Every tool (invoice reader, feasibility, assistant) uses all keys: if one fails or runs out the next one reads. Images go to vision-capable models; PDFs only via Gemini or Claude. Keys stay in this browser only.') + '</small></div><div class="muted"><small>⚠️ ' + T('لا تفعّل التذكّر على جهاز مشترك.', 'Do not remember on a shared PC.') + '</small></div><button class="btn" id="kb-save">' + T('حفظ', 'Save') + '</button> <button id="kb-del">' + T('حذف كل المفاتيح', 'Delete all keys') + '</button><div class="muted" style="margin-top:6px"><small>' + T('بدون "تذكّر" يُمسح المفتاح عند إغلاق الصفحة. تنبيه: الملفات والنصوص التي تقرؤها أدوات الذكاء تُرسل إلى Google لقراءتها.', 'Without "remember" the key is erased when the page closes. Note: files and text the AI tools read are sent to Google.') + '</small></div></div><details style="flex:1 1 300px"><summary><b>' + T('إزاي أجيب المفتاح المجاني؟', 'How to get the free key') + '</b></summary><ol style="margin:4px 0;padding-inline-start:20px"><li>' + T('افتح ', 'Open ') + '<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a> ' + T('وسجّل الدخول بحساب Google.', 'and sign in with Google.') + '</li><li>' + T('اضغط "Create API key" (إنشاء مفتاح).', 'Click "Create API key".') + '</li><li>' + T('انسخ المفتاح.', 'Copy the key.') + '</li><li>' + T('الصقه هنا واضغط "حفظ".', 'Paste it here and press Save.') + '</li></ol></details></div>';
     return h;
