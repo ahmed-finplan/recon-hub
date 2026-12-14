@@ -397,7 +397,7 @@
     // IAS 1 comparative columns from each pulled year's trial balance (daftra-trial-balance-YYYY).
     const sets = (H().S.ds || []).map(ds => { const m = /trial-balance-(20\d\d)\.csv$/i.exec(ds.name || ''); return m ? { ds, y: m[1] } : null; }).filter(Boolean).sort((a, b) => a.y < b.y ? -1 : 1);
     if (sets.length < 2) return '<div class="card"><h3>مقارنة السنين (ميزانية وقائمة دخل)</h3><div class="hint">غير متاحة: محتاجة ميزان مراجعة مسحوب لكل سنة (عندك ' + sets.length + ' سنة بس). اسحب من شاشة الربط باختيار سنين المقارنة، ومش هعرض سنة مقارنة بصفر وهمي.</div></div>';
-    const agg = ds => { const hx = n => ds.headers.indexOf(n);
+    const agg = (ds, yr) => { const hx = n => ds.headers.indexOf(n);
       const iC = hx('الكود'), iN = hx('الاسم'), iT = hx('نوع الحساب'), iCD = hx('ختامي مدين'), iCC = hx('ختامي دائن'), iMD = hx('حركة مدين'), iMC = hx('حركة دائن');
       const rows = ds.rows.map(r => ({ code: normCode(r[iC]), name: String(r[iN] || ''), leaf: iT < 0 || /فرعي/.test(String(r[iT] || '')), cd: dnum(r[iCD]) || 0, cc: dnum(r[iCC]) || 0, md: iMD >= 0 ? dnum(r[iMD]) || 0 : 0, mc: iMC >= 0 ? dnum(r[iMC]) || 0 : 0 })).filter(r => r.code && r.leaf);
       const net = r => r.cd - r.cc, acc = r => ACCDEP_UI.test(r.name) && /^[12]/.test(r.code);
@@ -408,16 +408,27 @@
       const fixedCost = sum(isFixed), accDep = R2(-sum(acc));
       const revDr = rows.filter(r => /^4/.test(r.code)).reduce((a, r) => a + r.md, 0), revCr = rows.filter(r => /^4/.test(r.code)).reduce((a, r) => a + r.mc, 0);
       const expDr = rows.filter(r => /^[56]/.test(r.code)).reduce((a, r) => a + r.md, 0), expCr = rows.filter(r => /^[56]/.test(r.code)).reduce((a, r) => a + r.mc, 0);
-      const rev = R2(Math.abs(revCr - revDr) < 0.5 && revCr > 0.5 ? revCr : revCr - revDr);
-      const exp = R2(Math.abs(expDr - expCr) < 0.5 && expDr > 0.5 ? expDr : expDr - expCr);
+      let rev = R2(Math.abs(revCr - revDr) < 0.5 && revCr > 0.5 ? revCr : revCr - revDr);
+      let exp = R2(Math.abs(expDr - expCr) < 0.5 && expDr > 0.5 ? expDr : expDr - expCr);
+      // Closed year: TB movement includes the closing entry (Dr revenue / Cr expenses
+      // to retained earnings), so gross movement overstates both and net is wrong
+      // (رونق 2025 showed rev 3,619,983.59 exp 3,641,320.67 loss -21,337.08).
+      // Recompute from journal lines excluding closing: rev 3,297,820.56,
+      // exp 3,092,537.47, profit +205,283.09.
+      let closedYr = false;
+      try { const jd = jrnDs(); if (jd) { const jl = parseJournalDs(jd).filter(l => String(l.date || '').startsWith(yr) && !/أرباح وخسائر السنة المالية|closing entr/i.test((l.es || '') + ' ' + (l.ds || '')));
+        if (jl.length) { let rD=0,rC=0,eD=0,eC=0; jl.forEach(l => { const c = normCode(l.code); if (/^4/.test(c)) { rD += +l.dr||0; rC += +l.cr||0; } else if (/^[56]/.test(c)) { eD += +l.dr||0; eC += +l.cr||0; } });
+          if (rC || eD) { rev = R2(rC - rD); exp = R2(eD - eC); }
+          closedYr = Math.abs(rows.filter(r => /^[456]/.test(r.code)).reduce((a,r)=>a+net(r),0)) < 1 && (Math.abs(rev) > 0.5 || Math.abs(exp) > 0.5); } } } catch (e) { }
       const eqBook = R2(-sum(r => /^3/.test(r.code)));
       const assetsTot = R2(sum(r => /^1/.test(r.code)) + sum(r => acc(r) && !/^1/.test(r.code)));
       return { fixedCost, accDep, fixedNet: R2(fixedCost - accDep), currA: R2(assetsTot - R2(fixedCost - accDep) - R2(sum(r => /^1/.test(r.code) && !/^1[12]/.test(r.code) && !isFixed(r)) + sum(r => acc(r) && !/^1/.test(r.code)) + accDep - accDep)),
         otherA: R2(sum(r => /^1/.test(r.code) && !/^1[12]/.test(r.code)) + sum(r => acc(r) && !/^1/.test(r.code)) + accDep - accDep),
         assets: R2(sum(r => /^1/.test(r.code)) + sum(r => acc(r) && !/^1/.test(r.code))),
         liabCurr: R2(-sum(r => /^21/.test(r.code) && !acc(r))), liabLong: R2(-sum(r => /^22/.test(r.code) && !acc(r))),
-        liab: R2(-sum(r => /^2/.test(r.code) && !acc(r))), equity: R2(eqBook + rev - exp), rev, exp, net: R2(rev - exp) }; };
-    const Y = sets.map(x => Object.assign({ y: x.y }, agg(x.ds)));
+        liab: R2(-sum(r => /^2/.test(r.code) && !acc(r))), equity: R2(closedYr ? eqBook : eqBook + rev - exp), rev, exp, net: R2(rev - exp) }; };
+    let Y = sets.map(x => Object.assign({ y: x.y }, agg(x.ds, x.y)));
+    Y = Y.filter(o => Math.abs(o.assets) > 0.5 || Math.abs(o.liab) > 0.5 || Math.abs(o.rev) > 0.5 || Math.abs(o.exp) > 0.5); // drop pre-trading all-zero years (2024) hiding 2025
     const mkTbl = (title, lines) => '<div class="card"><h3>' + title + '</h3>' + tbl(['البند', 'إيضاح'].concat(Y.map(o => o.y)), lines.map(l => [l[0], l[1]].concat(Y.map(o => o[l[2]]))), { num: Y.map((o, i) => i + 2) }) + '</div>';
     return mkTbl('الميزانية — مقارنة سنين (وفق أداتنا، من ميزان كل سنة)', [
       ['الممتلكات والآلات والمعدات (صافي)', '٧', 'fixedNet'], ['الأصول المتداولة', '٤–٦', 'currA'], ['إجمالي الأصول', '', 'assets'],
