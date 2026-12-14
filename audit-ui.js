@@ -774,9 +774,17 @@
     // depreciation / asset findings from exp-ui engine
     try { (window.__DEPCHK(D).items || []).filter(x => !/أكبر من تكلفة|exceeds asset cost/.test(x.t || '')).forEach(x => push('أصل / إهلاك', x.lvl === 'bad' ? 'high' : 'med', x.t, x.d, x.a, x.n, T('راجع الأصل وقيد الإهلاك المقترح في قسم الإهلاك.', 'Review asset and proposed depreciation entry.'))); } catch (e) { }
     // partner debit balances + unclassified جاري (whole word only; التجارية never matches)
-    Object.values(D.partners || {}).forEach(p => { if (p.close < -1000) push('جاري شريك', 'med', T('جاري شريك رصيده مدين', 'Partner current account debit balance'),
-      p.code + ' - ' + p.name, p.close, T('الشريك مدين للشركة بـ' + fmt(-p.close) + ' (رأس مال غير مسدد أو سحوبات فوق إيداعاته)', 'Partner owes the company'),
-      T('اتفق على سداد أو إعادة تصنيف موثقة.', 'Agree repayment or documented reclassification.')); });
+    // z73: unpaid capital proven by entry evidence (Dr partner / Cr capital,
+    // narration غير مسدد) is named as such and excluded from the zakat base;
+    // without that evidence the debit stays an open question (withdrawals?).
+    let unpaidEv = []; try { unpaidEv = (window.Acct && Acct.detectUnpaidCapital ? Acct.detectUnpaidCapital(L) : { evidence: [] }).evidence || []; } catch (e) { unpaidEv = []; }
+    Object.values(D.partners || {}).forEach(p => { if (p.close < -1000) { const ev = unpaidEv.filter(e => String(e.code) === String(p.code) || e.acct === p.name);
+      if (ev.length) push('جاري شريك', 'med', T('رأس مال غير مسدد مثبت بقيد', 'Unpaid capital proven by entry'),
+        p.code + ' - ' + p.name, p.close, T('الشريك مدين للشركة بـ' + fmt(-p.close) + ' وهو رأس مال مسجل في حقوق الملكية ولم يُدفع فعليًا — دليل: ' + ev.map(e => 'قيد ' + (e.no || '؟') + ' بتاريخ ' + (e.date || '؟') + ' بمبلغ ' + fmt(e.remaining)).join('؛ ') + '. خُصم من مصادر الأموال الداخلية في ورقة الزكاة فلا يدخل الوعاء، وعرض الميزانية كما هو في دفترة بدون تغيير.', 'Partner owes the company unpaid capital proven by entry ' + ev.map(e => (e.no || '?') + ' ' + (e.date || '')).join('; ') + '; excluded from the zakat base.'),
+        T('حصّل رأس المال أو وثّق جدول سداده بقرار شركاء، وافصح عنه في الإيضاحات (IAS 24).', 'Collect the capital or document a repayment schedule; disclose per IAS 24.'));
+      else push('جاري شريك', 'med', T('جاري شريك رصيده مدين', 'Partner current account debit balance'),
+        p.code + ' - ' + p.name, p.close, T('الشريك مدين للشركة بـ' + fmt(-p.close) + ' (رأس مال غير مسدد أو سحوبات فوق إيداعاته)', 'Partner owes the company'),
+        T('اتفق على سداد أو إعادة تصنيف موثقة.', 'Agree repayment or documented reclassification.')); } });
     const jari = {}; L.forEach(l => { if (/(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])/.test(l.acct || '') && !/شريك|شركاء|بنك|مصرف/.test(l.acct || '') && !/^(2211|12041|1204|221)/.test(String(l.code || ''))) jari[l.code + ' - ' + l.acct] = 1; }); // z61: بنك الراجحي - حساب جاري is a bank current account, not partner
     Object.keys(jari).forEach(k => push('جاري شريك', 'low', T('حساب فيه «جاري» ولم يُصنف شريكًا', 'Jari account not classified as partner'), k, 0,
       T('كلمة جاري كاملة بدون شريك', 'Whole word jari without partner'), T('راجع دليل الحسابات: هل هو جاري شريك فعلًا؟', 'Check chart of accounts.')));

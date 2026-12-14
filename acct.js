@@ -1219,6 +1219,61 @@
     const from = qPeriod(quarters[0])[0], to = qPeriod(quarters[quarters.length - 1])[1];
     return declSum(mine, from, to, { year: y, quarters, missing, yearTotal: true, complete: !missing.length });
   }
+
+  // ---- Unpaid capital evidence (z73): capital credited in equity but never
+  // paid in — Dr partner-current/receivable / Cr capital, equal amounts,
+  // narration says unpaid (غير مسدد / لم يسدد / unpaid). Substance + evidence,
+  // never name alone: partner withdrawals with no such entry deduct nothing,
+  // and a paid capital entry (Dr bank/cash) deducts nothing. The deduction is
+  // capped at the debit account's remaining debit balance (later partial
+  // payments reduce it) and at the capital account's credit balance.
+  function detectUnpaidCapital(lines, balances) {
+    const L = (lines || []).filter(l => l && ((+l.dr || 0) || (+l.cr || 0)));
+    const nm = l => String(l.acct || l.name || ''), cd = l => String(l.code || '').trim();
+    // Narration may sit in the line text only (رونق 000094: journal text
+    // «أثبات رأس المال ومصروفات», line text «إثبات رأس المال الغير مسدد...»).
+    const narr = l => [l.ds, l.es, l.desc, l.description, l.narration, l['بيان القيد'], l['بيان السطر']].filter(Boolean).join(' ');
+    const UNPAID = /غير\s*(ال)?مسدد|لم\s*يسدد|غير\s*مدفوع|لم\s*يدفع|unpaid|not\s*(yet\s*)?paid/i;
+    const PARTNER = /جاري\s*(ال)?(شريك|شركاء|مالك)|ذمم\s*(ال)?(شريك|شركاء)|مستحق\s*من\s*(ال)?(شريك|شركاء)|partner.*current|current account.*partner|due from partner/i;
+    const RECV = /ذمم|مدينون|receivable/i;
+    const CAPITAL = /رأس\s*المال|راس\s*المال|share capital|paid[- ]?in capital|^capital$/i;
+    const isCapital = l => CAPITAL.test(nm(l)) && !/جاري|عامل|working/i.test(nm(l));
+    const balOf = (code, name) => { // net debit-positive; balances (TB) win over journal sums (openings may not be journals)
+      const B = balances || [];
+      let hit = code ? B.find(b => String(b.code || '').trim() === code) : null;
+      if (!hit && name) hit = B.find(b => String(b.name || b.acct || '') === name);
+      if (hit) return +hit.net || 0;
+      return L.filter(l => (code && cd(l) === code) || (!code && nm(l) === name)).reduce((a, l) => a + (+l.dr || 0) - (+l.cr || 0), 0);
+    };
+    const groups = {};
+    L.forEach(l => { const k = String(l.date || '') + '|' + String(l.no || l.journalNo || ''); (groups[k] = groups[k] || []).push(l); });
+    const evidence = [];
+    Object.values(groups).forEach(g => {
+      const text = g.map(narr).join(' ');
+      if (!UNPAID.test(text)) return;
+      const caps = g.filter(l => isCapital(l) && (+l.cr || 0) > 0);
+      if (!caps.length) return;
+      g.filter(l => (+l.dr || 0) > 0 && (PARTNER.test(nm(l)) || (RECV.test(nm(l)) && /شريك|شركاء|partner/i.test(text + ' ' + nm(l))))).forEach(d => {
+        const cap = caps.find(c => Math.abs((+c.cr || 0) - (+d.dr || 0)) <= 0.5);
+        if (!cap) return;
+        evidence.push({ no: String(d.no || d.journalNo || ''), date: String(d.date || '').slice(0, 10), code: cd(d), acct: nm(d),
+          capitalCode: cd(cap), capitalAcct: nm(cap), amount: +d.dr || 0, narration: narr(d) || text.trim(), remaining: 0 });
+      });
+    });
+    // Cap per debit account at its remaining debit balance, and in total at
+    // the capital credit balance(s) the evidence credits.
+    const byAcct = {};
+    evidence.forEach(e => { const k = e.code || e.acct; (byAcct[k] = byAcct[k] || []).push(e); });
+    Object.values(byAcct).forEach(list => {
+      let left = Math.max(balOf(list[0].code, list[0].acct), 0);
+      list.forEach(e => { e.remaining = Math.min(e.amount, left); left -= e.remaining; });
+    });
+    const capCodes = [...new Set(evidence.map(e => e.capitalCode || e.capitalAcct))];
+    let capLeft = capCodes.reduce((a, k) => { const e = evidence.find(x => (x.capitalCode || x.capitalAcct) === k); return a + Math.max(-balOf(e.capitalCode, e.capitalAcct), 0); }, 0);
+    evidence.forEach(e => { e.remaining = Math.min(e.remaining, Math.max(capLeft, 0)); capLeft -= e.remaining; });
+    const amount = evidence.reduce((a, e) => a + e.remaining, 0);
+    return { amount, evidence: evidence.filter(e => e.remaining > 0.005) };
+  }
   // ---- Zakat / income tax worksheet (summary-level indirect method; draft)
   function zakatWorksheet(fin, i) {
     i = i || {};
@@ -1231,7 +1286,14 @@
     // With a duplicate current-year-profit account (dblPL) that account was
     // removed above, so the adjusted profit is added back once.
     const includesProfit = i.equityIncludesProfit !== undefined ? !!i.equityIncludesProfit : !!fin.dblPL;
-    const internal = includesProfit ? equity + adjProfit - (fin.dblPL ? 0 : bookProfit) : equity + adjProfit;
+    const internalRaw = includesProfit ? equity + adjProfit - (fin.dblPL ? 0 : bookProfit) : equity + adjProfit;
+    // Unpaid capital (z73): equity includes capital never paid in (evidence:
+    // Dr partner-current / Cr capital, narration غير مسدد). It is not paid
+    // equity and must not enter the base. No evidence -> no deduction.
+    const unpaidInfo = i.unpaidCapital !== undefined ? (typeof i.unpaidCapital === 'number' ? { amount: i.unpaidCapital, evidence: [] } : (i.unpaidCapital || { amount: 0, evidence: [] }))
+      : (i.journalLines ? detectUnpaidCapital(i.journalLines, i.balances) : { amount: 0, evidence: [] });
+    const unpaidCapital = Math.min(Math.max(+unpaidInfo.amount || 0, 0), Math.max(internalRaw, 0));
+    const internal = internalRaw - unpaidCapital;
     const deductions = fixed + (i.otherDed || 0) + (i.priorLoss || 0);
     // External sources (long-term liabilities + other additions) are capped
     // at the deducted assets they finance; the base itself is capped at
@@ -1245,20 +1307,23 @@
     const internalCap = Math.max(internal, 0);
     const base = Math.min(Math.max(raw, 0), internalCap);
     const partnersDebit = Math.max(fin.partners || 0, 0);
-    const blocked = partnersDebit > 100000 && partnersDebit > Math.abs(internal) * 0.05;
+    const partnersDebitUnexplained = Math.max(partnersDebit - unpaidCapital, 0);
+    const blocked = partnersDebitUnexplained > 100000 && partnersDebitUnexplained > Math.abs(internal) * 0.05;
     const warn = []; if ((i.priorLoss || 0) > 0) warn.push('خسائر سنوات سابقة مخصومة (' + Math.round(i.priorLoss) + '): الخسائر المتراكمة تظهر عادةً سالبة داخل حقوق الملكية فتنخفض بها الوعاء أصلًا، وخصمها مرة ثانية يكرّرها. وقاعدة هيئة الزكاة لخصم الخسائر المرحّلة غير مؤكدة هنا: تحقق من اللائحة أو المحاسب قبل الاعتماد.');
     if (fin.dblPL) warn.push('حُذف حساب أرباح العام من حقوق الملكية في الوعاء لأن الربح يُضاف مرة منفصلة.');
     if (Math.abs(fin.unclLiab || 0) > 0.005) warn.push('فيه خصوم أخرى/غير مصنفة (' + Math.round(fin.unclLiab) + ') لم تدخل المصادر الخارجية لأن طبيعتها (متداولة/طويلة) غير مثبتة: صنّفها قبل اعتماد الوعاء.');
     if (includesProfit && !fin.dblPL) warn.push('حقوق الملكية معروضة شاملة ربح السنة، فعُدّلت بفرق الربح المعدل عن الدفتري فقط (' + Math.round(adjProfit - bookProfit) + ') ولم يُضف الربح المعدل كاملًا مرة ثانية. لو حقوق الملكية لا تشمل ربح السنة، ألغِ خيار «شاملة ربح السنة».');
     if (externalRaw > external + 0.005) warn.push('المصادر الخارجية (' + Math.round(externalRaw) + ') تجاوزت الأصول المحسومة (' + Math.round(externalCap) + ') فحُدّت بها: الالتزامات طويلة الأجل تُضاف بقدر ما تموّل أصولًا محسومة فقط.');
     if (raw > internalCap + 0.005) warn.push('الوعاء قبل السقف (' + Math.round(raw) + ') تجاوز مصادر الأموال الداخلية (' + Math.round(internalCap) + ') فحُدّ بها.');
-    if (partnersDebit > 0.005) warn.push((blocked ? 'مانع اعتماد: ' : 'تنبيه: ') + 'رصيد مدين في جاري الشركاء قدره ' + Math.round(partnersDebit) + '. لو كان رأس مال غير مسدد أو مسحوبات، فحقوق الملكية والوعاء مضخّمة بهذا المبلغ. لا تعتمد الوعاء ولا الزكاة قبل حسم طبيعة هذا الرصيد مع الشركاء والمحاسب.');
+    const notes = [];
+    if (unpaidCapital > 0.005) notes.push('يخصم: رأس مال غير مسدد ' + Math.round(unpaidCapital) + ' — رأس مال مسجل في حقوق الملكية لكنه لم يُدفع فعليًا' + (unpaidInfo.evidence && unpaidInfo.evidence.length ? ' (دليل: ' + unpaidInfo.evidence.map(e => 'قيد ' + (e.no || '؟') + ' بتاريخ ' + (e.date || '؟') + ': مدين ' + (e.code ? e.code + ' ' : '') + e.acct + ' / دائن ' + (e.capitalCode ? e.capitalCode + ' ' : '') + e.capitalAcct + ' بمبلغ ' + Math.round(e.remaining)).join('؛ ') + ')' : '') + '. ليس حقوق ملكية مدفوعة فلا يدخل الوعاء الزكوي؛ ولو سُدد جزء منه لاحقًا ينقص الخصم بقدر السداد. الزكاة ما زالت مسودة مؤقتة حتى تأكيد الأرصدة الافتتاحية وأرصدة تاريخ الإقرار.');
+    if (partnersDebitUnexplained > 0.005) warn.push((blocked ? 'مانع اعتماد: ' : 'تنبيه: ') + 'رصيد مدين في جاري الشركاء قدره ' + Math.round(partnersDebitUnexplained) + (unpaidCapital > 0.005 ? ' (بعد خصم رأس المال غير المسدد المثبت ' + Math.round(unpaidCapital) + ')' : '') + '. لو كان رأس مال غير مسدد أو مسحوبات، فحقوق الملكية والوعاء مضخّمة بهذا المبلغ. لا تعتمد الوعاء ولا الزكاة قبل حسم طبيعة هذا الرصيد مع الشركاء والمحاسب.');
     const days = i.days || 354; const rate = 0.025 * days / 354; const saudi = (i.saudiPct === undefined ? 100 : i.saudiPct) / 100;
     const zakat = base * rate * saudi; const cit = Math.max(adjProfit, 0) * 0.20 * (1 - saudi);
-    return { warn, equity, equityAdj: internal, internal, internalCap, includesProfit, bookProfit, lt, externalRaw, external, externalCap, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, partnersDebit, blocked, days, rate, saudi, zakat, cit, total: zakat + cit };
+    return { warn, notes, equity, equityAdj: internal, internal, internalRaw, unpaidCapital, unpaidEvidence: unpaidInfo.evidence || [], partnersDebitUnexplained, internalCap, includesProfit, bookProfit, lt, externalRaw, external, externalCap, fixed, adjProfit, profitAdd, additions, deductions, raw, minBase, base, partnersDebit, blocked, days, rate, saudi, zakat, cit, total: zakat + cit };
   }
 
-  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, declDisplay, vatJournalCalc, BAD, classifyInfo, typeCat, vatReport, vatReturn, zakatWorksheet, genericTB, synthMerged, derivedMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
+  const api = { defaultL2, settleHierarchy, taxDeclarationCalc, taxDeclarationYearCalc, declDisplay, vatJournalCalc, BAD, classifyInfo, typeCat, vatReport, vatReturn, zakatWorksheet, detectUnpaidCapital, genericTB, synthMerged, derivedMerged, L2_CATS, parseCSV, detect, KIND_AR, fromAoa, toAoa, pqCoA, pqTB, pqMerge, financials, pqClients, pqSuppliers, custAcc, supAcc, pqStatement, customerSummary, pqCostCenter, projectSummary, pqSales, linkProjects, profitability, allocatePayments, feasibility, irr, num, isoDate, similarity,
     __clearCache: () => { _rcGen++; }, __cacheStats: () => ({ hits: _rcHits, misses: _rcMiss, gen: _rcGen }) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Acct = api;
 })(typeof window !== 'undefined' ? window : globalThis);
