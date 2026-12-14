@@ -192,7 +192,7 @@
       const all = by[k].filter(l => l.date <= to), per = all.filter(l => !from || l.date >= from); const sg = l => cust ? l.dr - l.cr : l.cr - l.dr;
       const open = from ? all.filter(l => l.date < from).reduce((t, l) => t + sg(l), 0) : 0, dr = per.reduce((t, l) => t + l.dr, 0), cr = per.reduce((t, l) => t + l.cr, 0), close = all.reduce((t, l) => t + sg(l), 0);
       const ag = ageing(all, asOf, cust);
-      const ccsSet = new Set(per.flatMap(l => ownCcShares(l).map(x => x[0])));
+      const ccsSet = new Set();
       per.forEach(l => { if (!l.ek) return; (byEntry[l.ek] || []).forEach(x => { if (cust ? isRevCc(x) : isCostCc(x)) ownCcShares(x).forEach(y => ccsSet.add(y[0])); }); });
       const ccs = [...ccsSet];
       let rev = 0; const seen = new Set(); per.forEach(l => { if (l.ek && !seen.has(l.ek)) { seen.add(l.ek); rev += (byEntry[l.ek] || []).filter(x => isRevCc(x)).reduce((t, x) => t + (x.cr - x.dr), 0); } });
@@ -307,12 +307,21 @@
     const ccAgg = {}; C.L.forEach(l => { ownCcShares(l).forEach(([cc, share]) => { const o = ccAgg[cc] || (ccAgg[cc] = { rev: 0, cost: 0 }); if (isRevCc(l)) o.rev += (l.cr - l.dr) * share; else if (isCostCc(l)) o.cost += (l.dr - l.cr) * share; }); });
     Object.values(ccAgg).forEach(o => { o.rev = R2(o.rev); o.cost = R2(o.cost); });
     // cost centers shared by more than one customer: their revenue/cost must not be credited in full to each
-    const ccOwners = {}; C.rows.forEach(r => { const c0 = CS[r.key] || {}; const lm0 = (window.__LINKMAP ? window.__LINKMAP.list() : []).filter(m => m.cc && r.key.indexOf(m.client) >= 0).map(m => m.cc); [...new Set(r.ccs.concat(c0.ccs || []).concat(lm0))].filter(x => !(c0.hide || []).includes(x)).forEach(cc => { (ccOwners[cc] = ccOwners[cc] || []).push(r.key); }); });
+    const lmFor = key => (window.__LINKMAP ? window.__LINKMAP.list() : []).filter(m => m.cc && m.client && key.indexOf(m.client) >= 0).map(m => m.cc);
+    // z77 migration: pre-z76 auto-links were saved into CS.ccs (Watan etc. from
+    // collection entries) and kept polluting cost after the fix. A saved center
+    // survives only if the user added it explicitly after z77 (ccsManual) or the
+    // client's own revenue is tagged to it; stale ones are dropped and persisted.
+    let migrated = false;
+    const keptSaved = r => { const c0 = CS[r.key] || {}; const saved = c0.ccs || []; if (!saved.length) return [];
+      const kept = saved.filter(x => c0.ccsManual || r.ccs.includes(x));
+      if (kept.length !== saved.length) { c0.ccs = kept; CS[r.key] = c0; migrated = true; } return kept; };
+    const ccOwners = {}; C.rows.forEach(r => { const c0 = CS[r.key] || {}; [...new Set(r.ccs.concat(keptSaved(r)).concat(lmFor(r.key)))].filter(x => !(c0.hide || []).includes(x)).forEach(cc => { (ccOwners[cc] = ccOwners[cc] || []).push(r.key); }); });
+    if (migrated) saveC();
     const today = new Date().toISOString().slice(0, 10);
     const rows = C.rows.map(r => {
       const c = CS[r.key] || {};
-      const lmCcs = (window.__LINKMAP ? window.__LINKMAP.list() : []).filter(m => m.cc && r.key.indexOf(m.client) >= 0).map(m => m.cc);
-      const ccs = [...new Set(r.ccs.concat(c.ccs || []).concat(lmCcs))].filter(x => !(c.hide || []).includes(x));
+      const ccs = [...new Set(r.ccs.concat(keptSaved(r)).concat(lmFor(r.key)))].filter(x => !(c.hide || []).includes(x));
       const inv = r.all.filter(l => l.dr > 0).map(l => ({ date: l.date, no: l.no, ds: l.ds, gross: R2(l.dr), ex: R2((C.byEntry[l.ek] || []).filter(x => /^4/.test(x.code)).reduce((t, x) => t + (x.cr - x.dr), 0)), cc: C.effCc(l) }));
       const seenE = new Set(); inv.forEach(i => { if (i.no && seenE.has(i.no)) i.ex = 0; seenE.add(i.no); });
       const billed = sm(inv, i => i.gross), billedEx = sm(inv, i => i.ex) > 0 ? sm(inv, i => i.ex) : billed, exFromRev = sm(inv, i => i.ex) > 0;
@@ -377,7 +386,7 @@
     const D = pdData(); const set = (k, v) => { const c = CS[PD.sel] = CS[PD.sel] || {}; if (v === '' || v === null) delete c[k]; else c[k] = v; saveC(); window.__render(); };
     if ($('pdsel')) $('pdsel').onchange = e => { PD.sel = e.target.value; PD.note = ''; window.__render(); };
     if ($('cv')) $('cv').onchange = e => set('value', e.target.value === '' ? '' : +e.target.value); if ($('cs')) $('cs').onchange = e => set('start', e.target.value.trim()); if ($('ce')) $('ce').onchange = e => set('end', e.target.value.trim()); if ($('cp')) $('cp').onchange = e => set('pct', e.target.value === '' ? '' : +e.target.value);
-    if ($('ccadd')) $('ccadd').onchange = e => { if (!e.target.value) return; const c = CS[PD.sel] = CS[PD.sel] || {}; c.ccs = (c.ccs || []).concat([e.target.value]); c.hide = (c.hide || []).filter(x => x !== e.target.value); saveC(); window.__render(); };
+    if ($('ccadd')) $('ccadd').onchange = e => { if (!e.target.value) return; const c = CS[PD.sel] = CS[PD.sel] || {}; c.ccs = (c.ccs || []).concat([e.target.value]); c.ccsManual = true; c.hide = (c.hide || []).filter(x => x !== e.target.value); saveC(); window.__render(); };
     document.querySelectorAll('[data-ccrm]').forEach(b => b.onclick = () => { const c = CS[PD.sel] = CS[PD.sel] || {}; c.ccs = (c.ccs || []).filter(x => x !== b.dataset.ccrm); c.hide = (c.hide || []).concat([b.dataset.ccrm]); saveC(); window.__render(); });
     if ($('pdexp')) $('pdexp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(CS, null, 1)], { type: 'application/json' })); a.download = 'contracts.json'; a.click(); };
     if ($('pdimp')) $('pdimp').onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.json'; i.onchange = async () => { try { Object.assign(CS, JSON.parse(await i.files[0].text())); saveC(); window.__render(); } catch (e) { H().toast('ملف غير صالح'); } }; i.click(); };
