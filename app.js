@@ -633,7 +633,7 @@
     // Many pages are reached from the reports/settings grids and are not menu
     // items themselves (statements, connection, payroll...), so nothing lit
     // up and he had to hunt. Map every such page to its parent menu item.
-    const RH_ALIAS = { files:'imp', cmp:'cmp2', sup:'isup', dash:'pindb', api:'settings', bi:'settings', pbi2:'settings', pbi3:'settings', conn:'settings', guides:'settings', alink:'merge', flat:'imp', fsa:'ai', payroll:'staff', settle:'full', shr:'notes', pinc:'acs', pins:'acs', jst:'acs', cclink:'projd', pincc:'projd' };
+    const RH_ALIAS = { files:'imp', cmp:'cmp2', sup:'isup', dash:'pindb', api:'settings', bi:'settings', pbi2:'settings', pbi3:'settings', conn:'settings', guides:'settings', alink:'merge', flat:'imp', fsa:'ai', payroll:'staff', hr:'staff', settle:'full', shr:'notes', pinc:'acs', pins:'acs', jst:'acs', cclink:'projd', pincc:'projd' };
     const visKeys = VIS.map(t => t[0]);
     const activeKey = visKeys.includes(cur) ? cur : visKeys.includes(S.tab) ? S.tab
       : (cur.indexOf('acct:') === 0 && visKeys.includes('acct')) ? 'acct'
