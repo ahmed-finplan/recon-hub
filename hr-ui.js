@@ -17,11 +17,13 @@
   const DEF = () => ({ emps: [], period: today().slice(0, 7), advTx: [], vouchers: [], applied: {}, cur: 'SAR', fx: { USD: 3.75, EGP: '' },
     acct: { sal: 'رواتب وأجور', gosiExp: 'تأمينات اجتماعية — حصة صاحب العمل', gosiPay: 'تأمينات اجتماعية مستحقة', salPay: 'رواتب مستحقة', adv: 'سلف موظفين', dedPay: 'خصومات مستحقة للغير', bank: 'البنك (تحويل رواتب)', cash: 'الخزينة (كاش)' },
     tax: { country: 'SA', kind: 'technical', amount: '', rate: '' }, ocr: null, msg: '', q: '',
-    complaints: [], mudadLog: {}, payDates: { bank: '', cash: '' }, bankMatch: null });
+    complaints: [], mudadLog: {}, payDates: { bank: '', cash: '' }, bankMatch: null,
+    hist: [], events: [], stmtEmp: 0, stmtReason: 'working', stmtDate: '', form: {} });
   let S = DEF();
   try { const raw = typeof localStorage !== 'undefined' && localStorage.getItem(LS); if (raw) S = Object.assign(DEF(), JSON.parse(raw)); } catch (e) { /* fresh */ }
   S.complaints = S.complaints || []; S.mudadLog = S.mudadLog || {};
   S.payDates = Object.assign({ bank: '', cash: '' }, S.payDates || {});
+  S.hist = S.hist || []; S.events = S.events || []; S.form = S.form || {};
   const save = () => { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { /* quota */ } };
   const rerender = () => { save(); if (window.__render) window.__render(); };
   const toast = m => { if (H().toast) H().toast(m); };
@@ -331,6 +333,132 @@
       bankNet: paySplit().bankNet };
     S.bankMatch = res; return res;
   }
+
+  /* ---------- employee full history statement + Saudi EOS (Art. 84/85/87/80)
+     + annual leave (Art. 109/111) ---------- */
+  const empKey = e => String((e && (e.idno || e.code || e.name)) || '');
+  const fixedWage = e => num(e.eosWage) > 0 ? num(e.eosWage)
+    : r2(Math.max(0, num(e.basic)) + Math.max(0, num(e.housing)) + Math.max(0, num(e.other)));
+  function snapshotPeriod(period) { /* save this month's payroll into each employee's history (replaces same month, never duplicates) */
+    period = period || S.period; let n = 0;
+    S.emps.forEach(e => { const c = calcEmp(e), key = empKey(e);
+      const row = { period, key, code: e.code || '', idno: e.idno || '', name: e.name, basic: c.basic, housing: c.housing,
+        other: c.other, overtime: c.overtime, bonus: c.bonus, incentive: c.incentive, gross: c.gross,
+        gosiEmp: c.gosiEmp, gosiEr: c.gosiEr, ded: c.ded, advDed: c.advDed, net: c.net, cur: c.cur,
+        payMethod: c.payMethod, paidDate: e.paidDate || (c.payMethod === 'cash' ? S.payDates.cash : S.payDates.bank) || '',
+        advBal: Math.max(0, num(e.advBal)), savedAt: today() };
+      const i = S.hist.findIndex(x => x.period === period && x.key === key);
+      if (i >= 0) S.hist[i] = row; else S.hist.push(row);
+      n++; });
+    return { period, n };
+  }
+  const EV_TYPES = { warning: ['⚠ إنذار', 'Warning'], fine: ['غرامة/جزاء', 'Fine/penalty'],
+    leave: ['إجازة مستخدمة', 'Leave taken'], bonus: ['مكافأة', 'Bonus'], incentive: ['حافز', 'Incentive'],
+    advance: ['سلفة', 'Advance'], salary: ['تعديل راتب', 'Salary change'], other: ['أخرى', 'Other'] };
+  function addEvent(ev) {
+    const e = S.emps[ev.empIdx]; if (!e) return null;
+    const row = { key: empKey(e), name: e.name, date: ev.date || today(), type: EV_TYPES[ev.type] ? ev.type : 'other',
+      amount: r2(num(ev.amount)), days: r2(num(ev.days)), desc: String(ev.desc || '').trim() };
+    if (row.type === 'leave' && row.days > 0) e.leaveTaken = r2(num(e.leaveTaken) + row.days);
+    S.events.push(row); return row;
+  }
+  function deleteEvent(i) { const ev = S.events[i]; if (!ev) return false;
+    if (ev.type === 'leave' && ev.days > 0) { const e = S.emps.find(x => empKey(x) === ev.key);
+      if (e) e.leaveTaken = r2(Math.max(0, num(e.leaveTaken) - ev.days)); }
+    S.events.splice(i, 1); return true; }
+  function eosCalc(e, asOf, reason) {
+    reason = reason || 'working'; asOf = asOf || today();
+    const hireOk = /^\d{4}-\d{2}-\d{2}$/.test(e.hire || '');
+    const days = hireOk ? Math.max(0, Math.round((Date.parse(asOf + 'T00:00:00Z') - Date.parse(e.hire + 'T00:00:00Z')) / 864e5)) : null;
+    /* calendar years: whole anniversaries + remaining days/365 (leap days do not inflate service) */
+    let years = null;
+    if (days !== null) { const h = new Date(e.hire + 'T00:00:00Z'), a = new Date(asOf + 'T00:00:00Z');
+      let whole = a.getUTCFullYear() - h.getUTCFullYear();
+      const anniv = Date.UTC(h.getUTCFullYear() + whole, h.getUTCMonth(), h.getUTCDate());
+      if (anniv > a.getTime()) whole--;
+      const lastAnniv = Date.UTC(h.getUTCFullYear() + whole, h.getUTCMonth(), h.getUTCDate());
+      years = whole + Math.max(0, (a.getTime() - lastAnniv) / 864e5) / 365; }
+    const wage = fixedWage(e);
+    const full = years === null ? null : r2(wage * (0.5 * Math.min(years, 5) + Math.max(years - 5, 0)));
+    let factor = 1, basis = '';
+    if (reason === 'resignation') {
+      factor = years === null ? 0 : years < 2 ? 0 : years <= 5 ? 1 / 3 : years < 10 ? 2 / 3 : 1;
+      basis = T('استقالة — مادة 85: أقل من سنتين لا شيء، 2–5 سنوات الثلث، أكثر من 5 وأقل من 10 الثلثان، 10 فأكثر كاملة',
+        'Resignation — Art. 85: <2y none, 2–5y one-third, >5–<10y two-thirds, 10y+ full');
+    } else if (reason === 'art80') { factor = 0;
+      basis = T('فصل وفق المادة 80 — لا مكافأة (بشروطها وإثباتها)', 'Art. 80 dismissal — no EOS (subject to its conditions)');
+    } else if (reason === 'working') basis = T('لسه على رأس العمل — ده المستحق المتراكم تقديريًا لو انتهت الخدمة اليوم بدون سبب مُسقط، مادة 84',
+        'Still employed — accrued estimate if service ended today, Art. 84');
+    else basis = T('انتهاء عقد/إنهاء من صاحب العمل/اتفاق/قوة قاهرة — مكافأة كاملة مادة 84 (و87 للقوة القاهرة وحالات العاملة)',
+        'Contract end/employer termination/mutual/force majeure — full EOS Art. 84 (87 where applicable)');
+    return { hireOk, serviceDays: days, serviceYears: years === null ? null : r2(years), wage, full,
+      factor: r2(factor * 1000) / 1000, amount: full === null ? null : r2(full * factor), reason, basis, asOf };
+  }
+  function empStatement(e, asOf, reason) {
+    if (!e) return null;
+    const key = empKey(e), c = calcEmp(e), lv = leaveInfo(e, asOf), eos = eosCalc(e, asOf, reason);
+    const hist = S.hist.filter(x => x.key === key).sort((a, b) => String(a.period).localeCompare(String(b.period)));
+    const sum = k => r2(hist.reduce((a, x) => a + num(x[k]), 0));
+    const events = S.events.map((x, i) => Object.assign({ i }, x)).filter(x => x.key === key)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const evSum = t => r2(events.filter(x => x.type === t).reduce((a, x) => a + num(x.amount), 0));
+    const complaints = (S.complaints || []).filter(x => x.name === e.name);
+    const advGranted = r2((S.advTx || []).filter(x => x.name === e.name).reduce((a, x) => a + num(x.amount), 0) + evSum('advance'));
+    const leavePayout = lv.balance > 0 ? r2(eos.wage / 30 * lv.balance) : 0;
+    const advBal = Math.max(0, num(e.advBal));
+    const settlement = eos.amount === null ? null : r2(eos.amount + leavePayout - advBal);
+    const yrs = eos.serviceDays === null ? null : Math.floor(eos.serviceDays / 365.25);
+    const mos = eos.serviceDays === null ? null : Math.floor((eos.serviceDays - yrs * 365.25) / 30.44);
+    const dys = eos.serviceDays === null ? null : Math.round(eos.serviceDays - yrs * 365.25 - mos * 30.44);
+    return { e, key, calc: c, leave: lv, eos, hist, events, complaints, asOf: asOf || today(), reason: reason || 'working',
+      serviceText: eos.serviceDays === null ? T('تاريخ التعيين غير مسجل', 'Hire date not recorded')
+        : yrs + T(' سنة و', 'y ') + mos + T(' شهر و', 'm ') + dys + T(' يوم (', 'd (') + eos.serviceDays + T(' يوم)', ' days)'),
+      totals: { months: hist.length, gross: sum('gross'), net: sum('net'), bonus: r2(sum('bonus') + evSum('bonus')),
+        incentive: r2(sum('incentive') + evSum('incentive')), overtime: sum('overtime'), ded: sum('ded'),
+        gosiEmp: sum('gosiEmp'), advDed: sum('advDed'), fines: evSum('fine'),
+        warnings: events.filter(x => x.type === 'warning').length, advGranted, advBal },
+      leavePayout, settlement };
+  }
+  function statementRows(st) {
+    if (!st) return [];
+    const e = st.e, t = st.totals;
+    const rows = [[T('بيان موظف كامل', 'Employee statement'), e.name], [T('الكود', 'Code'), e.code || ''],
+      [T('الهوية/الإقامة', 'ID/Iqama'), e.idno || ''], [T('المهنة/المسمى', 'Profession/title'), e.profession || e.job || ''],
+      [T('الجنسية', 'Nationality'), e.natCountry || ''], [T('القسم', 'Department'), e.dept || ''],
+      [T('تاريخ التعيين (بداية الشغل)', 'Hire date'), e.hire || ''], [T('مدة الخدمة حتى', 'Service to'), st.asOf],
+      [T('مدة الخدمة', 'Service length'), st.serviceText], [T('نوع/بداية/انتهاء العقد', 'Contract'), [e.contractType, e.contractStart, e.contractExp].filter(Boolean).join(' / ')],
+      [T('مسجل في مدد', 'In Mudad'), isMudad(e) ? T('نعم', 'Yes') : T('لا', 'No')],
+      [T('عقد قوى', 'Qiwa'), [e.qiwaNo, e.qiwaStatus].filter(Boolean).join(' / ')],
+      [T('انتهاء الإقامة', 'Iqama expiry'), e.iqamaExp || ''],
+      [T('الأجر الثابت الحالي (أساسي+سكن+بدلات)', 'Current fixed wage'), st.eos.wage], [T('العملة', 'Currency'), st.calc.cur],
+      [], [T('الشهر', 'Month'), T('الإجمالي', 'Gross'), T('مكافآت', 'Bonuses'), T('حوافز', 'Incentives'),
+        T('عمل إضافي', 'Overtime'), T('تأمينات الموظف', 'GOSI emp.'), T('خصومات', 'Deductions'),
+        T('قسط سلفة', 'Advance inst.'), T('الصافي', 'Net'), T('طريقة الدفع', 'Method'), T('تاريخ الصرف', 'Paid date')]];
+    st.hist.forEach(x => rows.push([x.period, x.gross, x.bonus, x.incentive, x.overtime, x.gosiEmp, x.ded, x.advDed, x.net,
+      x.payMethod === 'cash' ? T('كاش', 'Cash') : T('بنك', 'Bank'), x.paidDate || '']));
+    rows.push([T('إجمالي الشهور المحفوظة (' + t.months + ')', 'Saved months total (' + t.months + ')'), t.gross, t.bonus, t.incentive,
+      t.overtime, t.gosiEmp, t.ded, t.advDed, t.net, '', ''], [],
+      [T('سلف مُنحت (مسجلة)', 'Advances granted (recorded)'), t.advGranted],
+      [T('أقساط سلف خُصمت في الشهور المحفوظة', 'Advance installments deducted'), t.advDed],
+      [T('رصيد السلفة القائم', 'Advance balance'), t.advBal],
+      [T('غرامات/جزاءات مسجلة', 'Fines recorded'), t.fines], [T('عدد الإنذارات', 'Warnings'), t.warnings],
+      [T('شكاوى (مفتوحة/الكل)', 'Complaints open/total'), st.complaints.filter(x => x.status !== 'closed').length + '/' + st.complaints.length],
+      [], [T('الإجازة: استحقاق سنوي (يوم)', 'Leave entitlement/yr'), st.leave.entitlement],
+      [T('إجازة مستحقة متراكمة منذ التعيين', 'Leave accrued since hire'), st.leave.accrued == null ? '' : st.leave.accrued],
+      [T('رصيد افتتاحي', 'Opening'), st.leave.opening], [T('مستخدمة', 'Taken'), st.leave.taken],
+      [T('رصيد الإجازة الحالي (يوم)', 'Leave balance (days)'), st.leave.balance],
+      [T('بدل رصيد الإجازة عند انتهاء الخدمة (الأجر/30×الرصيد) — مادة 111', 'Leave payout Art. 111'), st.leavePayout],
+      [], [T('مكافأة نهاية الخدمة الكاملة — مادة 84 (نصف شهر×أول 5 سنوات + شهر×ما بعدها، على الأجر الأخير)', 'Full EOS Art. 84'), st.eos.full == null ? '' : st.eos.full],
+      [T('أساس الاستحقاق', 'Basis'), st.eos.basis], [T('نسبة الاستحقاق', 'Factor'), st.eos.factor],
+      [T('مكافأة نهاية الخدمة المستحقة', 'EOS payable'), st.eos.amount == null ? '' : st.eos.amount],
+      [T('يضاف: بدل إجازة', 'Plus leave payout'), st.leavePayout],
+      [T('يخصم: رصيد سلفة', 'Less advance balance'), t.advBal],
+      [T('صافي التسوية التقديرية', 'Estimated net settlement'), st.settlement == null ? '' : st.settlement],
+      [], [T('التاريخ', 'Date'), T('الحدث', 'Event'), T('المبلغ', 'Amount'), T('أيام', 'Days'), T('البيان', 'Description')]);
+    st.events.forEach(x => rows.push([x.date, T(EV_TYPES[x.type][0], EV_TYPES[x.type][1]), x.amount || '', x.days || '', x.desc]));
+    st.complaints.forEach(x => rows.push([x.date, T('شكوى: ', 'Complaint: ') + x.type, '', '', (x.desc || '') + (x.action ? ' — ' + x.action : '')]));
+    return rows;
+  }
   const journalRows = () => [[T('القيد', 'Entry'), T('الشهر', 'Month'), T('الحساب', 'Account'), T('مدين', 'Debit'), T('دائن', 'Credit'), T('العملة', 'Currency'), T('البيان', 'Note')]]
     .concat(journal().rows.map(x => [x.entry, x.period, x.acct, x.dr || '', x.cr || '', x.cur, x.note]));
 
@@ -423,6 +551,95 @@
       '<div class="sig"><span>' + T('توقيع الموظف: __________', 'Employee: __________') + '</span><span>' + T('المحاسب: __________', 'Accountant: __________') + '</span></div></div>';
   }
 
+
+  function statementHTML(st) {
+    const e = st.e, t = st.totals;
+    const row = (a, v) => '<tr><td>' + a + '</td><td>' + v + '</td></tr>';
+    return '<div class="box"><h2>' + T('بيان موظف كامل — من أول يوم شغل', 'Full employee statement') + '</h2><table>' +
+      row(T('الاسم', 'Name'), '<b>' + esc(e.name) + '</b>') + row(T('الهوية/الإقامة', 'ID/Iqama'), esc(e.idno || '')) +
+      row(T('المهنة/المسمى · القسم', 'Profession · Dept'), esc((e.profession || e.job || '') + ' · ' + (e.dept || ''))) +
+      row(T('الجنسية', 'Nationality'), esc(e.natCountry || '')) +
+      row(T('تاريخ التعيين', 'Hire date'), esc(e.hire || '—')) + row(T('مدة الخدمة حتى ' + st.asOf, 'Service to ' + st.asOf), esc(st.serviceText)) +
+      row(T('العقد', 'Contract'), esc([e.contractType, e.contractStart, e.contractExp].filter(Boolean).join(' / ') || '—')) +
+      row(T('مدد / قوى', 'Mudad / Qiwa'), (isMudad(e) ? T('مسجل في مدد', 'In Mudad') : T('غير مسجل في مدد ⚠', 'Not in Mudad ⚠')) + ' · ' + esc(e.qiwaStatus || e.qiwaNo || T('غير موثق', 'not documented'))) +
+      row(T('الأجر الثابت الحالي', 'Current fixed wage'), fmt(st.eos.wage) + ' ' + esc(st.calc.cur)) + '</table>' +
+      '<h3>' + T('المرتبات الشهرية المحفوظة (' + t.months + ' شهر)', 'Saved monthly salaries (' + t.months + ')') + '</h3>' +
+      (st.hist.length ? '<table><tr><th>' + T('الشهر', 'Month') + '</th><th>' + T('الإجمالي', 'Gross') + '</th><th>' + T('مكافآت/حوافز/إضافي', 'Bonus/inc./OT') + '</th><th>' + T('خصومات+تأمينات+سلفة', 'Ded.+GOSI+adv.') + '</th><th>' + T('الصافي', 'Net') + '</th><th>' + T('الدفع', 'Paid') + '</th></tr>' +
+        st.hist.map(x => '<tr><td>' + esc(x.period) + '</td><td>' + fmt(x.gross) + '</td><td>' + fmt(num(x.bonus) + num(x.incentive) + num(x.overtime)) + '</td><td>' + fmt(num(x.ded) + num(x.gosiEmp) + num(x.advDed)) + '</td><td><b>' + fmt(x.net) + '</b></td><td>' + (x.payMethod === 'cash' ? T('كاش ', 'Cash ') : T('بنك ', 'Bank ')) + esc(x.paidDate || '') + '</td></tr>').join('') +
+        '<tr class="tot"><td>' + T('الإجمالي', 'Total') + '</td><td>' + fmt(t.gross) + '</td><td>' + fmt(t.bonus + t.incentive + t.overtime) + '</td><td>' + fmt(t.ded + t.gosiEmp + t.advDed) + '</td><td>' + fmt(t.net) + '</td><td></td></tr></table>'
+        : '<p>' + T('مفيش شهور محفوظة لسه — احفظ مسير كل شهر من زر «حفظ مسير الشهر في سجل الموظفين» وهيظهر هنا شهر بشهر.', 'No saved months yet — snapshot each payroll month and it will appear here.') + '</p>') +
+      '<h3>' + T('المستحقات والالتزامات', 'Entitlements & obligations') + '</h3><table>' +
+      row(T('مكافآت أخذها (شهور محفوظة + أحداث)', 'Bonuses received'), fmt(t.bonus)) +
+      row(T('حوافز أخذها', 'Incentives received'), fmt(t.incentive)) +
+      row(T('سلف مُنحت مسجلة / أقساط خُصمت / الرصيد القائم', 'Advances granted / deducted / balance'),
+        fmt(t.advGranted) + ' / ' + fmt(t.advDed) + ' / <b>' + fmt(t.advBal) + '</b>') +
+      row(T('غرامات/جزاءات مسجلة · إنذارات · شكاوى', 'Fines · warnings · complaints'),
+        fmt(t.fines) + ' · ' + t.warnings + ' · ' + st.complaints.length) +
+      row(T('الإجازة: مستحقة متراكمة + افتتاحي − مستخدمة = الرصيد (يوم)', 'Leave accrued + opening − taken = balance (days)'),
+        fmt(st.leave.accrued || 0) + ' + ' + fmt(st.leave.opening) + ' − ' + fmt(st.leave.taken) + ' = <b>' + fmt(st.leave.balance) + '</b>') +
+      row(T('بدل رصيد الإجازة عند انتهاء الخدمة — مادة 111 (الأجر/30 × الرصيد)', 'Leave payout — Art. 111'),
+        fmt(st.leavePayout) + ' ' + esc(st.calc.cur)) +
+      row(T('مكافأة نهاية الخدمة الكاملة — مادة 84', 'Full EOS — Art. 84'), (st.eos.full == null ? '—' : fmt(st.eos.full))) +
+      row(T('أساس/نسبة الاستحقاق', 'Basis/factor'), esc(st.eos.basis) + ' (' + fmt(st.eos.factor * 100) + '%)') +
+      '<tr class="tot"><td>' + T('مكافأة نهاية الخدمة المستحقة', 'EOS payable') + '</td><td>' + (st.eos.amount == null ? '—' : fmt(st.eos.amount)) + '</td></tr>' +
+      '<tr class="tot"><td>' + T('صافي التسوية التقديرية (مكافأة + بدل إجازة − رصيد سلفة)', 'Estimated settlement (EOS + leave − advance)') + '</td><td>' +
+        (st.settlement == null ? '—' : fmt(st.settlement) + ' ' + esc(st.calc.cur)) + '</td></tr></table>' +
+      (st.events.length || st.complaints.length ? '<h3>' + T('سجل الأحداث (إنذارات/غرامات/إجازات/مكافآت/شكاوى)', 'Event log') + '</h3><table><tr><th>' + T('التاريخ', 'Date') + '</th><th>' + T('الحدث', 'Event') + '</th><th>' + T('المبلغ/الأيام', 'Amount/days') + '</th><th>' + T('البيان', 'Description') + '</th></tr>' +
+        st.events.map(x => '<tr><td>' + esc(x.date) + '</td><td>' + T(EV_TYPES[x.type][0], EV_TYPES[x.type][1]) + '</td><td>' + (x.amount ? fmt(x.amount) : x.days ? fmt(x.days) + T(' يوم', ' d') : '') + '</td><td>' + esc(x.desc) + '</td></tr>').join('') +
+        st.complaints.map(x => '<tr><td>' + esc(x.date) + '</td><td>' + T('شكوى: ', 'Complaint: ') + esc(x.type) + '</td><td></td><td>' + esc(x.desc) + '</td></tr>').join('') + '</table>' : '') +
+      '<p><small>' + T('حساب تقديري وفق نظام العمل السعودي مواد 84/85/87/109/111 على الأجر الثابت الأخير (أساسي+سكن+بدلات ثابتة)؛ راجع العقد وأي اتفاق على استبعاد عمولات (مادة 86) وسبب الانتهاء الفعلي قبل المخالصة النهائية.',
+        'Estimate per Saudi Labor Law Arts. 84/85/87/109/111 on last fixed wage; check contract, any Art. 86 commission exclusion, and actual termination reason before final settlement.') + '</small></p>' +
+      '<div class="sig"><span>' + T('الموظف: __________', 'Employee: __________') + '</span><span>' + T('الموارد البشرية: __________', 'HR: __________') + '</span><span>' + T('المحاسب: __________', 'Accountant: __________') + '</span></div></div>';
+  }
+  function leaveFormHTML(st, f) {
+    const e = st.e, days = num(f.days);
+    const row = (a, v) => '<tr><td>' + a + '</td><td>' + v + '</td></tr>';
+    return '<div class="box"><h2>' + T('نموذج طلب إجازة', 'Leave request form') + '</h2><table>' +
+      row(T('اسم الموظف', 'Employee'), '<b>' + esc(e.name) + '</b>') + row(T('الهوية/الإقامة', 'ID/Iqama'), esc(e.idno || '')) +
+      row(T('المسمى/المهنة · القسم', 'Title · Dept'), esc((e.profession || e.job || '') + ' · ' + (e.dept || ''))) +
+      row(T('تاريخ التعيين · مدة الخدمة', 'Hire date · service'), esc(e.hire || '—') + ' · ' + esc(st.serviceText)) +
+      row(T('نوع الإجازة', 'Leave type'), esc(f.type || T('سنوية', 'Annual'))) +
+      row(T('من تاريخ', 'From'), esc(f.from || '')) + row(T('إلى تاريخ', 'To'), esc(f.to || '')) +
+      row(T('عدد الأيام المطلوبة', 'Days requested'), fmt(days)) +
+      row(T('رصيد الإجازة قبل الطلب (يوم)', 'Balance before (days)'), fmt(st.leave.balance)) +
+      row(T('الرصيد بعد الإجازة (يوم)', 'Balance after (days)'), fmt(r2(st.leave.balance - days))) +
+      row(T('قيمة أيام الإجازة (الأجر/30 × الأيام)', 'Leave pay value'), fmt(r2(st.eos.wage / 30 * days)) + ' ' + esc(st.calc.cur)) +
+      row(T('البديل أثناء الإجازة', 'Cover during leave'), esc(f.cover || '')) +
+      row(T('الجوال أثناء الإجازة', 'Mobile during leave'), esc(f.phone || e.phone || '')) +
+      row(T('ملاحظات', 'Notes'), esc(f.notes || '')) + '</table>' +
+      '<p><small>' + T('الإجازة السنوية لا تقل عن 21 يومًا وتزيد إلى 30 بعد 5 سنوات متصلة (مادة 109)، ولا يُستبدل بها بدل نقدي أثناء الخدمة؛ بدل الرصيد يُصرف عند انتهاء الخدمة (مادة 111).',
+        'Annual leave ≥21 days, 30 after 5 consecutive years (Art. 109); no cash substitute during service; balance paid on leaving (Art. 111).') + '</small></p>' +
+      '<div class="sig"><span>' + T('توقيع الموظف: __________', 'Employee: __________') + '</span><span>' + T('المدير المباشر: __________', 'Manager: __________') + '</span><span>' + T('الموارد البشرية: __________', 'HR: __________') + '</span></div>' +
+      '<p>☐ ' + T('معتمد', 'Approved') + ' &nbsp; ☐ ' + T('مرفوض — السبب: __________________', 'Rejected — reason: __________') + '</p></div>';
+  }
+  function resignationHTML(st, f) {
+    const e = st.e, t = st.totals;
+    const row = (a, v) => '<tr><td>' + a + '</td><td>' + v + '</td></tr>';
+    return '<div class="box"><h2>' + T('نموذج استقالة وتسوية مستحقات', 'Resignation & entitlements form') + '</h2>' +
+      '<p>' + T('أتقدم أنا / ', 'I, ') + '<b>' + esc(e.name) + '</b> ' + T('باستقالتي من العمل، وأطلب تسوية مستحقاتي وفق نظام العمل السعودي.', 'resign and request settlement of my entitlements under Saudi Labor Law.') + '</p><table>' +
+      row(T('الهوية/الإقامة', 'ID/Iqama'), esc(e.idno || '')) +
+      row(T('المسمى/المهنة · القسم', 'Title · Dept'), esc((e.profession || e.job || '') + ' · ' + (e.dept || ''))) +
+      row(T('تاريخ التعيين', 'Hire date'), esc(e.hire || '—')) +
+      row(T('تاريخ تقديم الاستقالة', 'Resignation date'), esc(f.resignDate || '')) +
+      row(T('آخر يوم عمل', 'Last working day'), esc(f.lastDay || '')) +
+      row(T('مدة الخدمة حتى آخر يوم', 'Service to last day'), esc(st.serviceText)) +
+      row(T('سبب الاستقالة', 'Reason'), esc(f.reason || '')) +
+      row(T('تسليم العهدة/الأعمال إلى', 'Handover to'), esc(f.handover || '')) + '</table>' +
+      '<h3>' + T('المستحقات التقديرية', 'Estimated entitlements') + '</h3><table>' +
+      row(T('الأجر الثابت الأخير', 'Last fixed wage'), fmt(st.eos.wage) + ' ' + esc(st.calc.cur)) +
+      row(T('مكافأة نهاية الخدمة الكاملة — مادة 84', 'Full EOS — Art. 84'), st.eos.full == null ? '—' : fmt(st.eos.full)) +
+      row(T('نسبة الاستقالة — مادة 85', 'Resignation factor — Art. 85'), fmt(st.eos.factor * 100) + '% — ' + esc(st.eos.basis)) +
+      row(T('مكافأة نهاية الخدمة المستحقة', 'EOS payable'), st.eos.amount == null ? '—' : fmt(st.eos.amount)) +
+      row(T('بدل رصيد إجازة (' + fmt(st.leave.balance) + ' يوم) — مادة 111', 'Leave payout (' + fmt(st.leave.balance) + ' days) — Art. 111'), fmt(st.leavePayout)) +
+      row(T('يخصم: رصيد سلفة قائم', 'Less: advance balance'), '− ' + fmt(t.advBal)) +
+      '<tr class="tot"><td>' + T('صافي التسوية التقديرية', 'Estimated net settlement') + '</td><td>' +
+        (st.settlement == null ? '—' : fmt(st.settlement) + ' ' + esc(st.calc.cur)) + '</td></tr></table>' +
+      '<p><small>' + T('تقديري قبل مراجعة آخر راتب وأي خصومات/عهدة/غرامات نهائية؛ الاستقالة أقل من سنتين لا مكافأة لها، و2–5 سنوات الثلث، وأكثر من 5 وأقل من 10 الثلثان، و10 فأكثر كاملة (مادة 85)، مع مراعاة مادة 87. راتب آخر شهر يُسوّى من مسير الشهر.',
+        'Estimate before final salary/deductions/custody review; Art. 85 tiers apply, subject to Art. 87. Last month salary settles via payroll.') + '</small></p>' +
+      '<div class="sig"><span>' + T('توقيع الموظف: __________', 'Employee: __________') + '</span><span>' + T('المدير المباشر: __________', 'Manager: __________') + '</span><span>' + T('الموارد البشرية: __________', 'HR: __________') + '</span><span>' + T('المحاسب: __________', 'Accountant: __________') + '</span></div>' +
+      '<p>☐ ' + T('قُبلت الاستقالة', 'Resignation accepted') + ' &nbsp; ' + T('تاريخ القبول: __________', 'Acceptance date: __________') + '</p></div>';
+  }
+
   /* ---------- view ---------- */
   const inp = (id, label, val, type, extra) => '<label>' + label + '<input id="' + id + '" type="' + (type || 'text') + '" value="' + esc(val == null ? '' : val) + '" ' + (extra || '') + ' style="width:100%"></label>';
   const grid = inner => '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px">' + inner + '</div>';
@@ -513,6 +730,106 @@
         '<div class="hint">' + T('التأمينات محسوبة بنفس نسب/سقف صفحة «الرواتب وGOSI وWPS» (عدّلها هناك). قسط السلفة لا يتجاوز رصيدها أبدًا. الصافي السالب ⚠ لا يُرفع لمدد.', 'GOSI uses the rates/cap from the Payroll/GOSI/WPS page. Advance installment never exceeds its balance. Negative net ⚠ must not go to Mudad.') + '</div>' +
         '<p><button class="btn" id="hr-apply-adv">' + T('✔ تطبيق خصم أقساط سلف شهر ' + S.period + ' من الأرصدة', '✔ Apply ' + S.period + ' advance installments to balances') + '</button>' +
         (S.applied[S.period] ? ' <b style="color:#15803d">' + T('مطبق بالفعل لهذا الشهر — لن يتكرر.', 'Already applied for this month — will not repeat.') + '</b>' : '') + '</p>');
+    }
+
+
+    /* employee full statement + events + leave/resignation forms */
+    if (S.emps.length) {
+      const si = Math.min(Math.max(0, +S.stmtEmp || 0), S.emps.length - 1);
+      const st = empStatement(S.emps[si], S.stmtDate || today(), S.stmtReason || 'working');
+      const t = st.totals, f = S.form || {};
+      const savedPeriods = [...new Set(S.hist.map(x => x.period))].sort();
+      const kv = (a, v) => '<tr><td>' + a + '</td><td><b>' + v + '</b></td></tr>';
+      h += card(T('📋 بيان موظف كامل — من أول يوم شغل + نماذج إجازة واستقالة', '📋 Full employee statement + leave/resignation forms'),
+        '<div class="hint">' + T('عشان البيان يبقى شهر بشهر من أول ما اشتغل: بعد ما تظبط مسير كل شهر دوس «حفظ مسير الشهر في سجل الموظفين» (بيتحفظ لكل موظف، وإعادة الحفظ لنفس الشهر تحدّثه مش تكرره؛ وتطبيق أقساط السلف بيحفظ الشهر تلقائيًا). الشهور اللي فاتت قبل استخدام الزر مش هتتخترع — سجّل أحداثها (إنذار/غرامة/إجازة/مكافأة) من نموذج الأحداث تحت. مكافأة نهاية الخدمة مادة 84، الاستقالة مادة 85، الإجازة 21 يوم وتزيد 30 بعد 5 سنين مادة 109 وبدل رصيدها عند الترك مادة 111.',
+          'Snapshot each payroll month into employee history (re-saving a month updates it; applying advance installments snapshots automatically). Past months are not invented — log their events below. EOS Art. 84, resignation Art. 85, leave Arts. 109/111.') + '</div>' +
+        '<p><button class="btn" id="hr-snapshot">' + T('💾 حفظ مسير شهر ' + S.period + ' في سجل الموظفين', '💾 Save ' + S.period + ' payroll to employee history') + '</button> ' +
+        '<b>' + T('شهور محفوظة: ', 'Saved months: ') + (savedPeriods.length ? esc(savedPeriods.join('، ')) : T('لا شيء لسه', 'none yet')) + '</b></p>' +
+        grid('<label>' + T('الموظف', 'Employee') + '<select id="hr-stmt-emp" style="width:100%">' +
+          S.emps.map((e, i) => '<option value="' + i + '"' + (i === si ? ' selected' : '') + '>' + esc(e.name) + '</option>').join('') + '</select></label>' +
+          '<label>' + T('حالة/سبب انتهاء الخدمة لحساب المكافأة', 'EOS scenario') + '<select id="hr-stmt-reason" style="width:100%">' +
+          [['working', T('لسه على رأس العمل (متراكم تقديري)', 'Still employed (accrued estimate)')],
+           ['employer', T('انتهاء عقد / إنهاء من صاحب العمل / اتفاق', 'Contract end / employer termination / mutual')],
+           ['resignation', T('استقالة (مادة 85)', 'Resignation (Art. 85)')],
+           ['art80', T('فصل مادة 80 (لا مكافأة)', 'Art. 80 dismissal (no EOS)')]]
+            .map(o => '<option value="' + o[0] + '"' + (S.stmtReason === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label>' +
+          inp('hr-stmt-date', T('احسب حتى تاريخ', 'Calculate as of'), S.stmtDate || today(), 'date')) +
+        '<div style="overflow:auto;margin-top:8px"><table class="t">' +
+        kv(T('بدأ الشغل (التعيين)', 'Hire date'), esc(st.e.hire || T('غير مسجل ⚠ — اكتبه في ملف الموظف', 'not recorded ⚠'))) +
+        kv(T('مدة الخدمة', 'Service'), esc(st.serviceText)) +
+        kv(T('المهنة/المسمى · القسم · الجنسية', 'Profession · dept · nationality'),
+          esc((st.e.profession || st.e.job || '') + ' · ' + (st.e.dept || '') + ' · ' + (st.e.natCountry || ''))) +
+        kv(T('مدد / عقد قوى / انتهاء الإقامة', 'Mudad / Qiwa / iqama'),
+          (isMudad(st.e) ? T('مسجل مدد', 'In Mudad') : T('غير مسجل مدد ⚠', 'Not in Mudad ⚠')) + ' · ' +
+          esc(st.e.qiwaStatus || st.e.qiwaNo || T('قوى غير موثق ⚠', 'Qiwa not documented ⚠')) + ' · ' + esc(st.e.iqamaExp || '—')) +
+        kv(T('مرتبات محفوظة: ' + t.months + ' شهر — إجمالي / صافي قبضه', 'Saved salaries: gross / net received'),
+          fmt(t.gross) + ' / ' + fmt(t.net) + ' ' + esc(st.calc.cur)) +
+        kv(T('مكافآت أخذها / حوافز / عمل إضافي', 'Bonuses / incentives / overtime'),
+          fmt(t.bonus) + ' / ' + fmt(t.incentive) + ' / ' + fmt(t.overtime)) +
+        kv(T('خصومات + تأمينات موظف في الشهور المحفوظة', 'Deductions + employee GOSI (saved months)'),
+          fmt(t.ded) + ' + ' + fmt(t.gosiEmp)) +
+        kv(T('سلف: مُنحت مسجلة / أقساط خُصمت / الرصيد القائم عليه', 'Advances granted / deducted / balance owed'),
+          fmt(t.advGranted) + ' / ' + fmt(t.advDed) + ' / ' + fmt(t.advBal)) +
+        kv(T('غرامات/جزاءات مسجلة · إنذارات · شكاوى', 'Fines · warnings · complaints'),
+          fmt(t.fines) + ' · ' + t.warnings + ' · ' + st.complaints.length +
+          (st.complaints.length ? ' (' + T('مفتوحة ', 'open ') + st.complaints.filter(x => x.status !== 'closed').length + ')' : '')) +
+        kv(T('الإجازة: استحقاق سنوي / متراكمة / مستخدمة / الرصيد (يوم)', 'Leave: entitlement / accrued / taken / balance (days)'),
+          fmt(st.leave.entitlement) + ' / ' + fmt(st.leave.accrued || 0) + ' / ' + fmt(st.leave.taken) + ' / ' + fmt(st.leave.balance)) +
+        kv(T('بدل رصيد الإجازة لو انتهت الخدمة — مادة 111', 'Leave payout on leaving — Art. 111'), fmt(st.leavePayout) + ' ' + esc(st.calc.cur)) +
+        kv(T('مكافأة نهاية الخدمة الكاملة — مادة 84 (على أجر ' + fmt(st.eos.wage) + ')', 'Full EOS — Art. 84'),
+          st.eos.full == null ? '—' : fmt(st.eos.full)) +
+        kv(T('المستحق فعلًا حسب الحالة (' + fmt(st.eos.factor * 100) + '%)', 'EOS payable in this scenario'),
+          st.eos.amount == null ? '—' : fmt(st.eos.amount) + ' ' + esc(st.calc.cur)) +
+        '<tr><th>' + T('صافي التسوية التقديرية (مكافأة + بدل إجازة − رصيد سلفة)', 'Estimated settlement (EOS + leave − advance)') +
+        '</th><th>' + (st.settlement == null ? '—' : fmt(st.settlement) + ' ' + esc(st.calc.cur)) + '</th></tr></table></div>' +
+        '<div class="hint">' + esc(st.eos.basis) + '</div>' +
+        (st.hist.length ? '<div style="overflow:auto"><table class="t"><tr><th>' + T('الشهر', 'Month') + '</th><th>' + T('الإجمالي', 'Gross') +
+          '</th><th>' + T('مكافآت', 'Bonuses') + '</th><th>' + T('حوافز', 'Incentives') + '</th><th>' + T('إضافي', 'OT') +
+          '</th><th>' + T('تأمينات', 'GOSI') + '</th><th>' + T('خصومات', 'Ded.') + '</th><th>' + T('قسط سلفة', 'Adv.') +
+          '</th><th>' + T('الصافي قبضه', 'Net received') + '</th><th>' + T('بنك/كاش وتاريخ الصرف', 'Method & paid date') + '</th></tr>' +
+          st.hist.map(x => '<tr><td>' + esc(x.period) + '</td><td>' + fmt(x.gross) + '</td><td>' + fmt(x.bonus) + '</td><td>' + fmt(x.incentive) +
+            '</td><td>' + fmt(x.overtime) + '</td><td>' + fmt(x.gosiEmp) + '</td><td>' + fmt(x.ded) + '</td><td>' + fmt(x.advDed) +
+            '</td><td><b>' + fmt(x.net) + '</b></td><td>' + (x.payMethod === 'cash' ? '💵 ' + T('كاش', 'Cash') : '🏦 ' + T('بنك', 'Bank')) +
+            (x.paidDate ? ' · ' + esc(x.paidDate) : '') + '</td></tr>').join('') +
+          '<tr><th>' + T('إجمالي ' + t.months + ' شهر', 'Total ' + t.months + ' months') + '</th><th>' + fmt(t.gross) + '</th><th>' + fmt(t.bonus) +
+          '</th><th>' + fmt(t.incentive) + '</th><th>' + fmt(t.overtime) + '</th><th>' + fmt(t.gosiEmp) + '</th><th>' + fmt(t.ded) +
+          '</th><th>' + fmt(t.advDed) + '</th><th>' + fmt(t.net) + '</th><th></th></tr></table></div>'
+          : '<p>⚠ ' + T('مفيش مرتبات شهرية محفوظة للموظف ده لسه؛ دوس زر حفظ مسير الشهر فوق كل شهر وهيتبني سجله من أول شهر تحفظه.', 'No saved monthly salaries for this employee yet; snapshot each month to build the record.') + '</p>') +
+        '<p><button class="btn" id="hr-stmt-pdf">' + T('🖨 بيان الموظف الكامل PDF', '🖨 Full statement PDF') + '</button> ' +
+        '<button class="btn" id="hr-stmt-xlsx">' + T('⬇ بيان الموظف Excel', '⬇ Statement Excel') + '</button></p>' +
+        '<h4>' + T('تسجيل حدث في ملف الموظف (إنذار/غرامة/إجازة/مكافأة…)', 'Log an employee event (warning/fine/leave/bonus…)') + '</h4>' +
+        grid('<label>' + T('الموظف', 'Employee') + '<select id="hr-ev-emp" style="width:100%">' +
+          S.emps.map((e, i) => '<option value="' + i + '"' + (i === si ? ' selected' : '') + '>' + esc(e.name) + '</option>').join('') + '</select></label>' +
+          inp('hr-ev-date', T('تاريخ الحدث', 'Event date'), today(), 'date') +
+          '<label>' + T('نوع الحدث', 'Event type') + '<select id="hr-ev-type" style="width:100%">' +
+          Object.keys(EV_TYPES).map(k => '<option value="' + k + '">' + T(EV_TYPES[k][0], EV_TYPES[k][1]) + '</option>').join('') + '</select></label>' +
+          inp('hr-ev-amt', T('المبلغ (غرامة/مكافأة/سلفة)', 'Amount'), '', 'number', 'min="0" step="any"') +
+          inp('hr-ev-days', T('أيام (للإجازة المستخدمة)', 'Days (leave taken)'), '', 'number', 'min="0" step="any"') +
+          inp('hr-ev-desc', T('البيان/السبب', 'Description/reason'), '')) +
+        '<div class="hint">' + T('حدث «إجازة مستخدمة» بالأيام بينقص رصيد الإجازة تلقائيًا، وحذفه بيرجّعها. الغرامة هنا تسجيل في الملف؛ خصمها من الراتب يتعمل في خصومات شهرها.', 'A leave event reduces the balance automatically; deleting restores it. Fines are file records; deduct via that month\'s deductions.') + '</div>' +
+        '<p><button class="btn" id="hr-ev-add">' + T('➕ تسجيل الحدث', '➕ Log event') + '</button></p>' +
+        (st.events.length ? '<div style="overflow:auto"><table class="t"><tr><th>' + T('التاريخ', 'Date') + '</th><th>' + T('الحدث', 'Event') +
+          '</th><th>' + T('المبلغ/الأيام', 'Amount/days') + '</th><th>' + T('البيان', 'Description') + '</th><th></th></tr>' +
+          st.events.slice().reverse().map(x => '<tr><td>' + esc(x.date) + '</td><td>' + T(EV_TYPES[x.type][0], EV_TYPES[x.type][1]) +
+            '</td><td>' + (x.amount ? fmt(x.amount) : x.days ? fmt(x.days) + T(' يوم', ' d') : '') + '</td><td>' + esc(x.desc) +
+            '</td><td><button data-hrevdel="' + x.i + '">' + T('حذف', 'Delete') + '</button></td></tr>').join('') + '</table></div>' : '') +
+        '<h4>' + T('نموذج طلب إجازة PDF (بالرصيد والمستحق)', 'Leave request form PDF (balance & pay)') + '</h4>' + grid(
+          '<label>' + T('نوع الإجازة', 'Leave type') + '<select id="hr-lf-type" style="width:100%">' +
+          [T('سنوية', 'Annual'), T('مرضية', 'Sick'), T('زواج', 'Marriage'), T('وفاة قريب', 'Bereavement'), T('أمومة', 'Maternity'), T('بدون أجر', 'Unpaid'), T('أخرى', 'Other')]
+            .map(x => '<option' + (f.lfType === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></label>' +
+          inp('hr-lf-from', T('من تاريخ', 'From'), f.lfFrom || '', 'date') + inp('hr-lf-to', T('إلى تاريخ', 'To'), f.lfTo || '', 'date') +
+          inp('hr-lf-days', T('عدد الأيام', 'Days'), f.lfDays || '', 'number', 'min="0" step="any"') +
+          inp('hr-lf-cover', T('البديل أثناء الإجازة', 'Cover'), f.lfCover || '') +
+          inp('hr-lf-notes', T('ملاحظات', 'Notes'), f.lfNotes || '')) +
+        '<p>' + T('رصيد الإجازة الحالي: ', 'Current leave balance: ') + '<b>' + fmt(st.leave.balance) + T(' يوم', ' days') + '</b> · ' +
+        '<button class="btn" id="hr-lf-pdf">' + T('🖨 نموذج طلب الإجازة PDF', '🖨 Leave form PDF') + '</button></p>' +
+        '<h4>' + T('نموذج استقالة وتسوية مستحقات PDF', 'Resignation & settlement form PDF') + '</h4>' + grid(
+          inp('hr-rf-date', T('تاريخ تقديم الاستقالة', 'Resignation date'), f.rfDate || today(), 'date') +
+          inp('hr-rf-last', T('آخر يوم عمل', 'Last working day'), f.rfLast || '', 'date') +
+          inp('hr-rf-reason', T('سبب الاستقالة', 'Reason'), f.rfReason || '') +
+          inp('hr-rf-handover', T('تسليم العهدة/الأعمال إلى', 'Handover to'), f.rfHandover || '')) +
+        '<div class="hint">' + T('نموذج الاستقالة بيتحسب تلقائيًا بنسبة مادة 85 على مدة الخدمة حتى آخر يوم عمل (لو كتبته) + بدل رصيد الإجازة − رصيد السلفة.', 'Resignation form auto-calculates Art. 85 factor to the last working day + leave payout − advance balance.') + '</div>' +
+        '<p><button class="btn" id="hr-rf-pdf">' + T('🖨 نموذج الاستقالة والمستحقات PDF', '🖨 Resignation form PDF') + '</button></p>');
     }
 
     /* journal */
@@ -757,9 +1074,10 @@
       if (e) printDoc(T('كشف راتب ', 'Payslip ') + e.name + ' ' + S.period, payslipHTML(e)); });
     on('hr-apply-adv', 'onclick', () => {
       if (S.applied[S.period]) { toast(T('أقساط شهر ' + S.period + ' مطبقة بالفعل؛ مش هنخصم مرتين.', 'Already applied for ' + S.period + '.')); return; }
+      snapshotPeriod(S.period); /* month enters employee histories before balances move */
       let total = 0; S.emps.forEach(e => { const d = calcEmp(e).advDed; e.advBal = r2(Math.max(0, num(e.advBal) - d)); total = r2(total + d); });
       S.applied[S.period] = { at: today(), total };
-      S.msg = T('طُبق خصم أقساط سلف ' + S.period + ' بإجمالي ' + fmt(total) + ' من أرصدة السلف.', 'Applied ' + S.period + ' advance installments totaling ' + fmt(total) + '.');
+      S.msg = T('طُبق خصم أقساط سلف ' + S.period + ' بإجمالي ' + fmt(total) + ' من أرصدة السلف، واتحفظ مسير الشهر في سجل كل موظف.', 'Applied ' + S.period + ' advance installments totaling ' + fmt(total) + '; month saved to employee histories.');
       rerender();
     });
     const nextNo = type => (type === 'receipt' ? 'RV-' : 'PV-') + String(S.vouchers.filter(v => v.type === type).length + 1).padStart(4, '0');
@@ -815,6 +1133,43 @@
     on('hr-tax-kind', 'onchange', e => { S.tax.kind = e.target.value; S.tax.rate = ''; rerender(); });
     on('hr-tax-amt', 'onchange', e => { S.tax.amount = e.target.value; rerender(); });
     on('hr-tax-rate', 'onchange', e => { S.tax.rate = e.target.value; rerender(); });
+
+    on('hr-snapshot', 'onclick', () => { const r = snapshotPeriod(S.period);
+      S.msg = T('اتحفظ مسير شهر ' + r.period + ' في سجل ' + r.n + ' موظف — بيان كل موظف بقى فيه الشهر ده بمرتبه ومكافآته وخصوماته وصافيه وطريقة/تاريخ صرفه.',
+        'Saved ' + r.period + ' payroll into ' + r.n + ' employee histories.'); rerender(); });
+    on('hr-stmt-emp', 'onchange', e => { S.stmtEmp = +e.target.value; rerender(); });
+    on('hr-stmt-reason', 'onchange', e => { S.stmtReason = e.target.value; rerender(); });
+    on('hr-stmt-date', 'onchange', e => { S.stmtDate = e.target.value; rerender(); });
+    const curStmt = (reason, asOf) => { const si = Math.min(Math.max(0, +S.stmtEmp || 0), S.emps.length - 1);
+      return empStatement(S.emps[si], asOf || S.stmtDate || today(), reason || S.stmtReason || 'working'); };
+    on('hr-stmt-pdf', 'onclick', () => { const st = curStmt(); if (st) printDoc(T('بيان موظف ', 'Employee statement ') + st.e.name, statementHTML(st)); });
+    on('hr-stmt-xlsx', 'onclick', () => { const st = curStmt(); if (st) downloadXLSX('بيان-موظف-' + st.e.name + '.xlsx', statementRows(st), 'بيان موظف'); });
+    on('hr-ev-add', 'onclick', () => { const g = id => { const e = $(id); return e ? e.value : ''; };
+      const row = addEvent({ empIdx: +g('hr-ev-emp'), date: g('hr-ev-date'), type: g('hr-ev-type'),
+        amount: g('hr-ev-amt'), days: g('hr-ev-days'), desc: g('hr-ev-desc') });
+      if (!row) { toast(T('اختر موظفًا الأول.', 'Pick an employee first.')); return; }
+      S.stmtEmp = +g('hr-ev-emp');
+      S.msg = T('اتسجل في ملف «' + row.name + '»: ' + EV_TYPES[row.type][0] + (row.amount ? ' ' + fmt(row.amount) : '') +
+        (row.days ? ' ' + fmt(row.days) + ' يوم' : '') + ' بتاريخ ' + row.date + '.', 'Event logged for "' + row.name + '".');
+      rerender(); });
+    document.querySelectorAll('[data-hrevdel]').forEach(b => b.onclick = () => { deleteEvent(+b.dataset.hrevdel); rerender(); });
+    on('hr-lf-pdf', 'onclick', () => { const g = id => { const e = $(id); return e ? e.value : ''; };
+      let days = num(g('hr-lf-days'));
+      if (!days && g('hr-lf-from') && g('hr-lf-to'))
+        days = Math.max(0, Math.round((Date.parse(g('hr-lf-to')) - Date.parse(g('hr-lf-from'))) / 864e5) + 1);
+      S.form = Object.assign({}, S.form, { lfType: g('hr-lf-type'), lfFrom: g('hr-lf-from'), lfTo: g('hr-lf-to'),
+        lfDays: days || '', lfCover: g('hr-lf-cover').trim(), lfNotes: g('hr-lf-notes').trim() });
+      save(); const st = curStmt();
+      if (st) printDoc(T('طلب إجازة ', 'Leave request ') + st.e.name,
+        leaveFormHTML(st, { type: S.form.lfType, from: S.form.lfFrom, to: S.form.lfTo, days, cover: S.form.lfCover, notes: S.form.lfNotes }));
+      rerender(); });
+    on('hr-rf-pdf', 'onclick', () => { const g = id => { const e = $(id); return e ? e.value : ''; };
+      S.form = Object.assign({}, S.form, { rfDate: g('hr-rf-date'), rfLast: g('hr-rf-last'),
+        rfReason: g('hr-rf-reason').trim(), rfHandover: g('hr-rf-handover').trim() });
+      save(); const st = curStmt('resignation', S.form.rfLast || S.form.rfDate || today());
+      if (st) printDoc(T('استقالة ', 'Resignation ') + st.e.name,
+        resignationHTML(st, { resignDate: S.form.rfDate, lastDay: S.form.rfLast, reason: S.form.rfReason, handover: S.form.rfHandover }));
+      rerender(); });
     on('hr-clear', 'onclick', () => { if (window.confirm && !confirm(T('مسح كل بيانات HR من هذا المتصفح؟', 'Clear all HR data from this browser?'))) return;
       S = DEF(); try { localStorage.removeItem(LS); } catch (e) {} rerender(); });
   }
@@ -822,7 +1177,8 @@
   window.__HR = { state: S, calcEmp, totals, journal, importRows, parseCSV, parseIqamaText, expiryState, daysLeft,
     taxCalc, convert, sampleRows, mudadRows, qiwaRows, journalRows, TAX, COLS,
     leaveInfo, ibanValid, paySplit, isMudad, bankTransferRows, cashRows, payrollSampleRows,
-    importPayrollRows, matchBankRows, complaintStats,
+    importPayrollRows, matchBankRows, complaintStats, snapshotPeriod, addEvent, deleteEvent,
+    eosCalc, empStatement, statementRows, statementHTML, leaveFormHTML, resignationHTML, fixedWage, EV_TYPES,
     _set: s => { S = Object.assign(DEF(), s); window.__HR.state = S; } };
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   if (!E.tabs.some(t => t[0] === 'hr')) E.tabs.push(['hr', T('👥 الموظفون وHR', '👥 Employees & HR')]);
