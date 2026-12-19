@@ -206,7 +206,7 @@
   // emit thousands of <tr>): one page visible, search/export/print still see
   // every row. State per table; row search text cached once (the old search
   // read innerText of every row on every keystroke = forced layout each time).
-  const tState = new WeakMap(), PAGE = 400;
+  const tState = new WeakMap(), PAGE = 100;
   function applyView(t, st) {
     const rows = st.rows, q = st.q;
     let matched = 0; const matchIdx = [];
@@ -256,7 +256,7 @@
           const matched = applyView(t, st);
           cnt.textContent = q ? matched + ' / ' + st.rows.length : '';
         };
-        inp.oninput = run;
+        let _dt; inp.oninput = () => { clearTimeout(_dt); _dt = setTimeout(run, 180); };
         const pdfButton = bar.querySelector('[data-table-pdf]'); if(pdfButton) pdfButton.onclick=()=>tablePdf(t);
         const exportButton = bar.querySelector('[data-table-excel]');
         if (exportButton) exportButton.onclick = () => { if (!canExport(t)) return; const head = headerRows(t).flatMap(r=>[...r.cells].map(displayedText)); const pd = pagedData(t); const body = pd ? pd.rows.map(r => r.map(v => typeof v === 'number' ? v : stripTags(String(v == null ? '' : v)))) : visibleRows(t).map(r => [...r.children].map(c => { const s = displayedText(c), x = s.replace(/,/g, ''); return /^-?\d+(\.\d+)?$/.test(x) && !/^-?0\d/.test(x) ? parseFloat(x) : s; })); const ctx = tableContext(t); const nm = (tableHeading(t) || 'تقرير').replace(/[\\/:*?\[\]]/g, ' ').slice(0, 28); const sheets=[[nm || 'تقرير', [head].concat(body), head.map(() => 18)]]; if(ctx.length) { const title=window.I18N?.en?.()?'Export details':'تفاصيل التصدير'; sheets.push([nm===title ? title+' 2' : title,[[tableHeading(t)||nm],...ctx.map(([label,value])=>[label,value])],[54,46]]); } H().download(sheets, nm.trim() + '.xlsx'); };
@@ -381,7 +381,7 @@
 
 /* rh-pw-toggle: show/hide for API-key (password) inputs */
 (function(){const add=()=>document.querySelectorAll('input[type=password]:not([data-rhpw])').forEach(i=>{i.dataset.rhpw='1';const b=document.createElement('button');b.type='button';b.textContent='👁';b.title='إظهار/إخفاء المفتاح';b.style.cssText='margin-inline-start:4px;padding:2px 8px;cursor:pointer';b.onclick=()=>{i.type=i.type==='password'?'text':'password';};i.insertAdjacentElement('afterend',b);});
-let _t=null;const kick=()=>{clearTimeout(_t);_t=setTimeout(add,30);};try{new MutationObserver(kick).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(add,300);})();
+let _t=null;const kick=()=>{clearTimeout(_t);_t=setTimeout(add,30);};try{new MutationObserver(ms=>{if(ms.some(m=>[...m.addedNodes].some(n=>n.nodeType===1&&(n.matches?.('input[type=password]')||n.querySelector?.('input[type=password]')))))kick();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(add,300);})();
 
 /* rh-combobox: ONE unified field for every long dropdown — click or type and the
    matching list appears immediately below the input (no separate search box +
@@ -420,7 +420,7 @@ const enhance=()=>document.querySelectorAll('select:not([data-rhsearch]):not([da
  clr.onclick=()=>{sel.selectedIndex=0;inp.value='';close();sel.dispatchEvent(new Event('change',{bubbles:true}));inp.focus();render();};
  sel.addEventListener('change',()=>{if(document.activeElement!==inp)sync();});
  sync();});
-let _t=null;const kick=()=>{clearTimeout(_t);_t=setTimeout(enhance,30);};try{new MutationObserver(kick).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(enhance,300);})();
+let _t=null;const kick=()=>{clearTimeout(_t);_t=setTimeout(enhance,30);};try{new MutationObserver(ms=>{if(ms.some(m=>[...m.addedNodes].some(n=>n.nodeType===1&&(n.tagName==='SELECT'||n.querySelector?.('select')))))kick();}).observe(document.documentElement,{childList:true,subtree:true});}catch(e){} setTimeout(enhance,300);})();
 
 /* rh-zero-hide: Ahmed — أي حساب في صفر مش يظهر في التقرير.
    Zero-balance/zero-amount account rows hidden by default in ALL report tables;

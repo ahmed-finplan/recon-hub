@@ -23,7 +23,7 @@
     o = o || {}; const lim = o.limit || 200;
     const ctx = { num: new Set(o.num || []), raw: new Set(o.raw || []), rowCls: o.rowCls,
       intCol: headers.map(x => /رقم|عدد|كود|^\s*#|\bno\b|number|count|\bid\b|سطر الملف/i.test(String(x || ''))) };
-    const pageSize = o.noPage ? rows.length : Math.min(lim, 250);
+    const pageSize = o.noPage ? rows.length : Math.min(lim, 100);
     const paged = rows.length > pageSize;
     let id = '';
     if (paged) {
