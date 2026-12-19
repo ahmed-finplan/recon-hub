@@ -48,4 +48,12 @@ t('10 active menu item highlighted every page',()=>{const a=fs.readFileSync(path
  ok(/scrollIntoView\(\{ block: 'center' \}\)/.test(a),'lit item scrolled into view');
  ok(/#tabs button\.on\{[^}]*linear-gradient/.test(c)&&/#tabs \.mgrp\.on/.test(c),'gold active + group css');
  ok(/classList\.contains\('on'\)/.test(m),'menu search keeps active visible')});
+
+// P0 2026-12-19
+t('P0 hierarchy 3 levels no double',()=>{const rows=[{'كود الحساب':'1','اسم الحساب':'أصول','مدين (SAR)':1000,'دائن (SAR)':0},{'كود الحساب':'12','اسم الحساب':'متداولة','الحساب الأب':'1','مدين (SAR)':1000,'دائن (SAR)':0},{'كود الحساب':'1202','اسم الحساب':'بنك','الحساب الأب':'12','مدين (SAR)':1000,'دائن (SAR)':0}];A.buildHierarchy(rows,{});eq(rows.filter(r=>r.posting).reduce((a,r)=>a+r.net,0),1000,'posting sum')});
+t('P0 duplicate chart code once',()=>{const coa={t:{cols:[],rows:[{'كود الحساب':'1202','اسم الحساب':'بنك','نوع الحساب':'','مستوى الحساب':'حساب فرعي'},{'كود الحساب':'1202','اسم الحساب':'بنك','نوع الحساب':'','مستوى الحساب':'حساب فرعي'}]}},tb={t:{cols:[],rows:[{Code:'1202',Name:'بنك','مدين (SAR)':1000,'دائن (SAR)':0}]}};const p=A.pqMerge(coa,tb);eq(p.t.rows.filter(r=>r.posting).reduce((a,r)=>a+r.net,0),1000,'once')});
+t('P0 VAT invalid date + identical lines kept + سداد payment',()=>{const L=[{date:'31/02/2026',code:'215001',acct:'ضريبة مخرجات',dr:0,cr:150,ds:'بيع',no:1},{date:'2026-01-05',code:'215001',acct:'ضريبة مخرجات',dr:150,cr:0,ds:'سداد',no:2},{date:'2026-01-05',code:'1202',acct:'بنك',dr:0,cr:150,ds:'سداد',no:2}];const v=A.vatJournalCalc(L,{});ok(v.cur.outVat===0,'payment not return out='+v.cur.outVat)});
+t('P0 Daftra duplicate quarter rows once',()=>{const r={'من تاريخ':'2026-01-01','إلى تاريخ':'2026-03-31','القسم':'sales','المبلغ':1000,'التعديلات':0,'الضريبة':150};const d=A.taxDeclarationCalc([r,Object.assign({},r)],'2026-01-01','2026-03-31');eq(d.outVat,150,'once')});
+t('P0 zakat min base',()=>{const fin={tot:{equityBook:100},bs:{liabLong:{total:0},assetsFixed:{total:1000}},net:500,partners:0};const z=A.zakatWorksheet(fin,{equityIncludesProfit:false});eq(z.base,500,'min base')});
+
 console.log('\n'+pass+' pass, '+fail+' fail');process.exit(fail?1:0);

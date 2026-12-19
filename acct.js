@@ -146,7 +146,10 @@
     // "parent remainder" by subtracting the admin accounts from 520's own 2,589.80.
     const depth = r => { const v = r['عمق الحساب'] !== undefined && r['عمق الحساب'] !== '' ? r['عمق الحساب'] : (r['JournalAccount.level'] !== undefined ? r['JournalAccount.level'] : r.level); const n = parseInt(v, 10); if (n > 0) return n; const m = /مستوى\s*(\d+)/.exec(String(r['مستوى الحساب'] || '')); return m ? parseInt(m[1], 10) : null; };
     const parOf = x => String(x['الحساب الأب'] || x.parent || x.Parent || '');
-    const isDesc = (r, x) => { const px = parOf(x); if (px) return px === code(r); return code(x).length > code(r).length && code(x).startsWith(code(r)) && !(depth(r) !== null && depth(x) !== null && depth(x) <= depth(r)); };
+    const byCodeH = {}; rows.forEach(r => { if (!byCodeH[code(r)]) byCodeH[code(r)] = r; });
+    const isDesc = (r, x) => { let cur = x, guard = 0; while (cur && guard++ < 50) { const px = parOf(cur) || (cur._groupParent ? code(cur._groupParent) : ''); if (!px) break; if (px === code(r)) return true; cur = byCodeH[px]; if (cur === x) break; }
+      if (parOf(x) || x._groupParent) return false; // explicit parent beats code prefix (siblings 520/5201)
+      return code(x).length > code(r).length && code(x).startsWith(code(r)) && !(depth(r) !== null && depth(x) !== null && depth(x) <= depth(r)); };
     rows.forEach(r => { r.net = r['مدين (SAR)'] - r['دائن (SAR)']; });
     const hasKids = r => rows.some(x => x !== r && isDesc(r, x));
     rows.forEach(r => { r.posting = !hasKids(r) && !r._att && !(r._groupRows && r._groupRows.length); });
@@ -155,9 +158,7 @@
     parents.forEach(r => {
       if (hasOwnBalance && !hasOwnBalance(r)) return; // chart parent with no TB row: aggregate only, no remainder
       // exactly one coverage basis: typed immediate children (each at its own total), else code descendants
-      const covered = (r._groupRows && r._groupRows.length)
-        ? r._groupRows.reduce((a, x) => a + x.net, 0)
-        : rows.concat(added).filter(x => x.posting && x !== r && (isDesc(r, x) || (r._att && code(x) === r._att))).reduce((a, x) => a + x.net, 0);
+      const covered = rows.concat(added).filter(x => x.posting && x !== r && (isDesc(r, x) || (r._att && code(x) === r._att))).reduce((a, x) => a + x.net, 0);
       const rem = Math.round((r.net - covered) * 100) / 100;
       if (Math.abs(rem) > 0.005) added.push(Object.assign({}, r, {
         'اسم الحساب': String(r['اسم الحساب'] || '') + ' (ترحيل مباشر على الحساب الرئيسي — باقي الأب)',
@@ -180,7 +181,7 @@
       if (!isMain && !isLeaf) return;
       while (stack.length && (code(stack[stack.length - 1])[0] !== code(r)[0] || (isMain && code(stack[stack.length - 1]).length >= code(r).length))) stack.pop();
       const parent = stack[stack.length - 1];
-      if (parent && parent !== r) { parent._groupRows = parent._groupRows || []; parent._groupRows.push(r); }
+      if (parent && parent !== r) { parent._groupRows = parent._groupRows || []; parent._groupRows.push(r); r._groupParent = parent; }
       if (isMain) { r._groupRows = r._groupRows || []; stack.push(r); }
     });
     rows.forEach(r => { if (r._groupRows && !r._groupRows.length) delete r._groupRows; });
@@ -205,7 +206,8 @@
     return { parents: h.parents, leaves: h.leaves, remainders: h.remainders, method: 'buildHierarchy:' + source, source };
   }
   function pqMerge(coaP, tbP) {
-    const coa = coaP.t, tb = tbP.t;
+    const tb = tbP.t; const _seenCode = new Set();
+    const coa = { cols: coaP.t.cols, rows: coaP.t.rows.filter(r => { const c = String(r['كود الحساب'] || ''); if (!c || !_seenCode.has(c)) { _seenCode.add(c); return true; } return false; }) }; // duplicate chart code: TB balance counted once
     const p = new Pipe('Merge Chart Of Account & Trial Balance', 'دمج دليل الحسابات مع ميزان المراجعة', coa);
     p.steps.push({ label: '1-2. Chart of Accounts + Trial Balance: code as Text', m: 'Table.TransformColumns(..., {{"Code", each Text.Trim(Text.From(_)), type text}})', rows: coa.rows.length, before: coa.rows.length, cols: coa.cols, preview: [] });
     const g = {}; tb.rows.forEach(r => { const o = g[r.Code] || (g[r.Code] = { Name: r.Name, d: 0, c: 0 }); o.d += r['مدين (SAR)']; o.c += r['دائن (SAR)']; });
@@ -216,7 +218,7 @@
       const x = g[r['كود الحساب']]; const net = x ? x.d - x.c : 0; return Object.assign({}, r, { Name: x ? x.Name : null, Code: x ? r['كود الحساب'] : null, 'مدين (SAR)': net > 0 ? net : 0, 'دائن (SAR)': net < 0 ? -net : 0 });
     })));
     p.step('14. Yes / No', 'if [مدين] = 0 and [دائن] = 0 then "No" else "Yes"', t => T(t.cols.concat(['Yes / No']), t.rows.map(r => Object.assign({}, r, { 'Yes / No': r['مدين (SAR)'] === 0 && r['دائن (SAR)'] === 0 ? 'No' : 'Yes' }))));
-    p.step('15. المستوى الأول (طبيعة الحساب ثم الرقم الأول)', 'طبيعة Odoo (account_type/Type) تحكم قبل الكود: 400xxx تكلفة، 500xxx مبيعات، 604000 حقوق ملكية؛ وبدون طبيعة: 1 أصول، 2 خصوم، 3 حقوق ملكية، 4 إيرادات، 5-9 مصروفات', t => T(t.cols.concat(['المستوى الأول']), t.rows.map(r => { const inf = classifyInfo(r['اسم الحساب'], r['كود الحساب'], r['نوع الحساب']); return Object.assign({}, r, { 'المستوى الأول': inf.src === 'type' ? L1_OF[inf.cat] : (L1[r['كود الحساب'][0]] || null) }); })));
+    p.step('15. المستوى الأول (طبيعة الحساب ثم الرقم الأول)', 'طبيعة Odoo (account_type/Type) تحكم قبل الكود: 400xxx تكلفة، 500xxx مبيعات، 604000 حقوق ملكية؛ وبدون طبيعة: 1 أصول، 2 خصوم، 3 حقوق ملكية، 4 إيرادات، 5-9 مصروفات', t => T(t.cols.concat(['المستوى الأول']), t.rows.map(r => { const inf = classifyInfo(r['اسم الحساب'], r['كود الحساب'], r['نوع الحساب']); return Object.assign({}, r, { 'المستوى الأول': L1_OF[inf.cat] || (L1[r['كود الحساب'][0]] || null) }); })));
     p.step('16. المستوى الثاني (طبيعة الحساب ثم البادئة)', 'طبيعة الحساب من الدليل أولًا (Odoo account_type)، وإلا 11/12 أصول، 21/22 خصوم، 41/42 إيرادات، 51-56 مصروفات', t => T(t.cols.concat(['المستوى الثاني']), t.rows.map(r => Object.assign({}, r, { 'المستوى الثاني': classifyInfo(r['اسم الحساب'], r['كود الحساب'], r['نوع الحساب']).cat }))));
     p.step('17. المستوى الثالث (code prefixes)', 'if Text.StartsWith([كود الحساب],"12041") then "العملاء" else if "2211" then "الموردون" ...', t => T(t.cols.concat(['المستوى الثالث']), t.rows.map(r => {
       const c = r['كود الحساب']; let v = null; if (c === '11') v = 'الأصول الثابتة'; else if (c === '12') v = 'الأصول المتداولة'; else for (const [pre, nm] of L3.slice(2)) if (c.startsWith(pre)) { v = nm; break; } return Object.assign({}, r, { 'المستوى الثالث': v });
@@ -257,7 +259,9 @@
   // Position-weighted amount fingerprint: catches edits/swaps in place.
   function _fp(rows, fa, fb, fc) {
     let h1 = rows.length, h2 = 0;
-    for (let i = 0; i < rows.length; i++) { const r = rows[i] || {}; const v = Math.round((+fa(r) || 0) * 100) + Math.round((+fb(r) || 0) * 100) * 3 + (fc ? Math.round((+fc(r) || 0) * 100) * 7 : 0); h1 = (h1 * 31 + v) | 0; h2 = (h2 + v * (i + 1)) % 9007199254740991; }
+    for (let i = 0; i < rows.length; i++) { const r = rows[i] || {}; const v = Math.round((+fa(r) || 0) * 100) + Math.round((+fb(r) || 0) * 100) * 3 + (fc ? Math.round((+fc(r) || 0) * 100) * 7 : 0); h1 = (h1 * 31 + v) | 0; h2 = (h2 + v * (i + 1)) % 9007199254740991;
+      const s = [r['كود الحساب'], r.code, r['اسم الحساب'], r.acct, r['نوع الحساب'], r.type, r['المستوى الأول'], r['المستوى الثاني'], r.posting, r.reclass, r.date, r.ds, r.es, r.src, r.eid, r.no, r['القسم'], r['من تاريخ'], r['إلى تاريخ']].join('|');
+      for (let j = 0; j < s.length; j++) h1 = (h1 * 33 + s.charCodeAt(j)) | 0; }
     const f = rows[0] || {}, l = rows[rows.length - 1] || {};
     return h1 + ':' + h2 + ':' + (f['كود الحساب'] || f.code || f.date || '') + ':' + (l['كود الحساب'] || l.code || l.date || '');
   }
@@ -286,7 +290,8 @@
     // one classification source: fill/repair level 1+2 from the code (6xx-9xx = expenses) unless a
     // documented reclassification (reclass) says otherwise; unknown prefixes get the explicit other bucket
     rows.forEach(r => { const c = String(r['كود الحساب'] || ''); const nc = typeCat(r['نوع الحساب'], r['اسم الحساب']);
-      if (nc && !r.reclass) { r['المستوى الثاني'] = nc; r['المستوى الأول'] = ['الأصول المتداولة','الأصول الثابتة'].includes(nc) ? 'الأصول' : ['الخصوم المتداولة','الخصوم طويلة الأجل'].includes(nc) ? 'الخصوم' : nc === 'حقوق الملكية' ? 'حقوق الملكية' : ['إيرادات المبيعات','إيرادات أخرى'].includes(nc) ? 'الإيرادات' : 'المصروفات'; }
+      const hasValidCls = r['المستوى الأول'] && r['المستوى الثاني'] && L2_CATS.includes(r['المستوى الثاني']) && L1_OF[r['المستوى الثاني']] === r['المستوى الأول'];
+      if (nc && !r.reclass && !hasValidCls) { r['المستوى الثاني'] = nc; r['المستوى الأول'] = ['الأصول المتداولة','الأصول الثابتة'].includes(nc) ? 'الأصول' : ['الخصوم المتداولة','الخصوم طويلة الأجل'].includes(nc) ? 'الخصوم' : nc === 'حقوق الملكية' ? 'حقوق الملكية' : ['إيرادات المبيعات','إيرادات أخرى'].includes(nc) ? 'الإيرادات' : 'المصروفات'; }
       else if (!r.reclass && /^[1-9]/.test(c)) { const nm0 = String(r['اسم الحساب'] || ''); const l1c = (ACCDEP_RE.test(nm0) && /^[12]/.test(c)) || /ضريب[ةه].{0,30}(مدخلات|مستردة|مستحقة لنا|مدينة)|input vat|vat (receivable|recoverable|input)/i.test(nm0) ? 'الأصول' : /ضريب[ةه].{0,30}(مخرجات|مستحقة|دائنة)|output vat|vat payable/i.test(nm0) ? 'الخصوم' : L1[c[0]]; const hasCls = r['المستوى الأول'] && r['المستوى الثاني'] && L2_CATS.includes(r['المستوى الثاني']); if (!hasCls) { if (!r['المستوى الأول']) r['المستوى الأول'] = l1c; if (!r['المستوى الثاني']) r['المستوى الثاني'] = defaultL2(c, r['اسم الحساب']); if (L1_OF[r['المستوى الثاني']] && r['المستوى الأول'] !== L1_OF[r['المستوى الثاني']]) r['المستوى الأول'] = L1_OF[r['المستوى الثاني']]; } } }); // z100 existing chart/saved classification beats Daftra prefix (Odoo 4xxx cost stays cost)
     const byCode = {}; merged.t.rows.forEach(r => { if (!r.directParent) byCode[r['كود الحساب']] = r; });
     const sum = f => rows.filter(f).reduce((a, r) => a + r.net, 0);
@@ -807,8 +812,9 @@
       // and inflating the quarter's net (Ahmed: Q1/Q2 net is 4-5k, not ~51k).
       let date = ard(l.date || '').trim().slice(0, 10);
       const dm = date.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
-      if (dm) { let d = +dm[1], m = +dm[2]; if (m > 12 && d <= 12) { const t = d; d = m; m = t; } date = (m >= 1 && m <= 12 && d >= 1 && d <= 31) ? dm[3] + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') : ''; }
-      else if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = '';
+      const realDate = (y, m, d) => { const dt = new Date(Date.UTC(y, m - 1, d)); return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d; };
+      if (dm) { let d = +dm[1], m = +dm[2]; if (m > 12 && d <= 12) { const t = d; d = m; m = t; } date = realDate(+dm[3], m, d) ? dm[3] + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0') : ''; }
+      else if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !realDate(+date.slice(0,4), +date.slice(5,7), +date.slice(8,10))) date = '';
       return Object.assign({}, l, { date, code, acct, acctType: String(l.acctType || l.account_type || l.type || ''), src: String(l.src || l.source || ''), eid: String(l.eid || l.entity_id || ''), ds: String(l.ds || ''), eds: String(l.eds || ''), dr: +l.dr || 0, cr: +l.cr || 0 });
     };
     const nat = l => String(l.acctType || '');
@@ -837,7 +843,8 @@
     const sum = (arr, f) => arr.reduce((a, l) => a + f(l), 0);
     // identical lines (same source, entry no, date, account, amounts) listed twice
     const seen = {}, dupLines = []; let all = [];
-    lines.map(norm).forEach(l => { const k = [l.src, l.eid ? 'e' + l.eid : l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.ds, l.date, l.code, l.acct, l.ds, Math.round(l.dr * 100), Math.round(l.cr * 100)].join('|'); if (seen[k]) { dupLines.push(l); if (opt.dedupe !== false) return; } seen[k] = 1; all.push(l); });
+    lines.map(norm).forEach(l => { const k = [l.src, l.eid ? 'e' + l.eid : l.no !== '' && l.no !== null && l.no !== undefined ? 'n' + l.no : 'd' + l.ds, l.date, l.code, l.acct, l.ds, Math.round(l.dr * 100), Math.round(l.cr * 100)].join('|'); if (seen[k]) { dupLines.push(l); if (opt.dedupe !== false && l.eid) return; } // identical lines without entity id may be real split lines: keep
+      seen[k] = 1; all.push(l); });
     // Group into entries by source entity id when the pull carries it
     // (رقم المصدر): Daftra journal numbers repeat, and grouping by number+date
     // merged a return with a same-number sale/settlement, absorbing its VAT
@@ -912,8 +919,8 @@
       const cashCr0 = sum(L.filter(l => (isCashL(l) || /جاري|شريك|partner/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.cr);
       const cashDr0 = sum(L.filter(l => (isCashL(l) || /جاري|شريك|partner/i.test(l.acct || '')) && !isVat(l) && !isSettleAcct(l)), l => l.dr);
       const settleShape = outDr > 0.005 && inCr > 0.005;
-      const payShape = descSettle && cashCr0 > 0.005 && !retAnyDesc && customerCr < 0.005 && e.revDr < 0.005;
-      const refundShape = descSettle && cashDr0 > 0.005 && !retAnyDesc && supplierDr < 0.005 && e.purchCr < 0.005;
+      const payShape = (descSettle || /سداد|payment/i.test(e.desc)) && cashCr0 > 0.005 && !retAnyDesc && customerCr < 0.005 && e.revDr < 0.005;
+      const refundShape = (descSettle || /سداد|استرداد|refund/i.test(e.desc)) && cashDr0 > 0.005 && !retAnyDesc && supplierDr < 0.005 && e.purchCr < 0.005;
       e.retSales = !settleShape && !payShape && (retSalesDesc || (e.revDr > 0.005 && vatDrSide > 0.005) || (customerCr > 0.005 && vatDrSide > 0.005 && e.revCr < 0.005 && retAnyDesc) || (outDr > 0.005 && inCr < 0.005 && stCr < 0.005 && genCr0 < 0.005 && !payShape));
       e.retPurch = !settleShape && !refundShape && (retPurchDesc || (e.purchCr > 0.005 && vatCrSide > 0.005) || (supplierDr > 0.005 && vatCrSide > 0.005 && e.purchDr < 0.005) || (inCr > 0.005 && outDr < 0.005 && stDr < 0.005 && genDr0 < 0.005 && !refundShape));
       // Opening/closing entries are not period sales/purchases/VAT. Classify by
@@ -1045,7 +1052,7 @@
     });
     const within = (x, a, b) => (!a || x >= a) && (!b || x <= b);
     const calc = (a, b) => {
-      const E = entries.filter(e => !e.excluded && within(e.date, a, b));
+      const E = entries.filter(e => !e.excluded && e.date && within(e.date, a, b));
       const r = { rev: [], out: [], inn: [], salesBase: 0, zeroBase: 0, exportBase: 0, exemptBase: 0, outVat: 0, inVat: 0, inBase: 0, moveOut: 0, moveIn: 0, moveGen: 0, settlePay: 0, settleNet: 0, inBaseRaw: 0, retOutVat: 0, retInVat: 0, retSalesBase: 0, retPurchBase: 0, retSalesEntries: [], retPurchEntries: [], setl: entries.filter(e => e.settle && within(e.date, a, b)) };
       E.forEach(e => {
         e.lines.forEach(l => { if (isRev(l)) { const c = vatLineClass(l.acct), v = l.cr - l.dr; r.rev.push(Object.assign({ cls: c }, l)); if (c === 'std') r.salesBase += v; else if (c === 'zero') r.zeroBase += v; else if (c === 'export') r.exportBase += v; else r.exemptBase += v; } });
@@ -1167,6 +1174,7 @@
       mine = rows.filter(r => keep.has(d10(r['من تاريخ']) + '|' + d10(r['إلى تاريخ'])));
     }
     if (!mine.length) return null;
+    { const seenD = {}; mine = mine.filter(r => { const k = [d10(r['من تاريخ']), d10(r['إلى تاريخ']), r['القسم'], r['معرف الضريبة'] || '', r['اسم الضريبة'] || '', r['النسبة'] || '', r['المبلغ'], r['التعديلات'], r['الضريبة']].join('|'); if (seenD[k]) return false; seenD[k] = 1; return true; }); }
     return declSum(mine, from, to);
   }
   function declSum(mine, from, to, extra) {
@@ -1316,7 +1324,7 @@
     const additions = internal + external + (i.provisions || 0);
     const raw = additions - deductions; const minBase = profitAdd;
     const internalCap = Math.max(internal, 0);
-    const base = Math.min(Math.max(raw, 0), internalCap);
+    let base = Math.min(Math.max(raw, 0), internalCap); const minApplied = minBase > base + 0.005; if (minApplied) base = minBase; // ZATCA: base not less than adjusted net profit
     const partnersDebit = Math.max(fin.partners || 0, 0);
     const partnersDebitUnexplained = Math.max(partnersDebit - unpaidCapital, 0);
     const blocked = partnersDebitUnexplained > 100000 && partnersDebitUnexplained > Math.abs(internal) * 0.05;
@@ -1325,6 +1333,7 @@
     if (Math.abs(fin.unclLiab || 0) > 0.005) warn.push('فيه خصوم أخرى/غير مصنفة (' + Math.round(fin.unclLiab) + ') لم تدخل المصادر الخارجية لأن طبيعتها (متداولة/طويلة) غير مثبتة: صنّفها قبل اعتماد الوعاء.');
     if (includesProfit && !fin.dblPL) warn.push('حقوق الملكية معروضة شاملة ربح السنة، فعُدّلت بفرق الربح المعدل عن الدفتري فقط (' + Math.round(adjProfit - bookProfit) + ') ولم يُضف الربح المعدل كاملًا مرة ثانية. لو حقوق الملكية لا تشمل ربح السنة، ألغِ خيار «شاملة ربح السنة».');
     if (externalRaw > external + 0.005) warn.push('المصادر الخارجية (' + Math.round(externalRaw) + ') تجاوزت الأصول المحسومة (' + Math.round(externalCap) + ') فحُدّت بها: الالتزامات طويلة الأجل تُضاف بقدر ما تموّل أصولًا محسومة فقط.');
+    if (minApplied) warn.push('طُبق الحد الأدنى للوعاء: الربح المعدل (' + Math.round(minBase) + ') أكبر من الوعاء المحسوب، فالوعاء = الربح المعدل.');
     if (raw > internalCap + 0.005) warn.push('الوعاء قبل السقف (' + Math.round(raw) + ') تجاوز مصادر الأموال الداخلية (' + Math.round(internalCap) + ') فحُدّ بها.');
     const notes = [];
     if (unpaidCapital > 0.005) notes.push('يخصم: رأس مال غير مسدد ' + Math.round(unpaidCapital) + ' — رأس مال مسجل في حقوق الملكية لكنه لم يُدفع فعليًا' + (unpaidInfo.evidence && unpaidInfo.evidence.length ? ' (دليل: ' + unpaidInfo.evidence.map(e => 'قيد ' + (e.no || '؟') + ' بتاريخ ' + (e.date || '؟') + ': مدين ' + (e.code ? e.code + ' ' : '') + e.acct + ' / دائن ' + (e.capitalCode ? e.capitalCode + ' ' : '') + e.capitalAcct + ' بمبلغ ' + Math.round(e.remaining)).join('؛ ') + ')' : '') + '. ليس حقوق ملكية مدفوعة فلا يدخل الوعاء الزكوي؛ ولو سُدد جزء منه لاحقًا ينقص الخصم بقدر السداد. الزكاة ما زالت مسودة مؤقتة حتى تأكيد الأرصدة الافتتاحية وأرصدة تاريخ الإقرار.');

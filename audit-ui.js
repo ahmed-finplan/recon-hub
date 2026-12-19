@@ -36,7 +36,7 @@
   const MKEY = 'rh_audit_manual_v1'; const coKey = b => { const id = (window.__RHCO && window.__RHCO.active() && window.__RHCO.active().id) || ''; return id ? b + ':' + id : b; };
   let auType = ''; // selected finding type filter ('' = الكل)
   const manual = () => { try { const a = JSON.parse(localStorage.getItem(coKey(MKEY)) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
-  const saveManual = a => { try { localStorage.setItem(coKey(MKEY), JSON.stringify(a)); } catch (e) { } };
+  const saveManual = a => { try { localStorage.setItem(coKey(MKEY), JSON.stringify(a)); } catch (e) { push('تغطية الفحص','high',T('فحص الإهلاك لم يكتمل','Audit check did not complete'),'',0,T('حدث خطأ أثناء الفحص فالملاحظات ناقصة، والتقرير مش نظيف.','Check failed; report is incomplete.'),T('أعد تحميل البيانات وراجع.','Reload data and review.')); } };
   function addManual(scope, entry, text) {
     text = String(text || '').trim(); if (!text) return null;
     const a = manual(), n = { id: 'm' + Date.now() + Math.floor(Math.random() * 1e4), scope: scope === 'entry' ? 'entry' : 'report', entry: String(entry || '').trim(), text, created: new Date().toISOString().slice(0, 10) };
@@ -781,7 +781,7 @@
     Object.keys(uncl).forEach(k => push('حساب غير مصنف', 'med', T('حساب غير مصنف من الكود', 'Unclassified account code'), k, uncl[k],
       T('الكود لا يبدأ بـ1-6', 'Code does not start 1-6'), T('صحح كود الحساب في الدليل.', 'Fix account code in chart.')));
     // depreciation / asset findings from exp-ui engine
-    try { (window.__DEPCHK(D).items || []).filter(x => !/أكبر من تكلفة|exceeds asset cost/.test(x.t || '')).forEach(x => push('أصل / إهلاك', x.lvl === 'bad' ? 'high' : 'med', x.t, x.d, x.a, x.n, T('راجع الأصل وقيد الإهلاك المقترح في قسم الإهلاك.', 'Review asset and proposed depreciation entry.'))); } catch (e) { }
+    try { (window.__DEPCHK(D).items || []).filter(x => !/أكبر من تكلفة|exceeds asset cost/.test(x.t || '')).forEach(x => push('أصل / إهلاك', x.lvl === 'bad' ? 'high' : 'med', x.t, x.d, x.a, x.n, T('راجع الأصل وقيد الإهلاك المقترح في قسم الإهلاك.', 'Review asset and proposed depreciation entry.'))); } catch (e) { push('تغطية الفحص','high',T('قواعد التدقيق الإضافية لم تكتمل','Audit check did not complete'),'',0,T('حدث خطأ أثناء الفحص فالملاحظات ناقصة، والتقرير مش نظيف.','Check failed; report is incomplete.'),T('أعد تحميل البيانات وراجع.','Reload data and review.')); }
     // partner debit balances + unclassified جاري (whole word only; التجارية never matches)
     // z73: unpaid capital proven by entry evidence (Dr partner / Cr capital,
     // narration غير مسدد) is named as such and excluded from the zakat base;
@@ -797,7 +797,7 @@
     const jari = {}; L.forEach(l => { if (/(^|[\s\-:()\/])(ال)?جاري(?=$|[\s\-:()\/])/.test(l.acct || '') && !/شريك|شركاء|بنك|مصرف/.test(l.acct || '') && !/^(2211|12041|1204|221)/.test(String(l.code || ''))) jari[l.code + ' - ' + l.acct] = 1; }); // z61: بنك الراجحي - حساب جاري is a bank current account, not partner
     Object.keys(jari).forEach(k => push('جاري شريك', 'low', T('حساب فيه «جاري» ولم يُصنف شريكًا', 'Jari account not classified as partner'), k, 0,
       T('كلمة جاري كاملة بدون شريك', 'Whole word jari without partner'), T('راجع دليل الحسابات: هل هو جاري شريك فعلًا؟', 'Check chart of accounts.')));
-    try { auditPro(D, push, entryRef); } catch (e) { }
+    try { auditPro(D, push, entryRef); } catch (e) { push('تغطية الفحص','high',T('فحص لم يكتمل','Audit check did not complete'),'',0,T('حدث خطأ أثناء الفحص فالملاحظات ناقصة، والتقرير مش نظيف.','Check failed; report is incomplete.'),T('أعد تحميل البيانات وراجع.','Reload data and review.')); }
     // VAT ratio per entry (Saudi 15%; inclusive-price ratio 15/115 also accepted)
     const vatBad = [];
     Object.values(byEnt).forEach(es => {
@@ -853,7 +853,7 @@
     if (tiny.length) push('مبالغ صغيرة', 'low', T('سطور بمبالغ أصغر من دقة العرض', 'Sub-cent lines'), tiny.length + T(' سطر', ' lines'),
       tiny.reduce((t, l) => t + Math.max(l.dr || 0, l.cr || 0), 0), T('تتقرب لصفر في العرض ومحفوظة في الحساب', 'Rounds to zero on display, kept in totals'),
       T('راجع مصدرها وتقريب النظام المصدر.', 'Check source rounding.'));
-    try { chartNotes(D, push); } catch (e) { }
+    try { chartNotes(D, push); } catch (e) { push('تغطية الفحص','high',T('فحص دليل الحسابات لم يكتمل','Chart check did not complete'),'',0,T('حدث خطأ أثناء الفحص فالملاحظات ناقصة، والتقرير مش نظيف.','Check failed; report is incomplete.'),T('أعد تحميل البيانات وراجع.','Reload data and review.')); }
     // every note shows entry number(s): fill from composing lines of the account code in detail
     out.forEach(n => { if (n.entryRefs && n.entryRefs.length) return;
       const codeSet = new Set(L.map(l => String(l.code || '')));
