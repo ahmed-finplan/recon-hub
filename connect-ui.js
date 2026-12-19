@@ -182,7 +182,7 @@
     try {
       const staged = []; let stagedRows = 0;
       const ok = await window.__APIPROV.pullAll(cfg, ST.sel, ST.tbYears, f => { if (!stale()) staged.push(...f); return Promise.resolve(); }, log, null, (id, state, rows, msg) => { if (!stale()) { mark(cfg.prog, id, state, rows, msg); if (state === 'ok' || state === 'computed') stagedRows += rows || 0; } });
-      if (ok && staged.length && !stale()) { await window.__INTAKE.replaceProgram(staged, cfg.prog); saveRefresh(staged.length, stagedRows); }
+      if (ok && staged.length && !stale()) { await window.__INTAKE.replaceProgram(staged, cfg.prog, !!window.__RH_CLEAN_PULL); window.__RH_CLEAN_PULL=0; saveRefresh(staged.length, stagedRows); }
       if (stale()) { log(T('تغيّرت الشركة أثناء السحب: أُلغي إدخال بيانات الشركة السابقة.', 'Company changed during pull: previous company data was not loaded.')); return; }
       if (ok) { H().toast(T('تم السحب. افتح أي تبويب.', 'Pulled. Open any tab.')); H().S.tab = 'home'; }
     } catch (e) { if (e.cors) { ST.cors = true; log(T('المتصفح منع الاتصال المباشر (CORS). استخدم السكربت المحلي أو ارفع CSV.', 'Browser blocked the direct call (CORS). Use the local script or upload CSV.')); } else log(String(e.message || e)); }
@@ -257,7 +257,7 @@
       }
       if ((ST.sel.journals || ST.sel.jrep) && !ST.jrepOk && !ST.diag.some(d => d.table === 'journals' && d.outRows) && ST.payRows && ST.payRows.length) { const pk = (o, re) => { const k = Object.keys(o).find(x => re.test(x)); return k ? o[k] : ''; }; const bl = ST.payRows.map(r => ({ 'التاريخ': pk(r, /(^|\.)(date|payment_date)$/i), 'البيان': 'دفعة فاتورة ' + pk(r, /invoice_id$/i), 'المرجع': pk(r, /(^|\.)(no|code|id)$/i), 'مدين': +pk(r, /(^|\.)amount$/i) || 0, 'دائن': 0, 'الحساب': ST.maps.tre[pk(r, /treasury_id$/i)] || pk(r, /treasury_id$/i) || pk(r, /payment_method$/i) })); await intakeCo([new File([toCsv(bl)], 'daftra-bank-lines-from-payments.csv', { type: 'text/csv' })]); log('✓ ' + T('حركات بنك مشتقة من المدفوعات (قبض العملاء فقط، بدون مدفوعات الموردين): ', 'Bank lines derived from payments (customer receipts only, no supplier payments): ') + bl.length); }
     } finally { clearKey(); ST.busy = false; }
-    if (okAny && staged.length && !stale()) { const rows = ST.diag.reduce((a, d) => a + (d.outRows || 0), 0); await window.__INTAKE.replaceProgram(staged, 'daftra'); saveRefresh(staged.length, rows);
+    if (okAny && staged.length && !stale()) { const rows = ST.diag.reduce((a, d) => a + (d.outRows || 0), 0); await window.__INTAKE.replaceProgram(staged, 'daftra', !!window.__RH_CLEAN_PULL); window.__RH_CLEAN_PULL=0; saveRefresh(staged.length, rows);
       log(T('✅ تم تحديث البيانات: ', '✅ Data refreshed: ') + staged.length + T(' ملف، ', ' files, ') + rows + T(' صف، واستُبدلت البيانات القديمة كلها. الإعدادات والروابط والمفتاح زي ما هي.', ' rows; all old data replaced. Settings, links and key untouched.'));
       H().toast(T('✅ تم تحديث البيانات من دفترة: ' + staged.length + ' ملف، ' + rows + ' صف.', '✅ Refreshed from Daftra: ' + staged.length + ' files, ' + rows + ' rows.')); H().S.tab = 'home'; }
     else if (!stale()) { log(T('⚠ لم يكتمل السحب، ففضلت البيانات القديمة زي ما هي من غير استبدال جزئي.', '⚠ Pull did not complete; old data kept, no partial replacement.')); H().toast(T('⚠ التحديث ما كملش، البيانات القديمة زي ما هي. شوف سجل الربط.', '⚠ Refresh incomplete; old data kept. See the connect log.')); }

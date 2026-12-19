@@ -19,7 +19,7 @@
     if (lr) bar.querySelector('.row').insertAdjacentHTML('beforeend', '<span class="hint">' + T('آخر تحديث: ', 'Last refresh: ') + H().esc(lr.at) + ' · ' + lr.files + ' ' + T('ملف', 'files') + ' · ' + lr.rows + ' ' + T('صف', 'rows') + '</span>');
     const gr = document.getElementById('grefresh'); if (gr) gr.onclick = async () => { if (!window.__REFRESH_DATA) { H().S.tab = 'conn'; window.__render(); window.scrollTo(0, 0); return; } gr.disabled = true; gr.textContent = '⏳ ' + T('جارٍ تحديث البيانات من دفترة...', 'Refreshing from Daftra...'); try { await window.__REFRESH_DATA(); } finally { paint(); } }; const d = bar.querySelector('details'); d.ontoggle = () => { open = d.open; };
     const dz = document.getElementById('gdrop'), fi = document.getElementById('gfi');
-    const gl = document.getElementById('glink'); if (gl) gl.onclick = () => { H().S.tab = 'merge'; window.__render(); window.scrollTo(0, 0); };
+    const gc=document.getElementById('gclean'); if(gc) gc.onclick=async()=>{ if(!confirm(T('إعادة سحب نظيفة: هتسحب من دفترة وتستبدل كل ملفات الشركة المحمّلة (بما فيها المستوردة يدويًا) ببيانات السحب فقط. الإعدادات والروابط والمفتاح زي ما هي. لو فشل السحب تفضل القديمة. أكمل؟','Clean re-pull replaces ALL loaded files incl manual imports with the pull only. Continue?')))return; window.__RH_CLEAN_PULL=1; const gr2=document.getElementById('grefresh'); if(gr2)gr2.click(); }; const gl = document.getElementById('glink'); if (gl) gl.onclick = () => { H().S.tab = 'merge'; window.__render(); window.scrollTo(0, 0); };
     dz.onclick = () => fi.click(); fi.onchange = () => { intake([...fi.files]); fi.value = ''; };
     dz.ondragover = e => { e.preventDefault(); dz.classList.add('over'); }; dz.ondragleave = () => dz.classList.remove('over'); dz.ondrop = e => { e.preventDefault(); dz.classList.remove('over'); intake([...e.dataTransfer.files]); };
     const c = document.getElementById('gclr'); if (c) c.onclick = async () => { const owner = cid(); unload(); const n = await wipe(owner); if (n < 0 && H().toast) H().toast(T('تعذّر مسح الملفات المحفوظة من IndexedDB؛ البيانات الظاهرة أُفرغت لكن المحفوظة قد تعود بعد التحديث.', 'Could not delete saved files from IndexedDB; the view is cleared but saved files may return after refresh.')); else if (H().toast) H().toast(T('تم مسح ' + n + ' ملف محفوظ لهذه الشركة من هذا المتصفح.', 'Deleted ' + n + ' saved file(s) for this company from this browser.')); };
@@ -118,11 +118,13 @@
   // collected first; only then are old program datasets (incl. ones absent
   // from the new pull, e.g. deleted in Daftra) dropped and the batch loaded.
   // Settings, manual links and keys live outside this store and are untouched.
-  async function replaceNow(files, prefix) { const owner = cid(), keepNames = new Set(files.map(f => f.name));
-    const old = loaded.filter(x => x.name.startsWith(prefix + '-') && !keepNames.has(x.name)).map(x => x.name);
+  async function replaceNow(files, prefix, clean) { const owner = cid(), keepNames = new Set(files.map(f => f.name));
+    // clean re-pull: drop EVERY loaded file of this company (manual imports
+    // included) so other-company/imported data cannot mix with the pull.
+    const old = loaded.filter(x => (clean || x.name.startsWith(prefix + '-')) && !keepNames.has(x.name)).map(x => x.name);
     old.forEach(dropByName); if (old.length) await deleteSaved(old, owner);
     await intakeNow(files); }
-  const replaceProgram = (files, prefix) => { const run = () => replaceNow(files, prefix); queue = queue.then(run, run); return queue; };
+  const replaceProgram = (files, prefix, clean) => { const run = () => replaceNow(files, prefix, clean); queue = queue.then(run, run); return queue; };
   window.__INTAKE = { intake, replaceProgram, loaded, sourceKey, unload, restore: () => { const run = () => restore(); queue = queue.then(run, run); return queue; }, company: cid, owner: () => loaded.length ? loadedOwner : null, gen: () => gen, wipe, wipeCompany: id => wipe(id), clearSaved: wipe };
   // every existing drop zone / file input in the app routes through the same store
   const route = (e, files) => { e.preventDefault(); e.stopImmediatePropagation(); intake([...files]); };
