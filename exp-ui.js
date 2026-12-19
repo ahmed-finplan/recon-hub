@@ -306,7 +306,7 @@
     const P = {}; const byEntP = {}; D.L.forEach(l => { const k = l.ek || (l.date + '|' + l.no); (byEntP[k] = byEntP[k] || []).push(l); });
     D.L.forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; const rev=isRevL(l), exp=isExp(l), cap=isCap(l); if(!rev && !exp && !cap) return;
       const net=l.drc-l.crc;
-      ccSplit(D, l, byEntP[l.ek || (l.date + '|' + l.no)]).forEach(([c, share, approx]) => { const p = P[c] = P[c] || { rev: 0, cost: 0, cap: 0, items: [], approx: false }; if (approx) p.approx = true;
+      ccSplit(D, l, byEntP[l.ek || (l.date + '|' + l.no)]).forEach(([c0, share, approx]) => { const c = c0 === NOCC() ? (rev ? T('بدون مركز تكلفة — إيراد غير مربوط بمشروع','No cost center — revenue not linked to a project') : /^5[26]/.test(l.code) ? T('مصروفات عامة/إدارية (لا تخص مشروعًا)','General/admin expenses (not a project)') : T('بدون مركز تكلفة — تكلفة مشروع غير مربوطة','No cost center — unlinked project cost')) : c0; const p = P[c] = P[c] || { rev: 0, cost: 0, cap: 0, items: [], approx: false }; if (approx) p.approx = true;
         if (rev) { p.rev -= net * share; p.items.push({ ds: l.ds || l.acct, v: C100(-net * share), date: l.date }); } else if (exp) p.cost += net * share; else p.cap += net * share; });
     });
     // A project with qualifying posted activity is retained even if every bucket nets to zero.
@@ -316,7 +316,7 @@
     const L = [], rev = F2.rev.t, ni = F2.ni, ok = (a, b) => b ? a / b : null, f1 = v => v == null ? '-' : v.toFixed(1);
     L.push(rev > 0.01 ? T('هامش صافي النتيجة: ', 'Net result margin: ')+isoNum(f1(100*ni/rev)+'%') : T('هامش صافي النتيجة غير محسوب: الإيراد المسجل صفر.', 'Net result margin is unavailable because recorded revenue is zero.'));
     if(rev > 0.01) L.push(T('المصروفات كنسبة من الإيراد المسجل: ', 'Expenses as a share of recorded revenue: ')+isoNum(f1(100*F2.exp.t/rev)+'%'));
-    const top = PR.filter(x => x[0]!==NOCC() && x[1].rev - x[1].cost > 0).sort((a, b) => (b[1].rev - b[1].cost) - (a[1].rev - a[1].cost))[0];
+    const top = PR.filter(x => !/^(بدون مركز|مصروفات عامة)/.test(x[0]) && x[1].rev - x[1].cost > 0).sort((a, b) => (b[1].rev - b[1].cost) - (a[1].rev - a[1].cost))[0];
     if (top && sumProf > 0) L.push(T('أكبر مشروع ربحًا: ' + esc(top[0]) + ' بربح ' + fmt(top[1].rev - top[1].cost) + ' (' + f1(100 * (top[1].rev - top[1].cost) / sumProf) + '% من إجمالي الربح).', 'Most profitable project: ' + esc(top[0]) + '.'));
     const loss = PR.filter(x => x[1].rev - x[1].cost < 0);
     if (loss.length) L.push(T('مراكز بتكلفة مسجلة أعلى من الإيراد المسجل (' + loss.length + '): ' + loss.slice(0, 5).map(x => esc(x[0]) + ' (' + fmt(x[1].rev - x[1].cost) + ')').join('، ') + '. دي نتيجة السطور المحمّلة فقط، مش حكم على نتيجة المشروع بالكامل.', 'Centers with recorded costs above recorded revenue: ' + loss.length));
@@ -354,7 +354,7 @@
     // monthly trend from period lines
     const mon = {}; (D.L || []).forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; const m = String(l.date || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(m)) return; const o = mon[m] = mon[m] || { m, rev: 0, exp: 0 }; if (isRevL(l)) o.rev += (l.cr || 0) - (l.dr || 0); if (isExp(l)) o.exp += (l.dr || 0) - (l.cr || 0); });
     const months = Object.values(mon).sort((a, b) => a.m < b.m ? -1 : 1).map(o => ({ m: o.m, rev: r2(o.rev), exp: r2(o.exp), ni: r2(o.rev - o.exp) }));
-    const PR = projects(D).filter(x => x[0] !== NOCC()).map(x => ({ name: x[0], rev: r2(x[1].rev), cost: r2(x[1].cost), cap: r2(x[1].cap), profit: r2(x[1].rev - x[1].cost) }));
+    const PR = projects(D).filter(x => !/^(بدون مركز|مصروفات عامة)/.test(x[0])).map(x => ({ name: x[0], rev: r2(x[1].rev), cost: r2(x[1].cost), cap: r2(x[1].cap), profit: r2(x[1].rev - x[1].cost) }));
     const ccTop = PR.slice().sort((a, b) => b.profit - a.profit)[0] || null, ccBot = PR.slice().sort((a, b) => a.profit - b.profit)[0] || null;
     let PD = null; try { PD = partnerData(D); } catch (e) { }
     let DC = null; try { DC = depCalc(D); } catch (e) { }
