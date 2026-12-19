@@ -313,7 +313,7 @@
     D.L.forEach(l => { if (D.closeKeys && D.jkey && D.closeKeys.has(D.jkey(l))) return; if (hasCogs && isPurchL(l)) return; const rev=isRevL(l), exp=isExp(l), cap=isCap(l); if(!rev && !exp && !cap) return;
       const net=l.drc-l.crc;
       ccSplit(D, l, byEntP[l.ek || (l.date + '|' + l.no)]).forEach(([c0, share, approx]) => { const c = c0 === NOCC() ? (rev ? T('بدون مركز تكلفة — إيراد غير مربوط بمشروع','No cost center — revenue not linked to a project') : /^5[26]/.test(l.code) ? T('مصروفات عامة/إدارية (لا تخص مشروعًا)','General/admin expenses (not a project)') : T('بدون مركز تكلفة — تكلفة مشروع غير مربوطة','No cost center — unlinked project cost')) : c0; const p = P[c] = P[c] || { rev: 0, cost: 0, cap: 0, items: [], lines: [], approx: false }; if (approx) p.approx = true;
-        p.lines.push({ date: l.date, no: l.no, code: l.code, acct: l.acct, ds: l.ds || '', es: l.es || '', kind: rev ? 'rev' : exp ? 'cost' : 'cap', revAmt: rev ? -net * share : 0, costAmt: exp ? net * share : 0, capAmt: cap ? net * share : 0, dr: (l.drc || 0) * share, cr: (l.crc || 0) * share });
+        p.lines.push({ date: l.date, no: l.no, code: l.code, acct: l.acct, ds: l.ds || '', es: l.es || '', kind: rev ? 'rev' : exp ? 'cost' : 'cap', revAmt: rev ? C100(-net * share) : 0, costAmt: exp ? C100(net * share) : 0, capAmt: cap ? C100(net * share) : 0, dr: C100((l.drc || 0) * share), cr: C100((l.crc || 0) * share) }); // drc/crc are cents; drill amounts are currency
         if (rev) { p.rev -= net * share; p.items.push({ ds: l.ds || l.acct, v: C100(-net * share), date: l.date }); } else if (exp) p.cost += net * share; else p.cap += net * share; });
     });
     // A project with qualifying posted activity is retained even if every bucket nets to zero.
