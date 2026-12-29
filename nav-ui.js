@@ -6,6 +6,7 @@
   const REP = [
     ['guide2', '📊', 'التحليل المالي', 'Financial analysis'],
     ['auto', '⚡', 'أتمتة الفواتير والتحليل (متأخرات، تذكيرات، توقّع)', 'Invoice automation & analysis (overdue, reminders, forecast)'],
+    ['verify', '✅', 'مدقق الأرقام والشذوذ والملخص (كل رقم بمصدره وحسابه)', 'Figure verifier, anomalies & brief (every figure sourced)'],
     ['notes', '🔎', 'تقارير Audit — مراجعة القيود والشركةحظات', 'Audit reports — entry review & notes'],
     ['full:owner', '👑', 'تقرير صاحب رأس المال', 'Owner report'],
     ['full:acct', '🧮', 'التقرير الشامل للمحاسب', 'Accountant comprehensive report'],
@@ -165,6 +166,7 @@
     ['#', 'التحليل المالي', 'Financial analysis'],
     ['guide2', '📊 التحليل المالي', '📊 Financial analysis'],
     ['auto', '⚡ أتمتة الفواتير والتحليل', '⚡ Invoice automation & analysis'],
+    ['verify', '✅ مدقق الأرقام والشذوذ والملخص', '✅ Figure verifier, anomalies & brief'],
     ['sales', '📈 تحليل المبيعات', '📈 Sales analysis'],
     ['inv', '📦 تقرير المخزون', '📦 Inventory report'],
     ['isup', '🏭 الموردون والأسعار', '🏭 Suppliers & prices'],
