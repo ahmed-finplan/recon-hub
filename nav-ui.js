@@ -6,6 +6,7 @@
   const REP = [
     ['guide2', '📊', 'التحليل المالي', 'Financial analysis'],
     ['faguide', '📖', 'شرح التحليل المالي (النسب والمصطلحات للفهم)', 'Financial analysis explained'],
+    ['valuation', '💎', 'التقييم Valuation (DCF، مضاعفات، تقرير وشرح)', 'Valuation (DCF, multiples, report & explained)'],
     ['auto', '⚡', 'أتمتة الفواتير والتحليل (متأخرات، تذكيرات، توقّع)', 'Invoice automation & analysis (overdue, reminders, forecast)'],
     ['verify', '✅', 'مدقق الأرقام والشذوذ والملخص (كل رقم بمصدره وحسابه)', 'Figure verifier, anomalies & brief (every figure sourced)'],
     ['notes', '🔎', 'تقارير Audit — مراجعة القيود والشركةحظات', 'Audit reports — entry review & notes'],
@@ -167,6 +168,7 @@
     ['#', 'التحليل المالي', 'Financial analysis'],
     ['guide2', '📊 التحليل المالي', '📊 Financial analysis'],
     ['faguide', '📖 شرح التحليل المالي', '📖 Financial analysis explained'],
+    ['valuation', '💎 التقييم Valuation (DCF)', '💎 Valuation (DCF)'],
     ['auto', '⚡ أتمتة الفواتير والتحليل', '⚡ Invoice automation & analysis'],
     ['verify', '✅ مدقق الأرقام والشذوذ والملخص', '✅ Figure verifier, anomalies & brief'],
     ['sales', '📈 تحليل المبيعات', '📈 Sales analysis'],
