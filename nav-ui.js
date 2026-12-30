@@ -4,10 +4,7 @@
   const E = window.EXT, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
   const go = d => { const S = window.__S; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; window.__render(); window.scrollTo(0, 0); }; window.__RHGO = go;
   const REP = [
-    ['guide2', '📊', 'التحليل المالي', 'Financial analysis'],
-    ['faguide', '📖', 'شرح التحليل المالي (النسب والمصطلحات للفهم)', 'Financial analysis explained'],
-    ['valuation', '💎', 'التقييم Valuation (DCF، مضاعفات، تقرير وشرح)', 'Valuation (DCF, multiples, report & explained)'],
-    ['ccc', '🔄', 'دورة تحويل النقدية CCC (DIO + DSO − DPO، ماذا لو وشرح)', 'Cash conversion cycle CCC (DIO + DSO - DPO, what-if & explained)'],
+    ['guide2', '📊', 'التحليل والتقييم — صفحة واحدة (تحليل + شرح بالأمثلة + Valuation + CCC)', 'Analysis & valuation — one page'],
     ['auto', '⚡', 'أتمتة الفواتير والتحليل (متأخرات، تذكيرات، توقّع)', 'Invoice automation & analysis (overdue, reminders, forecast)'],
     ['verify', '✅', 'مدقق الأرقام والشذوذ والملخص (كل رقم بمصدره وحسابه)', 'Figure verifier, anomalies & brief (every figure sourced)'],
     ['notes', '🔎', 'تقارير Audit — مراجعة القيود والشركةحظات', 'Audit reports — entry review & notes'],
@@ -167,10 +164,7 @@
     ['tbc', '⚖️ مقارنة ميزان دفترة بالقيود', '⚖️ Daftra TB vs journals'],
     ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'],
     ['#', 'التحليل المالي', 'Financial analysis'],
-    ['guide2', '📊 التحليل المالي', '📊 Financial analysis'],
-    ['faguide', '📖 شرح التحليل المالي', '📖 Financial analysis explained'],
-    ['valuation', '💎 التقييم Valuation (DCF)', '💎 Valuation (DCF)'],
-    ['ccc', '🔄 دورة تحويل النقدية CCC', '🔄 Cash conversion cycle CCC'],
+    ['guide2', '📊 التحليل والتقييم — صفحة واحدة', '📊 Analysis & valuation — one page'],
     ['auto', '⚡ أتمتة الفواتير والتحليل', '⚡ Invoice automation & analysis'],
     ['verify', '✅ مدقق الأرقام والشذوذ والملخص', '✅ Figure verifier, anomalies & brief'],
     ['sales', '📈 تحليل المبيعات', '📈 Sales analysis'],

@@ -286,16 +286,16 @@
         const k = el.dataset.k;
         INP[k] = el.type === 'checkbox' ? (el.checked ? 1 : 0) : (parseFloat(el.value) || 0);
         save();
-        const v = document.getElementById('view'); if (v) { v.innerHTML = view(); bind(); }
+        const v = document.getElementById('faall-valuation') || document.getElementById('view'); if (v) { v.innerHTML = view(); bind(); }
       };
     });
     document.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => {
       if (b.dataset.sc === 'bear') { INP.growth = Math.max(0, INP.growth - 3); INP.ebitMargin -= 3; INP.wacc += 2; }
       if (b.dataset.sc === 'bull') { INP.growth += 3; INP.ebitMargin += 3; INP.wacc = Math.max(INP.tg + 1, INP.wacc - 2); }
-      save(); const v = document.getElementById('view'); if (v) { v.innerHTML = view(); bind(); }
+      save(); const v = document.getElementById('faall-valuation') || document.getElementById('view'); if (v) { v.innerHTML = view(); bind(); }
     });
     const rs = document.getElementById('val-reset');
-    if (rs) rs.onclick = () => { try { localStorage.removeItem('rh_valuation_v1'); } catch (e) {} INP = defaults(analysis()); const v = document.getElementById('view'); if (v) { v.innerHTML = view(); bind(); } };
+    if (rs) rs.onclick = () => { try { localStorage.removeItem('rh_valuation_v1'); } catch (e) {} INP = defaults(analysis()); const v = document.getElementById('faall-valuation') || document.getElementById('view'); if (v) { v.innerHTML = view(); bind(); } };
     const cp = document.getElementById('val-copy');
     if (cp) cp.onclick = () => { const t = document.getElementById('val-report'); if (t && navigator.clipboard) navigator.clipboard.writeText(t.textContent); cp.textContent = 'اتنسخ ✓'; };
     const cs = document.getElementById('val-csv');

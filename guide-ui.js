@@ -33,8 +33,8 @@
   const fmt = n => H().fmt(n);
   const num = v => v === null || v === undefined ? T('غير متاح', 'n/a') : fmt(v);
   const pc = v => v === null || v === undefined ? T('غير متاح', 'n/a') : v + '%';
-  function autoAnalysis() {
-    let A = null; try { A = window.__RHANALYSIS && window.__RHANALYSIS(); } catch (e) { A = null; }
+  function autoAnalysis(Ain) {
+    let A = Ain; if (A === undefined) { try { A = window.__RHANALYSIS && window.__RHANALYSIS(); } catch (e) { A = null; } }
     if (!A) { window.__GAEXPORT = []; return '<div class="card" style="border:2px dashed #b45309"><h3>📊 ' + T('التحليل المالي', 'Financial analysis') + '</h3>' +
       '<p style="line-height:1.9">' + T('حمّل بياناتك أو اسحب من دفترة وسيظهر التحليل تلقائيًا هنا من نفس أرقام التقرير الشامل، بدون إدخال يدوي.', 'Load your data or pull from Daftra and the analysis appears here automatically.') + '</p>' +
       '<button class="b g" data-guide-go="conn">🔌 ' + T('سحب من دفترة', 'Pull from Daftra') + '</button> <button class="b" data-guide-go="files">📁 ' + T('الملفات المحمّلة', 'Loaded files') + '</button></div>'; }
@@ -326,7 +326,18 @@
   function view() {
     let A = null; try { A = window.__RHANALYSIS && window.__RHANALYSIS(); } catch (e) { A = null; }
     const pre = A ? { ca: A.currA, inv: A.inventory, prep: A.prepaid || 0, cl: A.currL, rev: A.rev, ni: A.ni, ta: A.assets, tl: A.liab, eq: A.equity, ar: A.receivables, uncl: A.unclL || 0, days: (A.from && A.to) ? Math.round((Date.parse(A.to) - Date.parse(A.from)) / 86400000) + 1 : '' } : {};
-    let h = autoAnalysis();
+    // z124 Ahmed: التحليل والشرح والتقييم في صفحة واحدة مش صفحات أدوات متفرقة.
+    // Sections شرح/تقييم/CCC load lazily on click into this same page, so the
+    // page itself stays fast; the live analysis above is computed once (cached).
+    let h = '<div class="card" id="faall-top"><h3>📊 ' + T('التحليل والتقييم — صفحة واحدة', 'Analysis & valuation — one page') + '</h3>' +
+      '<p class="muted" style="line-height:1.9">' + T('كل حاجة هنا في صفحة واحدة: (1) التحليل المالي بأرقامك والنسب، (2) شرح التحليل كامل بالأمثلة والحالات، (3) التقييم Valuation بالنموذج والشرح والأمثلة، (4) دورة تحويل النقدية CCC بالأداة والشرح. دوس على أي قسم وهيتفتح هنا تحت في نفس الصفحة.', 'Everything on one page: live analysis, full explanation with examples, valuation model + explanation, and CCC tool + explanation. Click a section and it opens below on this same page.') + '</p>' +
+      '<div class="row noprint">' +
+      '<button class="b" data-faall-go="ga-root">📊 ' + T('التحليل بأرقامك', 'Analysis with your figures') + '</button>' +
+      '<button class="b" data-faall="faguide">📖 ' + T('شرح التحليل كامل بالأمثلة', 'Full explanation with examples') + '</button>' +
+      '<button class="b" data-faall="valuation">💎 ' + T('التقييم Valuation: نموذج وشرح وأمثلة', 'Valuation: model, explanation, examples') + '</button>' +
+      '<button class="b" data-faall="ccc">🔄 ' + T('دورة تحويل النقدية CCC: أداة وشرح', 'CCC: tool & explanation') + '</button></div></div>';
+    h += autoAnalysis(A);
+    h += '<div id="faall-faguide"></div><div id="faall-valuation"></div><div id="faall-ccc"></div>';
     h += '<div class="card"><h3>📚 ' + T('دليل التحليل المالي وشرح الأدوات', 'Financial analysis & tool guide') + '</h3>' +
       '<p class="muted">' + T('كل حاجة في أداة واحدة: تقارير صاحب المال والمحاسب والمراجعة، الإعدادات والمفاتيح، الربط، الفلاتر القابلة للبحث، وهذا الدليل. يعمل بدون إنترنت داخل الملف نفسه.', 'Everything in one tool, offline.') + '</p>' +
       '<input type="search" id="guide-q" placeholder="🔍 ' + T('ابحث في الدليل… (إهلاك، ربط، شركاء، نسب)', 'Search the guide…') + '" style="min-width:280px"> ' +
@@ -339,6 +350,15 @@
     return h;
   }
   function bind() {
+    const openSec = key => { const host = document.getElementById('faall-' + key); if (!host) return;
+      if (!host.dataset.loaded) { host.dataset.loaded = '1';
+        host.innerHTML = '<div class="card" style="text-align:center;padding:18px">⏳ ' + T('جارٍ فتح القسم هنا في نفس الصفحة…', 'Opening this section on the same page…') + '</div>';
+        requestAnimationFrame(() => setTimeout(() => { try { host.innerHTML = window.EXT.views[key](); if (window.EXT.binds[key]) window.EXT.binds[key](); }
+          catch (e) { host.innerHTML = '<div class="card">⚠ ' + T('القسم ما اتفتحش، جرّب تاني.', 'Section failed to open, try again.') + '</div>'; host.dataset.loaded = ''; }
+          host.scrollIntoView({ behavior: 'smooth' }); }, 0)); }
+      else host.scrollIntoView({ behavior: 'smooth' }); };
+    document.querySelectorAll('[data-faall]').forEach(b => b.onclick = () => openSec(b.dataset.faall));
+    document.querySelectorAll('[data-faall-go]').forEach(b => b.onclick = () => { const el = document.getElementById(b.dataset.faallGo) || document.getElementById('faall-top'); if (el) el.scrollIntoView({ behavior: 'smooth' }); });
     const q = document.getElementById('guide-q'), norm = window.__RHNORM || (s => String(s || '').toLowerCase());
     if (q) q.oninput = () => { const v = norm(q.value); document.querySelectorAll('.guide-sec').forEach(el => { el.style.display = !v || norm(el.dataset.guideText).indexOf(v) >= 0 ? '' : 'none'; }); };
     document.querySelectorAll('[data-guide-link]').forEach(a => a.onclick = e => { e.preventDefault(); const el = document.getElementById('guide-' + a.dataset.guideLink); if (el) el.scrollIntoView({ behavior: 'smooth' }); });
@@ -363,6 +383,6 @@
         T('أيام تحصيل العملاء: <b>', 'Receivables days: <b>') + (days && v('rev') ? Math.round(v('ar') / v('rev') * days) + T(' يوم (على فترة فعلية ' + days + ' يوم)', ' days (actual ' + days + '-day period)') : T('غير متاحة — اكتب أيام الفترة الفعلية، لا نفترض 365', 'unavailable — enter the actual period days; 365 is not assumed')) + '</b>'; };
   }
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
-  E.tabs.push(['guide2', '📊 التحليل المالي']); E.views.guide2 = view; E.binds.guide2 = bind;
+  E.tabs.push(['guide2', '📊 التحليل والتقييم — صفحة واحدة']); E.views.guide2 = view; E.binds.guide2 = bind;
   window.__GUIDE = { sections: SEC.map(x => x[0]), autoAnalysis };
 })();

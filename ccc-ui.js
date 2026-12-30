@@ -192,7 +192,7 @@
       tDio: g('tdio'), tDso: g('tdso'), tDpo: g('tdpo') };
   }
   function bind() {
-    const rerender = () => { if (window.__render) window.__render(); };
+    const rerender = () => { const host = document.getElementById('faall-ccc'); if (host && host.dataset.loaded) { host.innerHTML = view(); bind(); } else if (window.__render) window.__render(); };
     const c = document.getElementById('ccc-calc'), w = document.getElementById('ccc-whatif'), rs = document.getElementById('ccc-reset');
     if (c) c.onclick = () => { ST.manual = readForm(); ST.msg = 'اتحسبت بالأرقام اللي كتبتها.'; rerender(); };
     if (w) w.onclick = () => { ST.manual = readForm(); ST.msg = 'اتحسب ماذا-لو تحت.'; rerender(); };

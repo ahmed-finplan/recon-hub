@@ -73,6 +73,7 @@
     // every page/render (grouping, closing verdicts, partners) froze the tab
     // (Chrome "wait or exit") on large journals.
     if (_rdCache && _rdCache.lines === L0 && _rdCache.from === F.from && _rdCache.to === F.to) return _rdCache.D;
+    const _Lsrc = L0; // z124: cache key must be the SOURCE array identity; L0 is reassigned by filter below, storing the filtered array made the cache never hit and every analysis recomputed everything (>10 min hang)
     const reportRows = L0;
     const jkey = l => l.reportKey || 'source-row:' + l.row;
     L0 = L0.filter(nz);
@@ -165,7 +166,7 @@
       p.open = C100(sg * (p.odr - p.ocr)); p.move = C100(sg * (p.dr - p.cr)); p.close = C100(sg * ((p.odr - p.ocr) + (p.dr - p.cr)));
       p.dr = C100(p.dr); p.cr = C100(p.cr); p.hasOpenEntries = (p.odr + p.ocr) !== 0; }));
     D.opnAll = F.from ? L0.filter(l => l.date < F.from) : []; D.L = L; D.reportRows = reportRows; D.jkey = jkey; D.big.sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
-    _rdCache = { lines: L0, from: F.from, to: F.to, D }; return D;
+    _rdCache = { lines: _Lsrc, from: F.from, to: F.to, D }; return D;
   }
   function data() { const D = reportData(); return scopeIssue(D) ? null : D; }
   // Audit/notes must run ON dirty data: unbalanced or unclassified entries are findings, not blockers.
