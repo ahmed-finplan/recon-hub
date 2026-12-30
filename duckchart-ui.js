@@ -91,9 +91,9 @@
   }
   const PRESETS = [
     ['monthly', T('إيرادات ومصروفات كل شهر', 'Revenue & expenses by month'),
-      "SELECT substr(entry_date,1,7) AS month,\n  round(sum(CASE WHEN code LIKE '4%' THEN credit-debit ELSE 0 END),2) AS revenue,\n  round(sum(CASE WHEN code LIKE '5%' OR code LIKE '6%' THEN debit-credit ELSE 0 END),2) AS expenses\nFROM journal_lines GROUP BY month ORDER BY month"],
+      "SELECT substr(CAST(entry_date AS VARCHAR),1,7) AS month,\n  round(sum(CASE WHEN CAST(code AS VARCHAR) LIKE '4%' THEN credit-debit ELSE 0 END),2) AS revenue,\n  round(sum(CASE WHEN CAST(code AS VARCHAR) LIKE '5%' OR CAST(code AS VARCHAR) LIKE '6%' THEN debit-credit ELSE 0 END),2) AS expenses\nFROM journal_lines GROUP BY month ORDER BY month"],
     ['top', T('أكبر 20 حساب مصروفات', 'Top 20 expense accounts'),
-      "SELECT code, account, round(sum(debit-credit),2) AS total\nFROM journal_lines WHERE code LIKE '5%' OR code LIKE '6%'\nGROUP BY code, account ORDER BY total DESC LIMIT 20"],
+      "SELECT code, account, round(sum(debit-credit),2) AS total\nFROM journal_lines WHERE CAST(code AS VARCHAR) LIKE '5%' OR CAST(code AS VARCHAR) LIKE '6%'\nGROUP BY code, account ORDER BY total DESC LIMIT 20"],
     ['big', T('أكبر 20 سطر قيد', '20 largest journal lines'),
       "SELECT entry_date, code, account, description, debit, credit\nFROM journal_lines ORDER BY greatest(debit,credit) DESC LIMIT 20"]
   ];
@@ -129,7 +129,7 @@
       '<div id="dc-chart1" style="width:100%;height:420px"></div><div id="dc-chart2" style="width:100%;height:420px"></div></div>';
 
     h += '<div class="card"><h4 style="color:#14285a">🦆 ' + T('استعلام SQL بـ DuckDB على قيودك', 'DuckDB SQL over your journals') + '</h4>' +
-      '<div class="hint">' + T('أول دوسة بتحمّل محرك DuckDB-Wasm (عدة ميجا) وبتجهز جدول journal_lines من سطور قيودك المحمّلة: entry_date, code, account, description, debit, credit. الاستعلامات SELECT بس. أول مرة ممكن تاخد ثواني حسب النت، وبعدها الاستعلام سريع.', 'First press downloads the DuckDB-Wasm engine (several MB) and builds journal_lines from your loaded lines: entry_date, code, account, description, debit, credit. SELECT only. First load may take seconds; queries are fast after that.') + '</div>' +
+      '<div class="hint">' + T('أول دوسة بتحمّل محرك DuckDB-Wasm (عدة ميجا) وبتجهز جدول journal_lines من سطور قيودك المحمّلة: entry_date نص بصيغة YYYY-MM-DD وكود الحساب code نص (عشان substr و LIKE يشتغلوا)، و debit/credit أرقام. لو عايز دوال تاريخ اكتب CAST(entry_date AS DATE). الاستعلامات SELECT بس. أول مرة ممكن تاخد ثواني حسب النت، وبعدها الاستعلام سريع.', 'First press downloads the DuckDB-Wasm engine (several MB) and builds journal_lines from your loaded lines: entry_date is text YYYY-MM-DD and code is text (so substr and LIKE work); debit/credit are numbers. For date functions write CAST(entry_date AS DATE). SELECT only. First load may take seconds; queries are fast after that.') + '</div>' +
       '<div class="row noprint" style="flex-wrap:wrap;gap:6px">' + PRESETS.map(p => '<button class="btn" data-dc-preset="' + p[0] + '">' + esc(p[1]) + '</button>').join('') + '</div>' +
       '<textarea id="dc-sql" dir="ltr" rows="6" style="width:100%;box-sizing:border-box;font-family:monospace;margin-top:8px">' + esc(PRESETS[0][2]) + '</textarea>' +
       '<div class="row noprint" style="margin-top:8px"><button class="btn big" id="dc-duck">🦆 ' + T('حمّل DuckDB وشغّل الاستعلام', 'Load DuckDB & run query') + '</button> <span id="dc-duck-status" class="muted"></span></div>' +
@@ -176,7 +176,7 @@
       const conn = await db.connect();
       const d = getLines();
       await db.registerFileText('journal_lines.csv', toCsv(d.lines));
-      await conn.query("CREATE OR REPLACE TABLE journal_lines AS SELECT * FROM read_csv_auto('journal_lines.csv', header=true)");
+      await conn.query("CREATE OR REPLACE TABLE journal_lines AS SELECT * FROM read_csv('journal_lines.csv', header=true, columns={'entry_date':'VARCHAR','code':'VARCHAR','account':'VARCHAR','description':'VARCHAR','debit':'DOUBLE','credit':'DOUBLE'})");
       return { db, conn, demo: d.demo, count: d.lines.length };
     })().catch(e => { duckP = null; throw e; });
     return duckP;
