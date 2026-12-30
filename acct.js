@@ -350,13 +350,14 @@
     if (!ap) ap = -rx(liabR.filter(r => !/vat|ضريب|wage|salar|رواتب|أجور|اجور|accrued|مستحق/i.test(nm(r))), /مورد|دائنو|supplier|payable/i, /^2211/).reduce((a, r) => a + r.net, 0);
     const provisions = -rows.filter(r => r['المستوى الأول'] === 'الخصوم' && /مخصص|provision/i.test(nm(r))).reduce((a, r) => a + r.net, 0); // onerous-contract etc: credit provision in liabilities, zakat must see it without manual re-entry
     const ca = bs.assetsCurrent.total, cl = bs.liabCurrent.total;
+    const prepaid = rx(curA, /مقدم|prepaid/i).reduce((a, r) => a + r.net, 0); // مقدمات لا تدخل النسبة السريعة
     const unclLiab = bs.liabOther.total, unclAssets = bs.assetsOther.total;
     const liqBlocked = Math.abs(unclLiab) > 0.005 || Math.abs(unclAssets) > 0.005; // current/non-current unknown: no liquidity verdict
     const periodLabel = daysKnown ? ('فترة ' + pdays + ' يوم') : 'فترة الميزان غير مدخلة';
     const dblPL = eqCurPL && Math.abs(net) > 0.5; const eqTot = tot.equityBook - (dblPL ? eqCurPL : 0) + net;
     const ratios = {
       'نسبة التداول (Current ratio)': !liqBlocked && cl ? ca / cl : null,
-      'النسبة السريعة (Quick ratio)': !liqBlocked && cl ? (ca - inv) / cl : null,
+      'النسبة السريعة (Quick ratio)': !liqBlocked && cl ? (ca - inv - prepaid) / cl : null,
       'نسبة النقدية (Cash ratio)': !liqBlocked && cl ? cash / cl : null,
       'رأس المال العامل (Working capital)': liqBlocked ? null : ca - cl,
       'هامش مجمل الربح %': revenue ? gross / revenue * 100 : null,
@@ -390,8 +391,8 @@
     if (merged.named && merged.named.length) sanity.push('صُنّف ' + merged.named.length + ' حساب بالاسم فقط أو بخلاف الكود (قد لا يطابق دليل حساباتك): راجعها قبل الاعتماد. ' + merged.named.slice(0, 6).map(r => (r.code ? r.code + ' ' : '') + r.name + ' → ' + r.cat).join('، '));
     { const seen = {}, dups = []; merged.t.rows.forEach(r => { const k = [r['كود الحساب'], r['اسم الحساب'], r['مدين (SAR)'], r['دائن (SAR)']].join('|'); if (seen[k] && (r['مدين (SAR)'] || r['دائن (SAR)'])) dups.push(r['كود الحساب'] + ' ' + r['اسم الحساب']); seen[k] = 1; }); if (dups.length) sanity.push('صفوف مكررة بنفس الكود والاسم والمبالغ في الميزان (' + dups.length + '): قد تكون مضافة مرتين. ' + dups.slice(0, 5).join('، ')); }
     { const rd = rows.reduce((a, r) => a + r['مدين (SAR)'], 0), rc = rows.reduce((a, r) => a + r['دائن (SAR)'], 0); if (Math.abs(rd - rc) > 1) sanity.push('الميزان لا يتوازن بعد استبعاد صفوف «No» والصفوف الأب: مدين ' + Math.round(rd) + ' ودائن ' + Math.round(rc) + ' (الفرق ' + Math.round(rd - rc) + '). راجع الصفوف المستبعدة أو المكررة.'); }
-    const mgmt = { 'نسبة التداول بعد استبعاد جاري الشركاء': !liqBlocked && cl ? (ca - partners) / cl : null, 'النسبة السريعة بعد استبعاد جاري الشركاء': !liqBlocked && cl ? (ca - inv - partners) / cl : null };
-    return { provisions, finC, pdays, daysKnown, periodLabel, annualized: false, liqBlocked, unclLiab, unclAssets, vatPct, eqCurPL, dblPL, eqTot, mgmt, sanity, unclassified: { exp: unclExp, rev: unclRev, rows: unclRows }, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, otherExpOnly, operatingExp, sellExp, opex, opProfit, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, ap, items: { rev: sect('الإيرادات', r => r['المستوى الأول'] === 'الإيرادات', -1), sales: sect('إيرادات المبيعات', r => revReclass ? ['إيرادات أخرى', 'إيرادات أخرى/غير مصنفة'].includes(r['المستوى الثاني']) : r['المستوى الثاني'] === 'إيرادات المبيعات', -1), otherRev: sect('إيرادات أخرى', r => !revReclass && ['إيرادات أخرى', 'إيرادات أخرى/غير مصنفة'].includes(r['المستوى الثاني']), -1), cogs: sect('تكلفة المبيعات', r => r['المستوى الثاني'] === 'تكلفة المبيعات', 1), exp: sect('المصروفات', r => r['المستوى الأول'] === 'المصروفات' && r['المستوى الثاني'] !== 'تكلفة المبيعات', 1) } };
+    const mgmt = { 'نسبة التداول بعد استبعاد جاري الشركاء': !liqBlocked && cl ? (ca - partners) / cl : null, 'النسبة السريعة بعد استبعاد جاري الشركاء': !liqBlocked && cl ? (ca - inv - prepaid - partners) / cl : null };
+    return { provisions, finC, pdays, daysKnown, periodLabel, annualized: false, liqBlocked, unclLiab, unclAssets, vatPct, eqCurPL, dblPL, eqTot, mgmt, sanity, unclassified: { exp: unclExp, rev: unclRev, rows: unclRows }, revenue, otherRev, cogs, gross, adminExp, dep, otherExp, otherExpOnly, operatingExp, sellExp, opex, opProfit, net, tot, bs, check, ratios, cash, ar, advances, partners, inv, prepaid, ap, items: { rev: sect('الإيرادات', r => r['المستوى الأول'] === 'الإيرادات', -1), sales: sect('إيرادات المبيعات', r => revReclass ? ['إيرادات أخرى', 'إيرادات أخرى/غير مصنفة'].includes(r['المستوى الثاني']) : r['المستوى الثاني'] === 'إيرادات المبيعات', -1), otherRev: sect('إيرادات أخرى', r => !revReclass && ['إيرادات أخرى', 'إيرادات أخرى/غير مصنفة'].includes(r['المستوى الثاني']), -1), cogs: sect('تكلفة المبيعات', r => r['المستوى الثاني'] === 'تكلفة المبيعات', 1), exp: sect('المصروفات', r => r['المستوى الأول'] === 'المصروفات' && r['المستوى الثاني'] !== 'تكلفة المبيعات', 1) } };
   }
 
   // ---- 4. Clients / suppliers
@@ -1249,7 +1250,7 @@
   function detectUnpaidCapital(lines, balances) {
     const L = (lines || []).filter(l => l && ((+l.dr || 0) || (+l.cr || 0)));
     const nm = l => String(l.acct || l.name || ''), cd = l => String(l.code || '').trim();
-    // Narration may sit in the line text only (رونق 000094: journal text
+    // Narration may sit in the line text only (الشركة 000094: journal text
     // «أثبات رأس المال ومصروفات», line text «إثبات رأس المال الغير مسدد...»).
     const narr = l => [l.ds, l.es, l.desc, l.description, l.narration, l['بيان القيد'], l['بيان السطر']].filter(Boolean).join(' ');
     const UNPAID = /غير\s*(ال)?مسدد|لم\s*يسدد|غير\s*مدفوع|لم\s*يدفع|unpaid|not\s*(yet\s*)?paid/i;

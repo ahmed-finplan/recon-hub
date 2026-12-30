@@ -361,6 +361,7 @@
     const isCurrL = o => /^2/.test(o.code) && !isAccO(o) && !isLongL(o) && (/^21/.test(o.code) || /مورد|ضريب|مستحق|دائنون|ذمم دائنة|supplier|payable|vat|accrued|tax/i.test(o.acct));
     const sum = pred => r2(Object.values(bal).filter(pred).reduce((t, o) => t + o.v, 0));
     const currA = sum(isCurrA), fixedA = sum(isFixed), invBal = sum(isInv), arBal = sum(isAR), cashBal = sum(isCash);
+    const prepaidBal = sum(o => isCurrA(o) && /مقدم|prepaid/i.test(o.acct)); // مصروفات/دفعات مقدمة: خدمة/بضاعة جاية، لا تدخل النسبة السريعة
     const currL = r2(-sum(isCurrL)), longL = r2(-sum(isLongL));
     const isAP = o => /^2/.test(o.code) && /مورد|دائنون|ذمم دائنة|supplier|payable|vendor/i.test(o.acct) && !/ضريب|vat|tax/i.test(o.acct);
     const apBal = r2(-sum(isAP));
@@ -485,9 +486,9 @@
       assetTurn: assets > 0 ? r2(rev / assets) : null, cashRatio: currL > 0 ? r2(cashBal / currL) : null,
       gross: cogs !== null && hasCogs ? r2(rev - cogs) : null, grossMargin: hasCogs && rev ? pctOf(rev - cogs, rev) : null,
       assets, liab, equity, assetsMv: r2(F2.asMv), liabMv: r2(F2.liMv), currA, fixedA, currL, longL, unclA, unclL,
-      inventory: invBal, receivables: arBal, cash: cashBal, cogs: hasCogs ? cogs : null,
+      inventory: invBal, prepaid: prepaidBal, receivables: arBal, cash: cashBal, cogs: hasCogs ? cogs : null,
       currentRatio: currL > 0 && Math.abs(unclA) < 0.01 ? ratio(currA, currL) : null,
-      quickRatio: currL > 0 && Math.abs(unclA) < 0.01 ? ratio(currA - invBal, currL) : null,
+      quickRatio: currL > 0 && Math.abs(unclA) < 0.01 ? ratio(currA - invBal - prepaidBal, currL) : null,
       liabAssets: assets > 0 ? pctOf(liab, assets) : null, roa: assets ? pctOf(ni, assets) : null, roe: equity ? pctOf(ni, equity) : null,
       arDays: dso, invTurn, invDays: dio, payables: apBal, finExp, pDays,
       arTurn, apTurn, dso, dio, dpo,
