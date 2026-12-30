@@ -5,6 +5,7 @@
   const go = d => { const S = window.__S; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; window.__render(); window.scrollTo(0, 0); }; window.__RHGO = go;
   const REP = [
     ['guide2', '📊', 'التحليل المالي', 'Financial analysis'],
+    ['faguide', '📖', 'شرح التحليل المالي (النسب والمصطلحات للفهم)', 'Financial analysis explained'],
     ['auto', '⚡', 'أتمتة الفواتير والتحليل (متأخرات، تذكيرات، توقّع)', 'Invoice automation & analysis (overdue, reminders, forecast)'],
     ['verify', '✅', 'مدقق الأرقام والشذوذ والملخص (كل رقم بمصدره وحسابه)', 'Figure verifier, anomalies & brief (every figure sourced)'],
     ['notes', '🔎', 'تقارير Audit — مراجعة القيود والشركةحظات', 'Audit reports — entry review & notes'],
@@ -165,6 +166,7 @@
     ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'],
     ['#', 'التحليل المالي', 'Financial analysis'],
     ['guide2', '📊 التحليل المالي', '📊 Financial analysis'],
+    ['faguide', '📖 شرح التحليل المالي', '📖 Financial analysis explained'],
     ['auto', '⚡ أتمتة الفواتير والتحليل', '⚡ Invoice automation & analysis'],
     ['verify', '✅ مدقق الأرقام والشذوذ والملخص', '✅ Figure verifier, anomalies & brief'],
     ['sales', '📈 تحليل المبيعات', '📈 Sales analysis'],
