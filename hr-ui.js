@@ -18,12 +18,14 @@
     acct: { sal: 'رواتب وأجور', gosiExp: 'تأمينات اجتماعية — حصة صاحب العمل', gosiPay: 'تأمينات اجتماعية مستحقة', salPay: 'رواتب مستحقة', adv: 'سلف موظفين', dedPay: 'خصومات مستحقة للغير', bank: 'البنك (تحويل رواتب)', cash: 'الخزينة (كاش)' },
     tax: { country: 'SA', kind: 'technical', amount: '', rate: '' }, ocr: null, msg: '', q: '',
     complaints: [], mudadLog: {}, payDates: { bank: '', cash: '' }, bankMatch: null,
-    hist: [], events: [], stmtEmp: 0, stmtReason: 'working', stmtDate: '', form: {} });
+    hist: [], events: [], stmtEmp: 0, stmtReason: 'working', stmtDate: '', form: {},
+    gsheet: { url: '', exec: '', token: '', tab: 'الموظفون', last: '', lastMsg: '' } });
   let S = DEF();
   try { const raw = typeof localStorage !== 'undefined' && localStorage.getItem(LS); if (raw) S = Object.assign(DEF(), JSON.parse(raw)); } catch (e) { /* fresh */ }
   S.complaints = S.complaints || []; S.mudadLog = S.mudadLog || {};
   S.payDates = Object.assign({ bank: '', cash: '' }, S.payDates || {});
   S.hist = S.hist || []; S.events = S.events || []; S.form = S.form || {};
+  S.gsheet = Object.assign({ url: '', exec: '', token: '', tab: 'الموظفون', last: '', lastMsg: '' }, S.gsheet || {});
   const save = () => { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { /* quota */ } };
   const rerender = () => { save(); if (window.__render) window.__render(); };
   const toast = m => { if (H().toast) H().toast(m); };
@@ -227,6 +229,54 @@
   }
   const sampleRows = () => [COLS.map(c => T(c[1], c[2]))].concat(SAMPLE.map(e => COLS.map(c => e[c[0]])));
   const empRows = () => [COLS.map(c => T(c[1], c[2]))].concat(S.emps.map(e => COLS.map(c => c[0] === 'nat' ? (e.nat === 'nonsaudi' ? T('غير سعودي', 'Non-Saudi') : T('سعودي', 'Saudi')) : c[0] === 'payMethod' ? (e.payMethod === 'cash' ? T('كاش', 'Cash') : T('بنك', 'Bank')) : c[0] === 'mudad' ? (isMudad(e) ? T('نعم', 'Yes') : T('لا', 'No')) : e[c[0]])));
+  /* ---------- Google Sheet / Drive sync (employees master, update once) ----------
+     Best route: Sheet stays private in Drive; a bound Apps Script Web App
+     (deployed by the owner, token-checked) reads/writes it. Direct gviz CSV
+     pull also works but needs anyone-with-link sharing — NOT recommended for
+     iqama/IBAN data, and the UI says so. Nothing syncs until a button press. */
+  const parseSheetId = u => { const m = String(u || '').match(/spreadsheets\/d\/([A-Za-z0-9_-]{20,})/) || String(u || '').trim().match(/^([A-Za-z0-9_-]{20,})$/); return m ? m[1] : ''; };
+  const gvizUrl = (u, tab) => { const id = parseSheetId(u); return id ? 'https://docs.google.com/spreadsheets/d/' + id + '/gviz/tq?tqx=out:csv&sheet=' + encodeURIComponent(tab || 'الموظفون') : ''; };
+  const empRowsAr = () => [COLS.map(c => c[1])].concat(S.emps.map(e => COLS.map(c => c[0] === 'nat' ? (e.nat === 'nonsaudi' ? 'غير سعودي' : 'سعودي') : c[0] === 'payMethod' ? (e.payMethod === 'cash' ? 'كاش' : 'بنك') : c[0] === 'mudad' ? (isMudad(e) ? 'نعم' : 'لا') : (e[c[0]] == null ? '' : e[c[0]]))));
+  function appsScriptCode(token, tab) {
+    return ['// Recon Hub HR <-> Google Sheet (bound script, private sheet)',
+      "const TOKEN = '" + String(token || 'CHANGE_ME').replace(/'/g, '') + "';",
+      "const TAB = '" + String(tab || 'الموظفون').replace(/'/g, '') + "';",
+      'function out_(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}',
+      'function sheet_(){const ss=SpreadsheetApp.getActiveSpreadsheet();return ss.getSheetByName(TAB)||ss.getSheets()[0];}',
+      'function doGet(e){if(!e||e.parameter.token!==TOKEN)return out_({ok:false,error:"bad token"});',
+      '  return out_({ok:true,rows:sheet_().getDataRange().getDisplayValues()});}',
+      'function doPost(e){let b;try{b=JSON.parse(e.postData.contents);}catch(x){return out_({ok:false,error:"bad json"});}',
+      '  if(b.token!==TOKEN)return out_({ok:false,error:"bad token"});',
+      '  const rows=b.rows||[];if(!rows.length)return out_({ok:false,error:"no rows"});',
+      '  const sh=sheet_();sh.clearContents();',
+      '  sh.getRange(1,1,rows.length,rows[0].length).setValues(rows);',
+      '  return out_({ok:true,written:rows.length-1});}'].join('\n');
+  }
+  async function gsheetPull() {
+    const g = S.gsheet;
+    if (g.exec && g.token) {
+      const r = await fetch(g.exec + (g.exec.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(g.token));
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || 'Apps Script error');
+      return importRows(j.rows || []);
+    }
+    const u = gvizUrl(g.url, g.tab);
+    if (!u) throw new Error(T('الصق رابط Google Sheet الأول، أو رابط Apps Script ‏/exec + كلمة السر للربط الخاص.', 'Paste the Google Sheet link first, or the Apps Script /exec URL + token for private sync.'));
+    const r = await fetch(u);
+    const t = await r.text();
+    if (!r.ok || /<html/i.test(t.slice(0, 200))) throw new Error(T('الشيت مش متاح بالرابط المباشر (خاص). استخدم ربط Apps Script الخاص — ما تشاركش الشيت Anyone with the link وفيه هويات وIBAN.', 'Sheet is private for direct link pull. Use the private Apps Script route — do not share anyone-with-link with iqama/IBAN data.'));
+    return importRows(parseCSV(t));
+  }
+  async function gsheetPush() {
+    const g = S.gsheet;
+    if (!g.exec || !g.token) throw new Error(T('الدفع للشيت محتاج رابط Apps Script ‏/exec + كلمة السر (زر نسخ كود الربط تحت).', 'Push needs the Apps Script /exec URL + token (copy-code button below).'));
+    if (!S.emps.length) throw new Error(T('مفيش موظفين في الأداة لدفعهم للشيت.', 'No employees in the tool to push.'));
+    const r = await fetch(g.exec, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ token: g.token, rows: empRowsAr() }) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'Apps Script error');
+    return j;
+  }
   function bankTransferRows() {
     return [[T('الشهر', 'Month'), T('اسم المستفيد', 'Beneficiary'), T('الهوية/الإقامة', 'ID/Iqama'), T('البنك', 'Bank'),
       'IBAN', T('رقم الحساب', 'Account no.'), T('صافي التحويل', 'Net transfer'), T('العملة', 'Currency'),
@@ -671,6 +721,22 @@
       '<input id="hr-file" type="file" accept=".xlsx,.xls,.csv" style="width:100%"></label>' +
       '<div class="hint">' + T('الأعمدة: ' + COLS.map(c => c[1]).join('، ') + '. الاسم وراتب أكبر من صفر شرط للقبول، والصفوف الناقصة تُتخطى ويتقال عددها.', 'Columns: ' + COLS.map(c => c[2]).join(', ') + '. Name and salary > 0 required; incomplete rows are skipped and counted.') + '</div>');
 
+    /* Google Sheet / Drive master */
+    const gs = S.gsheet;
+    h += card(T('🔗 ربط Google Sheet / Drive — بيانات الموظفين مرة واحدة', '🔗 Google Sheet / Drive sync — update employees once'),
+      '<div class="hint">' + T('الأفضل: الشيت على Drive هو المصدر الوحيد، حدّث فيه مرة واحدة واسحب هنا، أو عدّل هنا وادفع للشيت. الربط الخاص الآمن بـApps Script (الشيت يفضل خاص، فيه هويات وIBAN — ما تشاركوش Anyone with the link). مفيش مزامنة إلا لما تدوس زرار.', 'Best: the Drive Sheet is the single source — update once there and pull here, or edit here and push. Private Apps Script route (sheet stays private; iqama/IBAN inside — never anyone-with-link). Nothing syncs until you press a button.') + '</div>' +
+      grid(inp('hr-gs-url', T('رابط Google Sheet', 'Google Sheet link'), gs.url, 'url', 'placeholder="https://docs.google.com/spreadsheets/d/..." dir="ltr"') +
+        inp('hr-gs-tab', T('اسم التبويب', 'Tab name'), gs.tab || 'الموظفون') +
+        inp('hr-gs-exec', T('رابط Apps Script ‏/exec (للربط الخاص)', 'Apps Script /exec URL (private sync)'), gs.exec, 'url', 'placeholder="https://script.google.com/macros/s/.../exec" dir="ltr"') +
+        inp('hr-gs-token', T('كلمة سر الربط', 'Sync token'), gs.token, 'text', 'dir="ltr" placeholder="token"')) +
+      '<p><button class="btn" id="hr-gs-pull">' + T('⬇ سحب من الشيت للأداة', '⬇ Pull Sheet → tool') + '</button> ' +
+      '<button class="btn" id="hr-gs-push">' + T('⬆ دفع من الأداة للشيت', '⬆ Push tool → Sheet') + '</button> ' +
+      '<button class="btn" id="hr-gs-code">' + T('📋 نسخ كود Apps Script', '📋 Copy Apps Script code') + '</button> ' +
+      '<button class="btn" id="hr-gs-token-gen">' + T('🔑 توليد كلمة سر', '🔑 Generate token') + '</button> ' +
+      '<button class="btn" id="hr-gs-open">' + T('↗ فتح الشيت على Drive', '↗ Open Sheet in Drive') + '</button></p>' +
+      '<div class="hint">' + T('التجهيز مرة واحدة: افتح الشيت ← Extensions ← Apps Script ← الصق الكود (زر النسخ) ← Deploy ← Web app ← Execute as: Me ← Who has access: Anyone ← انسخ رابط /exec وحطه فوق مع نفس كلمة السر. السحب بيحدّث بالهوية/الكود ويضيف الجديد، والدفع بيكتب الموظفين الحاليين كلهم في التبويب.', 'One-time setup: open Sheet → Extensions → Apps Script → paste code (copy button) → Deploy → Web app → Execute as: Me → Who has access: Anyone → paste the /exec URL above with the same token. Pull updates by ID/code and adds new; push writes all current employees to the tab.') +
+      (gs.last ? '<br><b>' + T('آخر مزامنة: ', 'Last sync: ') + esc(gs.last) + (gs.lastMsg ? ' — ' + esc(gs.lastMsg) : '') + '</b>' : '') + '</div>');
+
     /* add employee + table */
     h += card(T('➕ إضافة موظف يدويًا', '➕ Add employee manually'), grid(
       inp('hr-name', T('اسم الموظف *', 'Name *'), '') + inp('hr-idno', T('الهوية/الإقامة', 'ID/Iqama'), '') +
@@ -995,6 +1061,32 @@
       const nq = $('hr-q'); if (nq) { nq.focus(); try { nq.setSelectionRange(pos, pos); } catch (x) {} } });
     on('hr-sample', 'onclick', () => downloadXLSX('نموذج-موظفين-HR.xlsx', sampleRows(), 'الموظفون'));
     on('hr-export', 'onclick', () => downloadXLSX('موظفين-HR.xlsx', empRows(), 'الموظفون'));
+    const gsSave = () => { const g = id => { const e = $(id); return e ? e.value.trim() : ''; };
+      S.gsheet.url = g('hr-gs-url'); S.gsheet.tab = g('hr-gs-tab') || 'الموظفون';
+      S.gsheet.exec = g('hr-gs-exec'); S.gsheet.token = g('hr-gs-token'); save(); };
+    ['hr-gs-url', 'hr-gs-tab', 'hr-gs-exec', 'hr-gs-token'].forEach(id => on(id, 'onchange', gsSave));
+    on('hr-gs-token-gen', 'onclick', () => { gsSave();
+      S.gsheet.token = 'rh-' + Array.from(crypto.getRandomValues(new Uint8Array(12))).map(b => b.toString(16).padStart(2, '0')).join('');
+      S.msg = T('اتولدت كلمة سر جديدة — انسخ كود Apps Script بعدها عشان الكود يشيل نفس الكلمة.', 'New token generated — copy the Apps Script code after this so it carries the same token.'); rerender(); });
+    on('hr-gs-code', 'onclick', () => { gsSave();
+      if (!S.gsheet.token) { toast(T('ولّد كلمة سر الأول.', 'Generate a token first.')); return; }
+      const code = appsScriptCode(S.gsheet.token, S.gsheet.tab);
+      const done = () => toast(T('اتنسخ كود Apps Script — الصقه في الشيت: Extensions ← Apps Script.', 'Apps Script code copied — paste it in the Sheet: Extensions → Apps Script.'));
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done).catch(() => download('recon-hub-gsheet-apps-script.txt', code, 'text/plain'));
+      else download('recon-hub-gsheet-apps-script.txt', code, 'text/plain'); });
+    on('hr-gs-open', 'onclick', () => { gsSave(); const id = parseSheetId(S.gsheet.url);
+      window.open(id ? 'https://docs.google.com/spreadsheets/d/' + id + '/edit' : 'https://drive.google.com/drive/my-drive', '_blank'); });
+    on('hr-gs-pull', 'onclick', () => { gsSave(); toast(T('بيسحب من الشيت…', 'Pulling from Sheet…'));
+      gsheetPull().then(r => { S.gsheet.last = new Date().toLocaleString(); S.gsheet.lastMsg = 'pull +' + r.added + ' / ~' + r.updated + ' / skip ' + r.skipped;
+        S.msg = r.error ? T('الشيت ما فيهوش عمود «اسم الموظف» أو فاضي؛ راجع التبويب والعناوين.', 'Sheet empty or no employee-name column; check tab/headers.')
+          : T('اتسحب من Google Sheet: أُضيف ' + r.added + '، حُدّث ' + r.updated + '، تُخطي ' + r.skipped + ' صف ناقص.', 'Pulled from Google Sheet: ' + r.added + ' added, ' + r.updated + ' updated, ' + r.skipped + ' skipped.');
+        rerender(); }).catch(e => { S.msg = '⚠ ' + (e && e.message || e); rerender(); }); });
+    on('hr-gs-push', 'onclick', () => { gsSave();
+      if (window.confirm && !confirm(T('الدفع هيكتب الموظفين الحاليين (' + S.emps.length + ') في تبويب الشيت ويستبدل اللي فيه. أكمل؟', 'Push writes current employees (' + S.emps.length + ') over the Sheet tab. Continue?'))) return;
+      toast(T('بيدفع للشيت…', 'Pushing to Sheet…'));
+      gsheetPush().then(j => { S.gsheet.last = new Date().toLocaleString(); S.gsheet.lastMsg = 'push ' + j.written;
+        S.msg = T('اتدفع للشيت: ' + j.written + ' موظف. حدّث بعد كده في مكان واحد بس.', 'Pushed to Sheet: ' + j.written + ' employees. Update in one place only from now.');
+        rerender(); }).catch(e => { S.msg = '⚠ ' + (e && e.message || e); rerender(); }); });
     on('hr-mudad', 'onclick', () => { const miss = S.emps.filter(e => !e.iban).length, notReg = paySplit().notMudad.length;
       if (miss || notReg) toast('⚠ ' + T('في ملف مدد: ' + miss + ' بدون IBAN، و' + notReg + ' غير مسجلين في مدد — راجعهم قبل الرفع.', 'Mudad file: ' + miss + ' without IBAN, ' + notReg + ' not registered — review before upload.'));
       downloadXLSX('ملف-رواتب-مدد-' + S.period + '.xlsx', mudadRows(), 'Mudad'); });
@@ -1178,7 +1270,7 @@
     taxCalc, convert, sampleRows, mudadRows, qiwaRows, journalRows, TAX, COLS,
     leaveInfo, ibanValid, paySplit, isMudad, bankTransferRows, cashRows, payrollSampleRows,
     importPayrollRows, matchBankRows, complaintStats, snapshotPeriod, addEvent, deleteEvent,
-    eosCalc, empStatement, statementRows, statementHTML, leaveFormHTML, resignationHTML, fixedWage, EV_TYPES,
+    eosCalc, parseSheetId, gvizUrl, appsScriptCode, empRowsAr, gsheetPull, gsheetPush, empStatement, statementRows, statementHTML, leaveFormHTML, resignationHTML, fixedWage, EV_TYPES,
     _set: s => { S = Object.assign(DEF(), s); window.__HR.state = S; } };
   const E = window.EXT = window.EXT || { tabs: [], views: {}, binds: {} };
   if (!E.tabs.some(t => t[0] === 'hr')) E.tabs.push(['hr', T('👥 الموظفون وHR', '👥 Employees & HR')]);
