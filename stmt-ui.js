@@ -106,7 +106,7 @@
       const ds = normCcTxt(l.ds), dsAll = normCcTxt((l.ds || '') + ' ' + (l.es || ''));
       let to = '', why = '';
       const rule = CC_DOC_RULES.find(r => String(l.no || '').replace(/^0+/, '') === r.no && l.date === r.date && l.code === r.code && Math.abs((l.dr || 0) - r.amt) < 0.01 && dsAll.indexOf(r.inv) >= 0 && dsAll.indexOf('فينيل') >= 0 && centers.indexOf(r.to) >= 0);
-      if (rule) { to = rule.to; why = 'قاعدة موثقة: عقد فينيل إبراهيم فهد فاتورة ' + rule.inv + ' (قيد ' + l.no + ') بلا مركز، وموثق لمدارس التربية الإسلامية بمراجعة API رونق 2026-12-13'; }
+      if (rule) { to = rule.to; why = 'قاعدة موثقة: عقد فينيل إبراهيم فهد فاتورة ' + rule.inv + ' (قيد ' + l.no + ') بلا مركز، وموثق لمدارس التربية الإسلامية بمراجعة API الشركة 2026-12-13'; }
       else {
         const hits = centers.filter(c => phrase[c] && new RegExp('(مشروع|لمشروع|بمشروع|مشروف|موقع|عمال)[^/]{0,30}' + escRe(phrase[c])).test(ds));
         if (hits.length === 1 && hits[0] !== cur && !(cur && phrase[cur] && ds.indexOf(phrase[cur]) >= 0)) { to = hits[0]; why = 'بيان القيد يذكر المشروع صراحة: «' + phrase[to] + '»'; }
@@ -115,9 +115,18 @@
     });
     return out;
   }
+  let _linesCache = null;
   function lines() {
+    const d0 = jds(); if (!d0) { _linesCache = null; return null; }
+    const dsAll = H().S.ds || [];
+    // Cache key: journal dataset + rows identity and every other dataset identity
+    // (chart/type files affect classification). Pull/load replaces dataset objects,
+    // so identity change = recompute; same objects = same lines, no re-parse.
+    if (_linesCache && _linesCache.d === d0 && _linesCache.rows === d0.rows && _linesCache.ds.length === dsAll.length && _linesCache.ds.every((x, i) => x === dsAll[i] && _linesCache.dsRows[i] === x.rows)) {
+      Object.assign(META, _linesCache.meta); return _linesCache.out;
+    }
     META.badDates=0; META.badAmounts=0; META.subcent=0; META.subcentDebitMicro=0; META.subcentCreditMicro=0; META.noCur=true; META.chartIssue=false;
-    const d = jds(); if (!d) return null; const hx = n => d.headers.indexOf(n), hf = a => { for (let i = 0; i < a.length; i++) { const j = hx(a[i]); if (j >= 0) return j; } return -1; };
+    const d = d0; const hx = n => d.headers.indexOf(n), hf = a => { for (let i = 0; i < a.length; i++) { const j = hx(a[i]); if (j >= 0) return j; } return -1; };
     const iAt = hf(['المرفقات', 'عدد المرفقات', 'مرفقات', 'مرفق', 'Attachments', 'attachments', 'Attachment', 'Files', 'files']), attN = v => { const t = String(v == null ? '' : v).trim(); if (!t) return 0; if (/^(0|لا|لا يوجد|no|none|false|-)$/i.test(t)) return 0; const n = parseFloat(t.replace(/,/g, '')); return isFinite(n) ? n : 1; };
     const iId = hf(['معرف القيد', 'معرّف القيد', 'الرقم التسلسلي', 'journal_id', 'id', 'ID']), iTy = hf(['نوع القيد', 'نوع المصدر', 'المصدر', 'النوع']), iBr = hf(['الفرع', 'branch']), iCo = hf(['معرف الشركة', 'كود الشركة', 'الشركة', 'اسم الشركة', 'company_id', 'Company ID', 'Company', 'Company Name', 'company']);
     const iClass=hf(['تصنيف الحساب المعتمد','Verified Account Classification','verified_account_classification']);
@@ -161,7 +170,10 @@
       const iCode = hf(JH.code), iAcct = hf(JH.acct); let _code = iCode >= 0 ? String(r[iCode] || '').trim() : '', _acct = iAcct >= 0 ? String(r[iAcct] || '').trim() : ''; if (!_code && _acct) { const _m = ARD(_acct).match(/^\s*([1-6]\d{0,7})\s*[-–—:]?\s+(.+)$/); if (_m) { _code = _m[1]; _acct = _m[2].trim() || _acct; } }
       return { exactDebitMicro, exactCreditMicro, partner: meta(hf(['العميل/المورد', 'العميل', 'المورد', 'partner', 'Partner'])), acctId: meta(hf(['معرف الحساب', 'account_id', 'معرّف الحساب'])), acctType: typeByCN[_code + '|' + _acct] || typeByCode[_code] || meta(iClaimedClass), reportCashClass:verified, reportClaimedClass:meta(iClaimedClass), reportCurrency:meta(iCur).toUpperCase(), sourceDebit, sourceCredit, reportKey, reportId, reportCompany: meta(iCo), reportBranch: meta(iBr), reportType: meta(iTy), id: (d.name || d.file || 'f') + '#' + (i + 1), row: i + 1, src: hf(JH.src) >= 0 ? String(r[hf(JH.src)] || '').trim() : '', date, no, ek, ds: String(r[Math.max(hf(JH.ds), hf(JH.es))] || '').trim(), es: hf(JH.es) >= 0 ? String(r[hf(JH.es)] || '').trim() : '', code: _code, acct: _acct, drc, crc, dr: drc / 100, cr: crc / 100, cc: hf(JH.cc) >= 0 ? String(r[hf(JH.cc)] || '').trim() : '', ccpct: hx('نسبة مركز التكلفة') >= 0 ? String(r[hx('نسبة مركز التكلفة')] || '').trim() : '', att: iAt >= 0 ? attN(r[iAt]) : undefined };
     }).filter(l => { if (!realDate(l.date)) { META.badDates++; return false; } return true; });
-    out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; META.unclassified = out.filter(l => !/^[1-6]/.test(l.code || '')).length; return reclassCc(out);
+    out.forEach(l => { if (!l.no && !l.ek) META.blankNo++; if (!l.ek) l.ek = 'x' + l.row; }); META.n = out.length; META.unclassified = out.filter(l => !/^[1-6]/.test(l.code || '')).length;
+    const finalOut = reclassCc(out);
+    _linesCache = { d, rows: d.rows, ds: dsAll.slice(), dsRows: dsAll.map(x => x.rows), out: finalOut, meta: Object.assign({}, META) };
+    return finalOut;
   }
   const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
   // FIFO ageing of open items: open side = debits for customers, credits for suppliers

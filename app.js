@@ -649,7 +649,12 @@
     const here = I18N.en() ? 'You are here' : 'أنت هنا';
     $('tabs').innerHTML = VIS.map((t, i) => t[0] === '#' ? '<span class="mgrp' + (grpIsOn[i] ? ' on' : '') + '">' + (grpIsOn[i] ? '▶ ' : '') + t[1] + '</span>'
       : '<button data-t="' + t[0] + '" class="' + (activeKey === t[0] ? 'on' : '') + '"' + (activeKey === t[0] ? ' aria-current="page"' : '') + '>' + (activeKey === t[0] ? '<span class="rh-here">📍 ' + here + '</span>' : '') + t[1] + '</button>').join('');
-    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; render(); window.scrollTo(0,0); });
+    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d;
+      // Paint a loading note first and yield to the browser before the heavy
+      // synchronous report compute, so the click never looks frozen.
+      const vw = $('view'); if (vw) vw.innerHTML = '<div class="card" style="text-align:center;padding:28px;font-size:15px">⏳ ' + (I18N.en() ? 'Loading…' : 'جارٍ التحميل…') + '</div>';
+      window.scrollTo(0, 0);
+      requestAnimationFrame(() => setTimeout(render, 0)); });
     // bring the lit item into view inside the menu so Ahmed sees it at once
     const onBtn = document.querySelector('#tabs button.on');
     if (onBtn && onBtn.scrollIntoView) setTimeout(() => { try { onBtn.scrollIntoView({ block: 'center' }); } catch (e) { onBtn.scrollIntoView(); } }, 0);

@@ -66,8 +66,13 @@
   const NOCC = () => T('بدون مركز تكلفة', 'No cost center');
   const C100 = x => (x / 100) || 0; // cents (possibly fractional from sub-cent lines) -> currency, exact; rounding is display-only via fmt
   const nz = l => ((l.drc || 0) !== 0 || (l.crc || 0) !== 0);
+  let _rdCache = null;
   function reportData() {
     const S = window.__STMT; if (!S || !S.lines) return null; let L0; try { L0 = S.lines(); } catch (e) { L0 = null; } if (!L0 || !L0.length) return null;
+    // Same parsed lines + same period = same report data. Recomputing this on
+    // every page/render (grouping, closing verdicts, partners) froze the tab
+    // (Chrome "wait or exit") on large journals.
+    if (_rdCache && _rdCache.lines === L0 && _rdCache.from === F.from && _rdCache.to === F.to) return _rdCache.D;
     const reportRows = L0;
     const jkey = l => l.reportKey || 'source-row:' + l.row;
     L0 = L0.filter(nz);
@@ -159,7 +164,8 @@
     [D.partners, D.custodies].forEach((o, ix) => Object.keys(o).forEach(k => { const p = o[k], sg = ix === 0 ? -1 : 1; // partner: cr-dr ; custody: dr-cr
       p.open = C100(sg * (p.odr - p.ocr)); p.move = C100(sg * (p.dr - p.cr)); p.close = C100(sg * ((p.odr - p.ocr) + (p.dr - p.cr)));
       p.dr = C100(p.dr); p.cr = C100(p.cr); p.hasOpenEntries = (p.odr + p.ocr) !== 0; }));
-    D.opnAll = F.from ? L0.filter(l => l.date < F.from) : []; D.L = L; D.reportRows = reportRows; D.jkey = jkey; D.big.sort((a, b) => Math.abs(b.v) - Math.abs(a.v)); return D;
+    D.opnAll = F.from ? L0.filter(l => l.date < F.from) : []; D.L = L; D.reportRows = reportRows; D.jkey = jkey; D.big.sort((a, b) => Math.abs(b.v) - Math.abs(a.v));
+    _rdCache = { lines: L0, from: F.from, to: F.to, D }; return D;
   }
   function data() { const D = reportData(); return scopeIssue(D) ? null : D; }
   // Audit/notes must run ON dirty data: unbalanced or unclassified entries are findings, not blockers.
@@ -281,7 +287,9 @@
     const asMv = gP(l => grpL(l) === '1', 1).t, liMv = gP(l => grpL(l) === '2', -1).t, eqMv = gP(l => grpL(l) === '3', -1, (D.L || []).filter(l => !ck.has(jk(l)))).t;
     return { rev, exp, as, li, eq, asMv, liMv, eqMv, ni: rev.t - exp.t, ...opSplit(incLines) };
   }
-  function mappedCc(D, l) { try { if (!window.__LINKMAP) return ''; const k = l.ek || (l.date + '|' + l.no); const ent = (D.L || []).filter(q => (q.ek || (q.date + '|' + q.no)) === k); return window.__LINKMAP.ccForEntry(ent) || ''; } catch (e) { return ''; } }
+  function mappedCc(D, l) { try { if (!window.__LINKMAP) return ''; const k = l.ek || (l.date + '|' + l.no);
+    if (!D._entMap) { D._entMap = {}; (D.L || []).forEach(q => { const kk = q.ek || (q.date + '|' + q.no); (D._entMap[kk] = D._entMap[kk] || []).push(q); }); }
+    return window.__LINKMAP.ccForEntry(D._entMap[k] || [l]) || ''; } catch (e) { return ''; } }
   // Cost-center shares of one line: Daftra raw "name (pct%), name (pct%)" keeps its
   // percentages; a stored pull without percentages splits equally and is flagged approx.
   // A line tagged to several centers is NEVER its own fake center ("A + B").
@@ -335,8 +343,11 @@
     return sec(T('التحليل المالي (تلقائي من بياناتك)', 'Financial analysis (automatic)'), '<ul style="font-size:13px;line-height:1.9;margin:0;padding-inline-start:20px">' + L.map(x => '<li>' + x + '</li>').join('') + '</ul><div style="font-size:11px;color:#555;margin-top:4px">' + T('تحليل آلي مبني على القيود المحمّلة، راجعه قبل الاعتماد.', 'Automatic analysis from the loaded entries; review before relying on it.') + '</div>');
   }
   // Automatic financial analysis for the guide page: SAME reportData()/fin() source and period as the comprehensive report.
+  let _anaCache = null;
   function rhAnalysis() {
     const D = dataAudit(); if (!D) return null;
+    let _fp = ''; try { _fp = (window.__LINKMAP && window.__LINKMAP.list ? JSON.stringify(window.__LINKMAP.list()) : '') + '|' + (localStorage.getItem('rh-contracts') || '') + '|' + ((H().S && H().S.ds) || []).length; } catch (e) { }
+    if (_anaCache && _anaCache.D === D && _anaCache.fp === _fp) return _anaCache.A;
     const r2 = v => Math.round((+v || 0) * 100) / 100, F2 = fin(D), O = ownerData(D);
     const bs = (D.opnAll || []).concat(D.L || []);
     const bal = {}; bs.forEach(l => { const k = l.code + '|' + l.acct; const o = bal[k] = bal[k] || { code: String(l.code || ''), acct: String(l.acct || ''), v: 0 }; o.v += (l.dr || 0) - (l.cr || 0); });
@@ -469,7 +480,7 @@
         } else Y.src = Y.src || T('قيود ' + yr + ' قبل الإقفال', yr + ' entries pre-closing');
       });
     } catch (e) { }
-    return { from: D.from, to: D.to, lines: (D.L || []).length, rev, exp, ni, opProfit, otherNet, otherRev, otherExp, margin: pctOf(ni, rev), expRatio: pctOf(exp, rev),
+    const _A = { from: D.from, to: D.to, lines: (D.L || []).length, rev, exp, ni, opProfit, otherNet, otherRev, otherExp, margin: pctOf(ni, rev), expRatio: pctOf(exp, rev),
       years, yearList: yList, ccList: PR, wc: r2(currA - currL), debtEquity: equity ? r2(liab / equity) : null,
       assetTurn: assets > 0 ? r2(rev / assets) : null, cashRatio: currL > 0 ? r2(cashBal / currL) : null,
       gross: cogs !== null && hasCogs ? r2(rev - cogs) : null, grossMargin: hasCogs && rev ? pctOf(rev - cogs, rev) : null,
@@ -495,6 +506,7 @@
       partners: PD ? PD.rows.map(x => ({ name: x.p.name, open: r2(x.openDisp), openSrc: x.openSrc, openNone: x.openNone, close: r2(x.p.close) })) : [],
       partnerTotal: PD ? r2(PD.tot.close) : null, depMissing,
       audit: { bad: O.bad, warnings: warnings.length, warnList: warnings.slice(0, 8), balanceDiff: O.nb, tieDiff: r2(dr - cr), cliOverdue: O.cliOd, supOverdue: O.supOd, clients: O.cliT, suppliers: O.supT } };
+    _anaCache = { D, fp: _fp, A: _A }; return _A;
   }
   window.__RHANALYSIS = rhAnalysis;
   function fullReport(D) { TWO = true; try { return FULLV.v === 'owner' ? ownerReport(D) : fullReport0(D); } finally { TWO = true; } }
