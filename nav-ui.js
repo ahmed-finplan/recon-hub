@@ -6,6 +6,7 @@
   const REP = [
     ['guide2', '📊', 'التحليل والتقييم — صفحة واحدة (تحليل + شرح بالأمثلة + Valuation + CCC)', 'Analysis & valuation — one page'],
     ['auto', '⚡', 'أتمتة الفواتير والتحليل (متأخرات، تذكيرات، توقّع)', 'Invoice automation & analysis (overdue, reminders, forecast)'],
+    ['recur', '🔁', 'المصروفات المتكررة والاشتراكات (كشف من القيود + الاستحقاق الجاي + آخر أدوات GitHub)', 'Recurring expenses & subscriptions (detected from journals + next due + latest GitHub tools)'],
     ['verify', '✅', 'مدقق الأرقام والشذوذ والملخص (كل رقم بمصدره وحسابه)', 'Figure verifier, anomalies & brief (every figure sourced)'],
     ['notes', '🔎', 'تقارير Audit — مراجعة القيود والشركةحظات', 'Audit reports — entry review & notes'],
     ['full:owner', '👑', 'تقرير صاحب رأس المال', 'Owner report'],
@@ -166,6 +167,7 @@
     ['#', 'التحليل المالي', 'Financial analysis'],
     ['guide2', '📊 التحليل والتقييم — صفحة واحدة', '📊 Analysis & valuation — one page'],
     ['auto', '⚡ أتمتة الفواتير والتحليل', '⚡ Invoice automation & analysis'],
+    ['recur', '🔁 المصروفات المتكررة والاشتراكات', '🔁 Recurring expenses & subscriptions'],
     ['verify', '✅ مدقق الأرقام والشذوذ والملخص', '✅ Figure verifier, anomalies & brief'],
     ['sales', '📈 تحليل المبيعات', '📈 Sales analysis'],
     ['inv', '📦 تقرير المخزون', '📦 Inventory report'],
