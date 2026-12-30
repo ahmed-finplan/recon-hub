@@ -101,8 +101,8 @@
     ['Actual Budget 26.12.0 (01/12/2026)', 'MIT', T('قواعد تصنيف تلقائي وميزانية محلية أولًا', 'Auto-categorisation rules, local-first budgeting'), T('مرشح تالي: قواعد تصنيف بمعاينة قبل التطبيق', 'Next candidate: categorisation rules with preview before applying')],
     ['ezBookkeeping 2.2.0 (21/11/2026)', 'MIT', T('مالية شخصية مستضافة ذاتيًا', 'Self-hosted personal finance, recent release 21 Nov 2026'), T('تطبيق كامل بسيرفر، مش مكتبة تتركب هنا', 'Full server app, not a library to embed here')],
     ['Invoice Ninja / Akaunting', 'Elastic / BSL', T('فواتير متكررة وبوابة عميل', 'Recurring invoices, client portal'), T('الفواتير المتكررة فكرة مفيدة، الترخيص يمنع نسخ الكود', 'Recurring invoices is a useful idea; licence bars copying code')],
-    ['DuckDB-Wasm', 'MIT', T('استعلام SQL سريع على ملفات كبيرة داخل المتصفح', 'Fast SQL over large files in the browser'), T('مؤجل: حجمه ~7.7MB مضغوط وهيبطئ الأداة، وانت بتشتكي من البطء', 'Deferred: ~7.7MB gzipped would slow the tool you already find slow')],
-    ['Apache ECharts 6.1', 'Apache-2.0', T('رسوم بيانية متقدمة (سداسية، خرائط حرارية، Sankey)', 'Advanced charts (gauge, heatmap, Sankey)'), T('مؤجل: مكتبة تقيلة، الرسوم الحالية خفيفة وكافية دلوقتي', 'Deferred: heavy library; current light charts suffice for now')],
+    ['DuckDB-Wasm', 'MIT', T('استعلام SQL سريع على ملفات كبيرة داخل المتصفح', 'Fast SQL over large files in the browser'), T('اتضاف بتحميل عند الحاجة بس في صفحة SQL ورسوم متقدمة، فمش بيبطئ فتح الأداة', 'Added load-on-demand only on the Fast SQL & charts page, so it does not slow opening the tool')],
+    ['Apache ECharts 6.1', 'Apache-2.0', T('رسوم بيانية متقدمة (سداسية، خرائط حرارية، Sankey)', 'Advanced charts (gauge, heatmap, Sankey)'), T('اتضافت بتحميل عند الحاجة بس في صفحة SQL ورسوم متقدمة', 'Added load-on-demand only on the Fast SQL & charts page')],
     ['Ghostfolio / OpenBB', 'AGPL / Other', T('تتبع استثمارات وتقييم محافظ', 'Investment tracking and portfolio valuation'), T('بره نطاق محاسبة الشركات، وترخيص AGPL', 'Outside company accounting scope; AGPL licence')]
   ];
 
