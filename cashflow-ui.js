@@ -368,6 +368,30 @@
       (C.tie?'الجسر بيطابق مجموع الحسابات، فالفرق عن أي تقرير خارجي سببه فترة أو ملف أو تصنيف، مش حساب الجسر.':'فيه فرق داخل الجسر نفسه عن مجموع الحسابات — راجع التصنيف.')+
       '</div>';
     return h; }
+
+  // z138: سبب الخسارة أول ما يظهر، بالأرقام، أو صراحة إن البيانات لا تسمح بسبب مؤكد
+  function causeHtml(C) {
+    const pct = v => C.R ? (v / C.R * 100).toFixed(1) + '%' : '—';
+    if (C.net >= -0.005) return '<div style="background:#e6f4ea;border:2px solid #16a34a;border-radius:10px;padding:12px;line-height:2;margin:10px 0"><b>سبب النتيجة أولًا:</b> مفيش خسارة في الفترة دي — النتيجة ربح ' + fmt(C.net) + ' من إيرادات ' + fmt(C.R) + '، بعد تكلفة مباشرة ' + fmt(C.cost.cogs) + ' (' + pct(C.cost.cogs) + ') ومصروفات تشغيلية ' + fmt(C.cost.opex) + ' (' + pct(C.cost.opex) + ').</div>';
+    const groups = [['التكلفة المباشرة', C.cost.cogs, 'cogs'], ['المصروفات التشغيلية', C.cost.opex, 'opex'],
+      ['الإهلاك', C.cost.dep, 'dep'], ['المخصصات/غير النقدي', C.cost.prov, 'prov']].sort((a, b) => b[1] - a[1]);
+    const top = groups[0], topAcc = (C.grp[top[2]] || []).slice().sort((a, b) => a.net - b.net).slice(0, 3);
+    const unsureAmt = C.unsure.reduce((t, a) => t + Math.abs(a.net), 0);
+    const expTot = C.cost.cogs + C.cost.opex + C.cost.dep + C.cost.prov;
+    const uncertain = !C.tie || (expTot && unsureAmt / expTot > 0.2);
+    let h = '<div style="background:#fef2f2;border:2px solid #dc2626;border-radius:10px;padding:12px;line-height:2;margin:10px 0">' +
+      '<b style="font-size:16px">سبب الخسارة أولًا:</b> الخسارة ' + fmt(-C.net) + ' لأن الإيرادات ' + fmt(C.R) +
+      ' ما غطتش المصروفات ' + fmt(expTot) + (C.oinc ? ' رغم إيرادات أخرى ' + fmt(C.oinc) : '') + '. ' +
+      (C.gross < 0 ? 'السبب الأول من فوق: التكلفة المباشرة ' + fmt(C.cost.cogs) + ' (' + pct(C.cost.cogs) + ' من الإيرادات) أكبر من الإيرادات نفسها، فمجمل الربح سالب ' + sg(C.gross) + ' قبل أي مصروف تشغيل — المشكلة تسعير/تكلفة مش مصروفات. '
+        : C.opProfit < 0 ? 'مجمل الربح موجب ' + fmt(C.gross) + ' (' + pct(C.gross) + ')، لكن المصروفات التشغيلية ' + fmt(C.cost.opex) + ' (' + pct(C.cost.opex) + ' من الإيرادات) أكبر منه، فالخسارة من التشغيل. '
+        : 'التشغيل موجب ' + fmt(C.opProfit) + '، والخسارة جت من بنود غير نقدية/أخرى: إهلاك ' + fmt(C.cost.dep) + ' ومخصصات ' + fmt(C.cost.prov) + '. ') +
+      'أكبر بند مصروف: ' + top[0] + ' ' + fmt(top[1]) + ' (' + pct(top[1]) + ' من الإيرادات)' +
+      (topAcc.length ? '، وأكبر حساباته: ' + topAcc.map(a => esc(a.k) + ' ' + fmt(-a.net)).join('، ') : '') + '.';
+    if (uncertain) h += '<br><b>بصراحة:</b> البيانات لا تسمح بسبب مؤكد نهائي لسه — ' +
+      (!C.tie ? 'الجسر لا يطابق مجموع الحسابات. ' : '') +
+      (expTot && unsureAmt / expTot > 0.2 ? C.unsure.length + ' حساب بلا دليل تصنيف بمبلغ ' + fmt(unsureAmt) + ' اتصنفت تشغيلي افتراضيًا، فتوزيع السبب بين التكلفة والتشغيل ممكن يتغير بعد تصنيفها. ' : '') +
+      'السبب فوق هو الأقرب من الأرقام المحملة، مش حكم نهائي.';
+    return h + '</div>'; }
   const sg = v => v < -0.005 ? '-' + fmt(-v) : fmt(v);
   function rowsOf(C) {
     const row = (lab, v, key, bold) => ({ lab, v, key, bold });
@@ -380,6 +404,7 @@
     const C = calc(); let h = '<div class="rp" style="font-family:Tahoma,Arial,sans-serif"><h1 style="color:#14285a;margin:0">' + T('جسر الخسارة: من الإيرادات إلى صافي النتيجة', 'Loss bridge: revenue to net result') + '</h1>';
     if (!C) return h + '<p>' + T('حمّل ملف القيود اليومية الأول.', 'Load the journal file first.') + '</p></div>';
     h += '<div style="font-size:12px;color:#555">' + T('الفترة: ', 'Period: ') + esc(LB.from || T('من البداية', 'start')) + ' → ' + esc(LB.to || T('للنهاية', 'end')) + ' | ' + T('سطور: ', 'Lines: ') + C.nl + '</div>';
+    h += causeHtml(C);
     if (C.excludedClose.length || C.excludedOpen.length) h += '<div style="margin:8px 0;padding:8px 10px;border-radius:8px;background:#eef2ff;border:1px solid #818cf8;font-size:13px;line-height:1.9">' + (C.excludedClose.length ? T('النتيجة قبل قيد إقفال نهاية السنة (مستبعد بالجوهر: يصفّر الإيرادات والمصروفات ويرحّل للأرباح المبقاة): ', 'Result is pre-closing (closing excluded by substance): ') + C.excludedClose.map(x => esc((x.no ? T('قيد ', 'entry ') + x.no + ' · ' : '') + x.date)).join('، ') + '. ' : '') + (C.excludedOpen.length ? T('قيد الرصيد الافتتاحي ليس إيرادًا ولا مصروفًا فاستُبعد: ', 'Opening entry excluded: ') + C.excludedOpen.map(x => esc((x.no ? T('قيد ', 'entry ') + x.no + ' · ' : '') + x.date)).join('، ') + '.' : '') + '</div>';
     h += '<table style="width:100%;border-collapse:collapse;margin-top:8px;font-size:13.5px">';
     rowsOf(C).forEach(r => { const col = r.v < -0.005 ? '#b91c1c' : '#14285a'; const can = !forPrint && r.key; h += '<tr style="border-bottom:1px solid #e5e7eb;' + (r.bold ? 'background:#f1f5f9;font-weight:700' : '') + '"><td style="padding:6px 8px">' + esc(r.lab) + (can ? ' <small style="color:#64748b">▾</small>' : '') + '</td><td style="padding:6px 8px;text-align:left;direction:ltr;color:' + col + '">' + (can ? '<a href="#" data-lbk="' + r.key + '" style="color:' + col + ';text-decoration:underline">' + sg(r.v) + '</a>' : sg(r.v)) + '</td></tr>';
@@ -406,6 +431,6 @@
     document.querySelectorAll('[data-lbu]').forEach(el => { el.onclick = () => { LB.open.uns = !LB.open.uns; }; });
     document.querySelectorAll('[data-lbs]').forEach(el => { el.onchange = () => { const m = getMap(); if (el.value === 'opex') delete m[el.dataset.lbs]; else m[el.dataset.lbs] = el.value; setMap(m); LB.open.uns = true; rr(); }; });
   }
-  window.__LOSSB = { calc, LB };
+  window.__LOSSB = { calc, LB, causeHtml };
   E.tabs.push(['lossb', '📉 جسر الخسارة']); E.views.lossb = view; E.binds.lossb = bind;
 })();

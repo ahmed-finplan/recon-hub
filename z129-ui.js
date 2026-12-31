@@ -50,11 +50,10 @@
     const B = Object.values(bal).map(x => ({ ...x, net: R2(x.net) }));
     const find = re => B.filter(x => re.test(x.acct) || re.test(x.code));
     const out = [];
-    const assets = find(ASSET_RE).filter(x => x.net > 0 && !expenseReason(x.acct));
-    const accum = find(/مجمع إهلاك|مجمع اهلاك|accumulated depreciation/i);
-    assets.forEach(a => { const acc = accum.reduce((s, x) => s + Math.abs(x.net), 0);
-      out.push({ kind: 'depreciation', title: 'إهلاك مقترح — ' + a.acct, basis: a.net,
-        note: 'تكلفة ' + a.net + ' ومجمع إهلاك حالي ' + R2(acc) + '. اقتراح قسط ثابت: راجع العمر الإنتاجي قبل أي قيد. اقتراح للتوضيح فقط، لا ترحيل.',
+    find(/مجمع إهلاك|مجمع اهلاك|مصروف إهلاك|مصروف اهلاك|accumulated depreciation|depreciation/i)
+      .filter(x => !/صيان|إيجار|ايجار|تشغيل|وقود/.test(x.acct)).forEach(a => {
+      out.push({ kind: 'depreciation', title: 'حساب إهلاك من الدليل — ' + a.code + ' ' + a.acct, basis: Math.abs(a.net),
+        note: 'المسجل في الدليل ' + R2(Math.abs(a.net)) + '. اللي ما تسجلش لا يظهر في الدليل ويحتاج سجل أصول. اقتراح للتوضيح فقط، لا ترحيل.',
         entry: 'من ح/ مصروف إهلاك إلى ح/ مجمع إهلاك' }); });
     find(/مقدم|مدفوعة مقدما|prepaid/i).filter(x => x.net > 0).forEach(x => out.push({ kind: 'prepaid',
       title: 'مصروفات مقدمة — ' + x.acct, basis: x.net,
@@ -70,46 +69,50 @@
       entry: 'من ح/ المصروف/النقدية إلى ح/ العهدة' }));
     return out; }
   const lifeOf = a => /سيار|vehicle/i.test(a) ? 5 : /مباني|building/i.test(a) ? 25 : /أثاث|furniture/i.test(a) ? 10 : 10;
-  function suggestDetail(lines) {
+  // z138: depreciation rows come ONLY from depreciation accounts in the loaded
+  // chart (مجمع إهلاك / مصروف إهلاك). No asset guessing from expense names
+  // (صيانة/إيجار/تشغيل/سيارات). Unrecorded depreciation is NOT in the chart,
+  // so it is stated unknown (needs asset register), never invented.
+  function chartRows(lines, re, kind) {
     const bal = {}; (lines || []).forEach(l => { const c = String(l.code || ''); if (!c) return;
-      const k = c + '|' + (l.acct || ''); bal[k] = bal[k] || { code: c, acct: l.acct || '', net: 0, dr: 0, cr: 0 };
-      bal[k].net += ((l.drc || 0) - (l.crc || 0)) / 100; bal[k].dr += (l.drc || 0) / 100; bal[k].cr += (l.crc || 0) / 100; });
-    const B = Object.values(bal).map(x => ({ ...x, net: R2(x.net), dr: R2(x.dr), cr: R2(x.cr) }));
-    const find = re => B.filter(x => re.test(x.acct) || re.test(x.code));
-    // z137: صيانة/إيجار/مصروفات ليست أصولًا — تُستبعد من الإهلاك وتُعرض منفصلة بسببها
-    const cand = find(ASSET_RE).filter(x => x.net > 0);
-    const assets = cand.filter(x => !expenseReason(x.acct));
-    const nonDep = cand.filter(x => expenseReason(x.acct))
-      .map(x => ({ acct: x.acct, code: x.code, balance: x.net, reason: expenseReason(x.acct) }));
-    const accumTot = find(/مجمع إهلاك|مجمع اهلاك|accumulated depreciation/i).reduce((s, x) => s + Math.abs(x.net), 0);
-    const costTot = assets.reduce((s, a) => s + a.net, 0) || 1;
-    const dep = assets.map(a => { const life = lifeOf(a.acct), acc = R2(accumTot * a.net / costTot);
-      const monthly = R2(a.net / (life * 12)), remain = R2(Math.max(0, a.net - acc));
-      return { acct: a.acct, code: a.code, cost: a.net, accum: acc, book: remain, life, monthly,
-        monthsLeft: monthly ? Math.ceil(remain / monthly) : 0, unrecorded: remain }; });
-    // z137 مقدم: المتبقي = الرصيد، والمستهلك المسجل = مجموع الدائن في القيود المحملة
-    const pre = find(/مقدم|مدفوعة مقدما|prepaid/i).filter(x => x.net > 0)
-      .map(x => ({ acct: x.acct, code: x.code, balance: x.net, remaining: x.net, consumed: x.cr, added: x.dr,
-        months: 12, monthly: R2(x.net / 12) }));
-    const accr = find(/مستحق|accrued/i).filter(x => x.net < 0)
-      .map(x => ({ acct: x.acct, code: x.code, balance: Math.abs(x.net) }));
-    const cust = find(/عهد|سلف|custody|advance/i).filter(x => Math.abs(x.net) > 0.005)
-      .map(x => ({ acct: x.acct, code: x.code, balance: x.net }));
-    return { dep, nonDep, pre, accr, cust, accumTot: R2(accumTot) }; }
+      const k = c + '|' + (l.acct || ''); bal[k] = bal[k] || { code: c, acct: l.acct || '', net: 0, dr: 0, cr: 0, months: {} };
+      bal[k].net += ((l.drc || 0) - (l.crc || 0)) / 100; bal[k].dr += (l.drc || 0) / 100; bal[k].cr += (l.crc || 0) / 100;
+      const m = String(l.date || '').slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) bal[k].months[m] = 1; });
+    return Object.values(bal).filter(x => re.test(x.acct)).map(x => {
+      const months = Object.keys(x.months).length;
+      let recorded, remaining;
+      if (kind === 'dep') { recorded = R2(Math.abs(x.net)); remaining = null; }
+      else if (kind === 'pre') { recorded = R2(x.cr); remaining = R2(x.net); }
+      else { recorded = R2(x.dr); remaining = R2(Math.abs(x.net)); }
+      const monthly = (months && recorded) ? R2(recorded / months) : null;
+      const monthsLeft = (remaining != null && monthly) ? Math.ceil(remaining / monthly) : null;
+      return { acct: x.acct, code: x.code, recorded, remaining, unrecorded: remaining,
+        consumed: recorded, balance: remaining, monthly, months, monthsLeft }; })
+      .sort((a, b) => String(a.code).localeCompare(String(b.code), 'en', { numeric: true })); }
+  function suggestDetail(lines) {
+    const dep = chartRows(lines, /مجمع إهلاك|مجمع اهلاك|مصروف إهلاك|مصروف اهلاك|إهلاك|اهلاك|accumulated depreciation|depreciation/i, 'dep')
+      .filter(x => !/صيان|إيجار|ايجار|تشغيل|وقود/.test(x.acct));
+    const pre = chartRows(lines, /مقدم|مدفوعة مقدما|prepaid/i, 'pre').filter(x => x.remaining > 0);
+    const accr = chartRows(lines, /مستحق|accrued/i, 'accr').filter(x => x.remaining > 0);
+    const bal = {}; (lines || []).forEach(l => { const c = String(l.code || ''); if (!c) return;
+      const k = c + '|' + (l.acct || ''); bal[k] = bal[k] || { code: c, acct: l.acct || '', net: 0 };
+      bal[k].net += ((l.drc || 0) - (l.crc || 0)) / 100; });
+    const cust = Object.values(bal).filter(x => /عهد|سلف|custody|advance/i.test(x.acct) && Math.abs(x.net) > 0.005)
+      .map(x => ({ acct: x.acct, code: x.code, balance: R2(x.net) }));
+    const accumTot = R2(dep.filter(x => /مجمع/.test(x.acct)).reduce((s2, x) => s2 + x.recorded, 0));
+    return { dep, nonDep: [], pre, accr, cust, accumTot }; }
   function suggestMonthly(d, startMonth) {
     const rows = []; const base = startMonth ? new Date(startMonth + '-01T00:00:00') : new Date();
     for (let i = 0; i < 12; i++) { const dt = new Date(base.getFullYear(), base.getMonth() + i, 1);
       const ym = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
-      const dep = R2(d.dep.reduce((s, a) => s + Math.min(a.monthly, Math.max(0, a.unrecorded - a.monthly * i)), 0));
-      const pre = R2(d.pre.reduce((s, a) => s + (i < a.months ? a.monthly : 0), 0));
-      const accr = i === 0 ? R2(d.accr.reduce((s, a) => s + a.balance, 0)) : 0;
-      const cust = i === 0 ? R2(d.cust.reduce((s, a) => s + Math.abs(a.balance), 0)) : 0;
+      const pre = R2(d.pre.reduce((s2, a) => s2 + (a.monthly && i < (a.monthsLeft || 0) ? Math.min(a.monthly, Math.max(0, a.remaining - a.monthly * i)) : 0), 0));
+      const accr = i === 0 ? R2(d.accr.reduce((s2, a) => s2 + a.remaining, 0)) : 0;
+      const cust = i === 0 ? R2(d.cust.reduce((s2, a) => s2 + Math.abs(a.balance), 0)) : 0;
       const entries = [];
-      if (dep) entries.push('من ح/ مصروف إهلاك ' + dep + ' إلى ح/ مجمع إهلاك ' + dep);
       if (pre) entries.push('من ح/ المصروف ' + pre + ' إلى ح/ مصروفات مقدمة ' + pre);
       if (accr) entries.push('من ح/ مصروفات مستحقة ' + accr + ' إلى ح/ البنك ' + accr + ' (بعد التحقق من الفاتورة)');
       if (cust) entries.push('من ح/ المصروف/النقدية ' + cust + ' إلى ح/ العهدة ' + cust + ' (بفواتير التسوية)');
-      rows.push({ month: ym, dep, pre, accr, cust, entries }); }
+      rows.push({ month: ym, dep: null, pre, accr, cust, entries }); }
     return rows; }
   const api = { vatNumberOk, parseInvoiceText, custodyDeduct, monthlySheetRows, suggestions, expenseReason, suggestDetail, suggestMonthly };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
@@ -266,50 +269,44 @@
     const start = (() => { try { return localStorage.getItem('rh_suggest_start') || ''; } catch (e) { return ''; } })();
     const mon = suggestMonthly(d, start);
     const tbl = (head, rows) => '<div style="overflow:auto;max-width:100%"><table class="t"><thead><tr>' + head.map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>' + (Array.isArray(rows)?rows.join(''):rows) + '</tbody></table></div>';
-    let h = '<div class="card"><h3>🧾 اقتراحات بند بند + جدول شهري بالقيود</h3>' + demoNote(d0.demo) +
-      '<p class="muted" style="line-height:1.9">⚠ اقتراح فقط للتوضيح: لا يُرحَّل أي قيد من هنا ولا يتغير أي رقم. الأعمار افتراضية (سيارات 5 سنين، معدات وأثاث 10، مباني 25) والمقدم على 12 شهر — راجع العمر والمدة والمستند قبل التسجيل في برنامجك. مجمع الإهلاك الحالي ' + fmt(d.accumTot) + ' موزع على الأصول بنسبة التكلفة لأن القيود لا تربطه بكل أصل.</p>' +
+    const unk = 'غير معروف من الدليل';
+    const chartTbl = (rows, remLab) => tbl(['الكود','الحساب من الدليل','المسجل','اللي ما تسجلش / ' + remLab,'شهري (متوسط المسجل)','لمدة كام شهر'],
+      rows.map(a => '<tr><td>' + esc(a.code) + '</td><td>' + esc(a.acct) + '</td><td class="n"><b>' + fmt(a.recorded) + '</b></td><td class="n">' +
+        (a.remaining == null ? unk : '<b>' + fmt(a.remaining) + '</b>') + '</td><td class="n">' + (a.monthly == null ? unk : fmt(a.monthly)) +
+        '</td><td class="n">' + (a.monthsLeft != null ? a.monthsLeft + ' شهر متبقي' : (a.months ? a.months + ' شهر مسجل' : unk)) + '</td></tr>').join('') +
+      '<tr class="tot"><td></td><td>الإجمالي</td><td class="n">' + fmt(rows.reduce((s2,a)=>s2+a.recorded,0)) + '</td><td class="n">' +
+        (rows.some(a=>a.remaining==null) ? unk : fmt(rows.reduce((s2,a)=>s2+a.remaining,0))) + '</td><td></td><td></td></tr>');
+    let h = '<div class="card"><h3>🧾 الإهلاك والمقدم والمستحق — من الدليل المحاسبي نفسه</h3>' + demoNote(d0.demo) +
+      '<p class="muted" style="line-height:1.9">الجداول دي من حسابات الدليل المحمل نفسه وبأكوادها، لا من أسماء مصروفات. <b>المسجل</b> هو رصيد/حركة الحساب في القيود المحملة، و<b>شهري</b> متوسط المسجل على شهور التسجيل الظاهرة في القيود. اللي ما تسجلش في الإهلاك لا يظهر في الدليل أصلًا — يحتاج سجل أصول بتكلفة كل أصل وعمره — فمكتوب صراحة غير معروف بدل رقم مخترع. اقتراح فقط، لا ترحيل ولا تغيير أرقام.</p>' +
       '<div class="row noprint"><label>شهر البداية <input type="month" id="sg-start" value="' + esc(start) + '"></label>' +
       '<button class="btn big" id="sg-csv">⬇ تصدير الجداول CSV</button>' +
       '<button class="btn" data-z129go="invaudit">🕵️ مراجعة الفواتير والعهد</button>' +
       '<button class="btn" data-z129go="export129">⬇ التقارير والتصدير</button>' +
       '<button class="btn" data-z129go="custody129">🔗 رابط العهدة</button></div></div>';
-    h += '<div class="card"><h4>① جدول الإهلاك بند بند — اللي لسه ما اتسجلش</h4>' + (d.dep.length ?
-      tbl(['الأصل','الكود','التكلفة','مجمع حالي','القيمة الدفترية','العمر (سنة)','قسط شهري','شهور متبقية','غير المسجل (متبقي للإهلاك)'],
-        d.dep.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n">' + fmt(a.cost) + '</td><td class="n">' + fmt(a.accum) + '</td><td class="n">' + fmt(a.book) + '</td><td class="n">' + a.life + '</td><td class="n"><b>' + fmt(a.monthly) + '</b></td><td class="n">' + a.monthsLeft + '</td><td class="n"><b>' + fmt(a.unrecorded) + '</b></td></tr>').join('') +
-        '<tr class="tot"><td>الإجمالي</td><td></td><td class="n">' + fmt(d.dep.reduce((s,a)=>s+a.cost,0)) + '</td><td class="n">' + fmt(d.accumTot) + '</td><td class="n">' + fmt(d.dep.reduce((s,a)=>s+a.book,0)) + '</td><td></td><td class="n">' + fmt(d.dep.reduce((s,a)=>s+a.monthly,0)) + '</td><td></td><td class="n">' + fmt(d.dep.reduce((s,a)=>s+a.unrecorded,0)) + '</td></tr>')
-      : '<div class="hint">لا أصول ثابتة في القيود المحملة.</div>') + '</div>';
-    h += '<div class="card"><h4>② مصروفات لا تُهلك — مستبعدة من جدول الإهلاك</h4>' + (d.nonDep.length ?
-      tbl(['البند','الكود','الرصيد','ليه مش أصل','المعالجة'],
-        d.nonDep.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n">' + fmt(a.balance) + '</td><td style="white-space:normal">' + esc(a.reason) + '</td><td style="white-space:normal">مصروف فترة — لا قيد إهلاك مقترح</td></tr>').join('') +
-        '<tr class="tot"><td>الإجمالي المستبعد</td><td></td><td class="n">' + fmt(d.nonDep.reduce((s,a)=>s+a.balance,0)) + '</td><td></td><td></td></tr>')
-      : '<div class="hint">لا مصروفات صيانة/إيجار مستبعدة.</div>') + '</div>';
-    h += '<div class="card"><h4>③ مصروفات مقدمة بند بند — المتبقي والمستهلك</h4>' +
-      '<p class="muted" style="line-height:1.9">أساس الحساب: <b>غير المسجل/المتبقي</b> = رصيد الحساب المدين الحالي (لسه ما اتسجلش مصروف). <b>المسجل/المستهلك</b> = مجموع الجانب الدائن في القيود المحملة (الإطفاء المسجل فعلًا). تاريخ بداية العقد وإجماليه غير موجودين في البيانات، فلا نخترع رقمًا: لو فيه رصيد افتتاحي أو إطفاء قبل الفترة المحملة فلن يظهر في المستهلك. القسط الشهري مقترح على افتراض توزيع المتبقي على 12 شهر من شهر البداية المختار.</p>' + (d.pre.length ?
-      tbl(['البند','الكود','غير المسجل/المتبقي','المسجل/المستهلك','مدة الإطفاء المقترحة (شهر)','قسط شهري مقترح','القيد المقترح'],
-        d.pre.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n"><b>' + fmt(a.remaining) + '</b></td><td class="n">' + fmt(a.consumed) + '</td><td class="n">' + a.months + '</td><td class="n"><b>' + fmt(a.monthly) + '</b></td><td>من ح/ المصروف إلى ح/ مصروفات مقدمة</td></tr>').join('') +
-        '<tr class="tot"><td>الإجمالي</td><td></td><td class="n">' + fmt(d.pre.reduce((s,a)=>s+a.remaining,0)) + '</td><td class="n">' + fmt(d.pre.reduce((s,a)=>s+a.consumed,0)) + '</td><td></td><td class="n">' + fmt(d.pre.reduce((s,a)=>s+a.monthly,0)) + '</td><td></td></tr>')
-      : '<div class="hint">لا مصروفات مقدمة.</div>') + '</div>';
-    h += '<div class="card"><h4>④ مصروفات مستحقة بند بند</h4>' + (d.accr.length ?
-      tbl(['البند','الكود','الرصيد المستحق','القيد المقترح','قبل التسجيل'],
-        d.accr.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n"><b>' + fmt(a.balance) + '</b></td><td>من ح/ مصروفات مستحقة إلى ح/ البنك</td><td>تحقق من الفاتورة وتاريخ الاستحقاق</td></tr>').join(''))
-      : '<div class="hint">لا مصروفات مستحقة.</div>') + '</div>';
-    h += '<div class="card"><h4>⑤ تسويات عهد وسلف بند بند</h4>' + (d.cust.length ?
+    h += '<div class="card"><h4>① الإهلاكات المسجلة في الدليل المحاسبي</h4>' + (d.dep.length ? chartTbl(d.dep, 'يحتاج سجل أصول')
+      : '<div class="hint">لا حساب مجمع إهلاك ولا مصروف إهلاك في الدليل المحمل — يعني الإهلاك غير مسجل في الدليل أصلًا، ولا نخترع له جدولًا من مصروفات.</div>') + '</div>';
+    h += '<div class="card"><h4>② المصروف المقدم — من الدليل، بنفس الترتيب</h4>' +
+      '<p class="muted" style="line-height:1.9">المسجل = المستهلك (الدائن في القيود)، واللي ما تسجلش = المتبقي المدين لسه ما بقاش مصروف.</p>' + (d.pre.length ? chartTbl(d.pre, 'المتبقي')
+      : '<div class="hint">لا مصروف مقدم في الدليل المحمل.</div>') + '</div>';
+    h += '<div class="card"><h4>③ المصروف المستحق — من الدليل، بنفس الترتيب</h4>' +
+      '<p class="muted" style="line-height:1.9">المسجل = المسدد (المدين في القيود)، واللي ما تسجلش سداده = المتبقي الدائن المستحق.</p>' + (d.accr.length ? chartTbl(d.accr, 'المتبقي المستحق')
+      : '<div class="hint">لا مصروف مستحق في الدليل المحمل.</div>') + '</div>';
+    h += '<div class="card"><h4>④ تسويات عهد وسلف بند بند</h4>' + (d.cust.length ?
       tbl(['البند','الكود','الرصيد المفتوح','القيد المقترح','قبل التسجيل'],
         d.cust.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n"><b>' + fmt(a.balance) + '</b></td><td>من ح/ المصروف/النقدية إلى ح/ العهدة</td><td>فواتير تسوية أو رد الباقي</td></tr>').join(''))
       : '<div class="hint">لا عهد مفتوحة.</div>') + '</div>';
-    h += '<div class="card"><h4>⑥ الجدول الشهري — الأرقام والقيود اللي تتسجل شهر شهر (12 شهر)</h4>' +
+    h += '<div class="card"><h4>⑤ الجدول الشهري — الأرقام والقيود اللي تتسجل شهر شهر (12 شهر)</h4>' +
       tbl(['الشهر','إهلاك','إطفاء مقدم','سداد مستحق','تسوية عهدة','القيود المقترحة في الشهر'],
         mon.map(r => '<tr><td>' + r.month + '</td><td class="n">' + fmt(r.dep) + '</td><td class="n">' + fmt(r.pre) + '</td><td class="n">' + fmt(r.accr) + '</td><td class="n">' + fmt(r.cust) + '</td><td style="white-space:normal">' + (r.entries.map(esc).join('<br>') || '—') + '</td></tr>').join('')) + '</div>';
     window.__SGCSV = () => {
       const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-      const L = [['جدول الإهلاك بند بند'],['الأصل','الكود','التكلفة','مجمع حالي','قيمة دفترية','العمر','قسط شهري','شهور متبقية','غير المسجل'],
-        ...d.dep.map(a=>[a.acct,a.code,a.cost,a.accum,a.book,a.life,a.monthly,a.monthsLeft,a.unrecorded]),
-        [],['مصروفات لا تُهلك'],['البند','الكود','الرصيد','السبب'],...d.nonDep.map(a=>[a.acct,a.code,a.balance,a.reason]),
-        [],['مقدم'],['البند','الكود','غير المسجل/المتبقي','المسجل/المستهلك','شهور','قسط شهري'],...d.pre.map(a=>[a.acct,a.code,a.remaining,a.consumed,a.months,a.monthly]),
-        [],['مستحق'],['البند','الكود','الرصيد'],...d.accr.map(a=>[a.acct,a.code,a.balance]),
+      const L = [['الإهلاكات من الدليل'],['الكود','الحساب','المسجل','اللي ما تسجلش','شهري','شهور مسجلة'],
+        ...d.dep.map(a=>[a.code,a.acct,a.recorded,'غير معروف من الدليل - يحتاج سجل أصول',a.monthly,a.months]),
+        [],['المقدم من الدليل'],['الكود','الحساب','المسجل/المستهلك','اللي ما تسجلش/المتبقي','شهري','شهور متبقية'],...d.pre.map(a=>[a.code,a.acct,a.recorded,a.remaining,a.monthly,a.monthsLeft]),
+        [],['المستحق من الدليل'],['الكود','الحساب','المسجل/المسدد','اللي ما تسجلش/المتبقي','شهري','شهور متبقية'],...d.accr.map(a=>[a.code,a.acct,a.recorded,a.remaining,a.monthly,a.monthsLeft]),
         [],['عهد'],['البند','الكود','الرصيد'],...d.cust.map(a=>[a.acct,a.code,a.balance]),
         [],['الجدول الشهري'],['الشهر','إهلاك','مقدم','مستحق','عهدة','القيود'],
-        ...mon.map(r=>[r.month,r.dep,r.pre,r.accr,r.cust,r.entries.join(' | ')])];
+        ...mon.map(r=>[r.month,'غير معروف من الدليل',r.pre,r.accr,r.cust,r.entries.join(' | ')])];
       return '\ufeff' + L.map(r => r.map(q).join(',')).join('\n'); };
     return h; };
   E.binds.suggest129 = () => { const s = document.getElementById('sg-start');
