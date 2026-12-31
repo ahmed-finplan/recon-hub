@@ -1,4 +1,4 @@
-/* invaudit-ui.js - مراقبة الفواتير والعهدة والوقود Invoice / Custody / Fuel Watch
+/* invaudit-ui.js - مراجعة الفواتير والعهد Invoice / Custody / Fuel Watch
    أحمد: أداة تراجع على الفواتير وخاصة لو في عهدة زي الوقود وتاريخ التسجيل
    وتاريخ تعبئة وقود، كمراقبة كل شيء.
    بتقرأ سطور القيود المحمّلة نفسها (__STMT.lines) — نفس مصدر باقي التقارير —
@@ -299,7 +299,7 @@
     const q = norm(ST.q);
     const shown = res.findings.filter(f => (ST.cat === 'all' || f.cat === ST.cat) && (ST.sev === 'all' || f.sev === ST.sev) &&
       (!q || norm(f.title + ' ' + f.detail + ' ' + f.no).includes(q)));
-    let h = '<div class="card"><h3>🕵️ ' + T('مراقبة الفواتير والعهدة والوقود', 'Invoice, custody & fuel watch') + '</h3>' +
+    let h = '<div class="card"><h3>🕵️ ' + T('مراجعة الفواتير والعهد', 'Invoice, custody & fuel watch') + '</h3>' +
       '<div class="hint">' + T('مراجعة شاملة من قيودك المحمّلة نفسها: كل قيد مصروف/مشتريات يتراجع (رقم فاتورة، مرفق، تكرار، ضريبة مدخلات 15%، مركز تكلفة، مبلغ شاذ)، وتاريخ الفاتورة المكتوب في البيان يتراقب قصاد تاريخ القيد عشان يبان تأخير التسجيل، وتسلسل أرقام القيود قصاد تواريخها عشان يبان القيد المسجل متأخر بتاريخ سابق. والعهدة: رصيد كل عهدة وعمر أقدم مبلغ لسه ما اتسوّاش. والوقود: كل تعبئة بتاريخها ومبلغها ومصدرها واللترات وسعر اللتر والعداد والاستهلاك. دي ملاحظات مراجعة للتحقق، مش إثبات خطأ ولا تلاعب.', 'Full review from your loaded journals: every expense/purchase entry checked (invoice number, attachment, duplicates, 15% input VAT, cost center, amount outliers); invoice date written in the narration vs entry date to expose recording lag; entry-number sequence vs dates to expose late backdated recording. Custody: each balance and age of the oldest unsettled amount. Fuel: every fill with date, amount, source, liters, price/liter, odometer, consumption. These are review flags to verify, not proof of error or manipulation.') + '</div>' +
       '<div class="hint" style="background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:8px 12px">' + T('حدود البيانات بصراحة: المحمّل هنا تاريخ القيد وبيانه ومرفقاته بعددها، مش تاريخ إنشاء القيد في النظام ولا صورة الفاتورة. فلو تاريخ الفاتورة أو اللترات أو العداد مش مكتوبين في البيان، الأداة هتقول «غير مكتوب» بدل ما تخمن. اكتبهم في البيان وهتتراقب تلقائيًا.', 'Data limits, honestly: loaded data has entry date, narration and attachment count — not the system creation date or the invoice image. If invoice date, liters or odometer are not written in the narration, the tool says "not written" instead of guessing. Write them in the narration and they get watched automatically.') +
       (s.attKnown ? '' : '<br><b>' + T('المرفقات: البيانات المحمّلة مفيهاش عمود مرفقات، ففحص «من غير مرفق» واقف لحد ما تسحب/ترفع بيانات فيها المرفقات.', 'Attachments: loaded data has no attachment column, so the no-attachment check is paused until data with attachments is loaded.') + '</b>') + '</div>' +
@@ -381,7 +381,7 @@
     const q = document.getElementById('ia-q'); if (q) q.oninput = () => { ST.q = q.value; const p = q.selectionStart; rerender(); const n = document.getElementById('ia-q'); if (n) { n.focus(); try { n.setSelectionRange(p, p); } catch (e) { } } };
     const cp = document.getElementById('ia-copy');
     if (cp) cp.onclick = () => { const { res } = getData(); const s = res.summary;
-      const txt = T('مراقبة الفواتير والعهدة والوقود', 'Invoice, custody & fuel watch') + '\n' +
+      const txt = T('مراجعة الفواتير والعهد', 'Invoice, custody & fuel watch') + '\n' +
         T('قيود مصروف اتراجعت: ', 'Expense entries reviewed: ') + s.expEntries + ' · ' + fmt(s.expTotal) + '\n' +
         T('ملاحظات عالية/متوسطة/منخفضة: ', 'High/medium/low flags: ') + s.high + '/' + s.med + '/' + s.low + '\n' +
         T('رصيد العهد المفتوح: ', 'Open custody: ') + fmt(s.custodyBalance) + '\n' +
@@ -393,5 +393,5 @@
       const csv = 'severity,category,date,entry,amount,title,detail,action\n' + res.findings.map(f => [f.sev, f.cat, f.date, f.no, f.amt, f.title, f.detail, f.action].map(x => '"' + String(x).replace(/"/g, '""') + '"').join(',')).join('\n');
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = 'invoice-custody-fuel-watch.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
   };
-  E.tabs.push(['invaudit', '🕵️ مراقبة الفواتير والعهدة والوقود']);
+  E.tabs.push(['invaudit', '🕵️ مراجعة الفواتير والعهد']);
 })();

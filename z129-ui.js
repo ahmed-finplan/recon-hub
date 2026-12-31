@@ -199,7 +199,7 @@
     '<button class="btn big" id="z129-pdf">📄 PDF</button>' +
     '<button class="btn big" id="z129-ppt">📊 PowerPoint</button>' +
     '<button class="btn" data-z129go="pbi3">🔌 Power BI مباشر (M)</button>' +
-    '<button class="btn" data-z129go="invaudit">🕵️ مراقبة الفواتير والعهدة والوقود</button>' +
+    '<button class="btn" data-z129go="invaudit">🕵️ مراجعة الفواتير والعهد</button>' +
     '<button class="btn" data-z129go="suggest129">🧾 الاقتراحات الشهرية</button></div></div>' + pbiCardHtml() + monthlyReportHtml();
   E.binds.export129 = () => { const b = (id, fn) => { const e = document.getElementById(id); if (e) e.onclick = fn; };
     b('z129-xls', () => exportExcel(false)); b('z129-pbi', () => exportExcel(true));
@@ -251,7 +251,7 @@
       '<p class="muted" style="line-height:1.9">⚠ اقتراح فقط للتوضيح: لا يُرحَّل أي قيد من هنا ولا يتغير أي رقم. الأعمار افتراضية (سيارات 5 سنين، معدات وأثاث 10، مباني 25) والمقدم على 12 شهر — راجع العمر والمدة والمستند قبل التسجيل في برنامجك. مجمع الإهلاك الحالي ' + fmt(d.accumTot) + ' موزع على الأصول بنسبة التكلفة لأن القيود لا تربطه بكل أصل.</p>' +
       '<div class="row noprint"><label>شهر البداية <input type="month" id="sg-start" value="' + esc(start) + '"></label>' +
       '<button class="btn big" id="sg-csv">⬇ تصدير الجداول CSV</button>' +
-      '<button class="btn" data-z129go="invaudit">🕵️ مراقبة الفواتير والعهدة والوقود</button>' +
+      '<button class="btn" data-z129go="invaudit">🕵️ مراجعة الفواتير والعهد</button>' +
       '<button class="btn" data-z129go="export129">⬇ التقارير والتصدير</button>' +
       '<button class="btn" data-z129go="custody129">🔗 رابط العهدة</button></div></div>';
     h += '<div class="card"><h4>① جدول الإهلاك بند بند — اللي لسه ما اتسجلش</h4>' + (d.dep.length ?
