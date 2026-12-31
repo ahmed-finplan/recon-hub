@@ -1,4 +1,4 @@
-/* learn-ui.js z147 - Ahmed: click any ratio for full detail; training pages;
+/* learn-ui.js z148 - Ahmed: click any ratio for full detail; training pages;
    IFRS 16 own page with 24 complete cases; PV/FV/NPV + implicit discount rate,
    Excel cell-by-cell. Teaching only: no posting, no company data changed. */
 (function () {
@@ -1243,16 +1243,16 @@
 
   function standardsView() {
     let h = '<div class="card" style="line-height:2"><h3>📚 ' + term('Standards & Saudi Taxes', 'المعايير والضرائب السعودية') + '</h3>' +
-      '<p>دي الصفحة الرئيسية. كل الصفحات الفرعية بتفتح من هنا، ومش موجودة في القائمة الرئيسية. كل معيار ومصطلح مكتوب بالإنجليزي وترجمته بالعربي، ومعاه مثال بالأرقام.</p>' +
+      '<p>دي صفحة المعايير والضرائب. كل معيار ومصطلح مكتوب بالإنجليزي وترجمته بالعربي، ومعاه مثال بالأرقام. والمذاكرة والتعليم كله في صفحة «🎓 مذاكرة وتعليم».</p>' +
       flow(['اختر الموضوع', 'افتح صفحته من هنا', 'اقرأ المثال بالأرقام', 'ارجع للمعايير']) +
       goBtns([['socpa', '🇸🇦 SOCPA — آخر تحديث في السعودية'], ['ifrsall', '🌍 IFRS وIAS — كل المعايير والحالات'], ['saudtax', '🧾 Saudi Taxes — الضرائب السعودية كاملة'], ['ifrs16', '🏢 IFRS 16 Leases — الإيجارات، ' + CASES.length + ' حالة'], ['tvm', '⏳ PV وFV وNPV — القيمة الزمنية والخصم الضمني'], ['training', '📝 Training — صفحات التدريب والأسئلة'], ['learn', '🎓 Training & Explanation — التدريب والشرح']]) +
       '<input type="search" id="std-q" placeholder="🔍 ابحث برقم المعيار أو اسمه بالإنجليزي أو العربي… مثال: IFRS 15 أو إيراد" style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px"></div>';
     h += card('كل المعايير في مكان واحد — ' + term('All Standards', 'كل المعايير'),
       '<p><b>اضغط على أي معيار في الجدول</b> يفتح تحته كل شيء خاص بيه: ليه موجود، نطاقه، خطواته، حالات كاملة بالأرقام والقيود، مواد المعيار وشرحها، أخطاء شائعة، وإمتى ما يطبقش، بالإنجليزي والعربي.</p>' +
       tbl(['Standard — المعيار', 'English Name ← الاسم بالعربي', 'Numeric Example — مثال بالأرقام'], stdRows(STD)));
-    h += card('🎓 المذاكرة والتدريب — ' + term('Study & Training', 'المذاكرة والتدريب') + ' جوه صفحة المعايير',
+    h += card('🎓 المذاكرة والتعليم — ' + term('Study & Education', 'المذاكرة والتعليم') + ' في صفحتها الخاصة',
       '<p>ذاكر واتدرب من هنا: أسئلة بالأرقام بتصحيح فوري، شرح تحليل مالي، حالات إيجار، وأدوات PV/FV/NPV.</p>' +
-      goBtns([['training', '📝 صفحات التدريب والأسئلة'], ['learn', '🎓 التدريب والشرح'], ['faguide', '📖 شرح التحليل المالي والتدفقات'], ['guide2', '📊 النسب بأرقامك — اضغط أي نسبة'], ['ifrs16', '🏢 IFRS 16 — حالات الإيجار'], ['tvm', '⏳ PV وFV وNPV والخصم الضمني'], ['explainall', '📖 شرح كل الأدوات — صفحة واحدة']]));
+      goBtns([['learn', '🎓 مذاكرة وتعليم — كل التعليم هنا'], ['training', '📝 صفحات التدريب والأسئلة'], ['faguide', '📖 شرح التحليل المالي والتدفقات'], ['guide2', '📊 النسب بأرقامك — اضغط أي نسبة'], ['ifrs16', '🏢 IFRS 16 — حالات الإيجار'], ['tvm', '⏳ PV وFV وNPV والخصم الضمني'], ['explainall', '📖 شرح كل الأدوات — صفحة واحدة']]));
     h += card('💵 شرح التدفقات النقدية — ' + term('Cash Flow Statement (IAS 7)', 'قائمة التدفقات النقدية') + ' بأمثلة شركات وحالات مختلفة', cfCasesHtml());
     h += card('أهم تاريخ جاي — ' + term('Effective 1 January 2027', 'السريان من 1 يناير 2027'),
       '<p>1) <b>IFRS 18</b> للعرض والإفصاح، وبيحل محل IAS 1.</p><p>2) <b>IFRS 19</b> لإفصاحات أقل للشركات التابعة المؤهلة.</p><p>3) <b>IFRS for SMEs — Third Edition</b>، الإصدار الثالث لمعيار المنشآت الصغيرة والمتوسطة، والتطبيق المبكر مسموح.</p><p>التفاصيل والأمثلة في صفحة SOCPA وصفحة IFRS.</p>');
@@ -1377,9 +1377,14 @@
   }
 
   function learnView() {
-    return '<div class="card" style="line-height:2"><h3>🎓 التدريب والشرح — كل حاجة في مكانها</h3>' +
-      '<p>اضغط أي صفحة: النسب بتفتح تفاصيلها الكاملة بالاسم الإنجليزي وترجمته والمعادلة وExcel، والإيجار صفحة لوحده، والأدوات PV/FV/NPV صفحة لوحدها.</p>' +
-      goBtns([['guide2', '📊 التحليل المالي — اضغط أي نسبة للتفاصيل'], ['faguide', '📖 شرح التحليل المالي والتدفقات'], ['training', '📝 صفحات التدريب والأسئلة'], ['ifrs16', '🏢 معيار الإيجار IFRS 16 — ' + CASES.length + ' حالة'], ['tvm', '⏳ PV وFV وNPV والخصم الضمني'], ['cfs', '💵 قائمة التدفقات النقدية'], ['explainall', '📖 شرح كل الأدوات — صفحة واحدة']]) + '</div>';
+    return '<div class="card" style="line-height:2"><h3>🎓 مذاكرة وتعليم — ' + term('Study & Education', 'المذاكرة والتعليم') + '</h3>' +
+      '<p>كل التعليم هنا في صفحة واحدة، وكل أداة تعليمية بتفتح صفحتها الخاصة بيها. اضغط اللي عايز تذاكره:</p>' +
+      '<h4>📚 المعايير والضرائب</h4>' +
+      goBtns([['standards', '📚 المعايير والضرائب السعودية — اضغط أي معيار أو ضريبة'], ['socpa', '🇸🇦 SOCPA — آخر تحديث في السعودية'], ['ifrsall', '🌍 IFRS وIAS — كل المعايير والحالات والمواد'], ['saudtax', '🧾 الضرائب السعودية كاملة — اضغط أي ضريبة'], ['ifrs16', '🏢 معيار الإيجار IFRS 16 — ' + CASES.length + ' حالة']]) +
+      '<h4>📝 التدريب والأسئلة</h4>' +
+      goBtns([['training', '📝 صفحات التدريب والأسئلة — تحليل وتدفقات وإيجار'], ['guide2', '📊 التحليل المالي — اضغط أي نسبة للتفاصيل'], ['faguide', '📖 شرح التحليل المالي والتدفقات'], ['cfs', '💵 قائمة التدفقات النقدية بأرقامك']]) +
+      '<h4>⏳ أدوات تعليمية</h4>' +
+      goBtns([['tvm', '⏳ PV وFV وNPV والخصم الضمني'], ['explainall', '📖 شرح كل الأدوات — صفحة واحدة']]) + '</div>';
   }
   E.tabs.push(['standards', '📚 المعايير والضرائب السعودية']);
   E.views.standards = standardsView; E.binds.standards = standardsBind;
@@ -1390,5 +1395,5 @@
   E.views.training = trainingView; E.binds.training = trainingBind;
   E.views.ifrs16 = ifrsView; E.binds.ifrs16 = ifrsBind;
   E.views.tvm = tvmView; E.binds.tvm = tvmBind;
-  window.__LEARN = { cases: CASES, quiz: QUIZ, pvAnnuity, fvAnnuity, npv, irr, implicitRate, standards: STD, detail: STD_DETAIL, articles: STD_ARTICLES, cfCases: CF_CASES, taxRows: TAX_ROWS, version: 'z147' };
+  window.__LEARN = { cases: CASES, quiz: QUIZ, pvAnnuity, fvAnnuity, npv, irr, implicitRate, standards: STD, detail: STD_DETAIL, articles: STD_ARTICLES, cfCases: CF_CASES, taxRows: TAX_ROWS, version: 'z148' };
 })();
