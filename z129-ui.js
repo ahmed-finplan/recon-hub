@@ -178,16 +178,30 @@
       await pptx.writeFile({ fileName: 'recon-hub-report.pptx' });
       H().toast(T('نزل ملف PowerPoint', 'PowerPoint downloaded'));
     } catch (e) { H().toast(T('PowerPoint ما نزلش: مكتبته بتحمّل من الإنترنت، جرّب تاني', 'PowerPoint failed: library loads from internet, retry')); } }
+
+  // z132: Power BI direct link - honest routes + M generated from loaded data
+  function pbiMCode() { const m = monthly();
+    const rows = m.rows.map(r => '        {"' + r.month + '", ' + R2(r.revenue) + ', ' + R2(r.expenses) + ', ' + R2(r.net) + '}').join(',\n');
+    return 'let\n    // Recon Hub monthly table generated from the data loaded in the tool\n    Source = #table(\n        {"Month", "Revenue", "Expenses", "Net"},\n        {\n' + (rows || '        {"2026-01", 0, 0, 0}') + '\n        }\n    ),\n    Typed = Table.TransformColumnTypes(Source, {{"Month", type text}, {"Revenue", type number}, {"Expenses", type number}, {"Net", type number}})\nin\n    Typed'; }
+  function pbiCardHtml() {
+    const steps = ['① حمّل بياناتك في الأداة','② انسخ كود M تحت','③ Power BI Desktop ← Get Data ← Blank Query','④ Advanced Editor ← الصق الكود ← Done','⑤ Close & Apply','⑥ بيانات جديدة؟ ولّد الكود تاني والصقه، أو صدّر Excel على نفس الاسم واضغط Refresh'];
+    return '<div class="card"><h3>🔌 ربط Power BI بالأداة — بصراحة وخطوات بالصور والأسهم</h3>' +
+    '<p style="line-height:2"><b>الحقيقة:</b> الأداة شغالة في متصفحك بس ومفيش خادم وراها، فربط حي مباشر يقرأ بيانات الأداة وهي مفتوحة <b>مش ممكن من غير خادم</b>. أقرب بديلين شغالين: <b>(أ)</b> كود M متولد من بياناتك المحملة نفسها تحت، تلصقه في Power BI مرة، وكل تحديث تولّده وتلصقه تاني أو تصدّر Excel على نفس الاسم وتضغط Refresh. <b>(ب)</b> ربط مباشر حقيقي من Power BI لمصدر البيانات نفسه (Daftra/Odoo) بكود M في صفحة «Power BI مباشر» — ده بيتحدث بـRefresh من غير الأداة أصلًا.</p>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:center;margin:10px 0;line-height:1.8">' +
+    steps.map((s,i,a)=>'<span style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:6px 10px;font-weight:800">'+s+'</span>'+(i<a.length-1?'<span style="color:#b45309;font-weight:900">←</span>':'')).join('') + '</div>' +
+    '<pre id="z132-m" style="direction:ltr;text-align:left;background:#0f1b3d;color:#e8ecf7;padding:10px;border-radius:8px;overflow:auto;font-size:12px;max-width:100%">' + esc(pbiMCode()) + '</pre>' +
+    '<div class="row noprint"><button class="btn big" id="z132-copy">📋 انسخ كود M من بياناتي المحملة</button>' +
+    '<button class="btn" data-z129go="pbi3">🔌 ربط مباشر من المصدر Daftra/Odoo (M)</button></div></div>'; }
   E.views.export129 = () => '<div class="card"><h3>⬇ ' + T('التصدير: Excel بالمعادلات + PDF + PowerPoint + Power BI', 'Export: Excel formulas + PDF + PowerPoint + Power BI') + '</h3>' +
     '<p class="muted" style="line-height:1.9">' + T('Excel فيه معادلات حية (الصافي =B-C والإجماليات SUM ونسب بمعادلات)، غيّر أي رقم وهتتحدث النتائج. ملف Power BI نفس الجداول النظيفة + ورقة تعليمات الربط وRefresh. PDF من الطباعة، وPowerPoint شرائح جاهزة.', 'Excel carries live formulas; the Power BI file has clean tables + connection steps; PDF via print; PowerPoint ready slides.') + '</p>' +
     '<div class="row noprint"><button class="btn big" id="z129-xls">📗 Excel ' + T('بالمعادلات', 'with formulas') + '</button>' +
     '<button class="btn big" id="z129-pbi">🔌 Excel ' + T('جاهز Power BI', 'Power BI-ready') + '</button>' +
     '<button class="btn big" id="z129-pdf">📄 PDF</button>' +
     '<button class="btn big" id="z129-ppt">📊 PowerPoint</button>' +
-    '<button class="btn" data-z129go="pbi3">🔌 Power BI مباشر (M)</button></div></div>' + monthlyReportHtml();
+    '<button class="btn" data-z129go="pbi3">🔌 Power BI مباشر (M)</button></div></div>' + pbiCardHtml() + monthlyReportHtml();
   E.binds.export129 = () => { const b = (id, fn) => { const e = document.getElementById(id); if (e) e.onclick = fn; };
     b('z129-xls', () => exportExcel(false)); b('z129-pbi', () => exportExcel(true));
-    b('z129-pdf', exportPdf); b('z129-ppt', exportPptx);
+    b('z129-pdf', exportPdf); b('z129-ppt', exportPptx); b('z132-copy', () => { const e=document.getElementById('z132-m'); if(e&&navigator.clipboard) navigator.clipboard.writeText(e.textContent).then(()=>H().toast('اتنسخ كود M — الصقه في Advanced Editor')); });
     document.querySelectorAll('[data-z129go]').forEach(x => x.onclick = () => go(x.dataset.z129go)); };
 
   // ---------- 5) suggestions only ----------
