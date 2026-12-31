@@ -49,7 +49,34 @@
     ['guides', '📘', 'دليل الربط والبرامج', 'Linking & software guide']];
   const grid = (L) => '<div class="homegrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px">' + L.map(x => '<button class="btn" data-go="' + x[0] + '" style="text-align:start;padding:14px;font-size:15px">' + x[1] + ' ' + T(x[2], x[3]) + '</button>').join('') + '</div>';
   const bindGo = () => document.querySelectorAll('#view [data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
-  E.views.reports = () => '<div class="card"><h3>' + T('📑 كل التقارير', '📑 All reports') + '</h3><p class="muted">' + T('كل التقارير في قائمة واحدة. اختر التقرير.', 'All reports in one list. Pick a report.') + '</p>' + grid(REP) + '</div>';
+  const ANA = REP.filter(x => ['guide2','valuation','ccc','export129','suggest129','custody129','auto','recur','duckchart','invaudit','verify'].includes(x[0]))
+    .concat([['lossb','📉','جسر الخسارة','Loss bridge'],['assum','📋','ورقة الافتراضات','Assumptions'],['tvm','⏳','PV وFV وNPV والخصم الضمني','PV, FV & NPV']]);
+  const REF = [['standards','📚','المعايير والضرائب السعودية — اضغط أي معيار أو ضريبة','Standards & Saudi Taxes — click any standard or tax'],
+    ['socpa','🇸🇦','SOCPA — آخر تحديث في السعودية','SOCPA — latest Saudi updates'],
+    ['ifrsall','🌍','IFRS وIAS — كل المعايير والحالات والمواد','IFRS & IAS — all standards, cases & articles'],
+    ['saudtax','🧾','الضرائب السعودية كاملة — اضغط أي ضريبة','Saudi taxes — click any tax'],
+    ['ifrs16','🏢','معيار الإيجار IFRS 16 — كل الحالات','IFRS 16 leases — all cases'],
+    ['training','📝','المذاكرة والتدريب — أسئلة وحالات تدفقات','Study & training — questions & cash-flow cases'],
+    ['learn','🎓','التدريب والشرح','Training & explanation'],
+    ['explainall','📖','شرح كل الأدوات — صفحة واحدة','All tools explained — one page'],
+    ['guide','📖','دليل المستخدم','User guide']];
+  const TOOL = [['ai','🤖','المساعد الذكي','AI assistant'],['imp','📥','استيراد إكسيل','Excel import'],
+    ['invread','🧾','قراءة الفواتير','Invoice reader'],['feas','📐','دراسة جدوى مبسطة','Simplified feasibility'],
+    ['fs','📐','دراسة جدوى تفصيلية','Detailed feasibility'],['loans','🏦','القروض','Loans'],
+    ['merge','🔗','ربط بين الملفات','Link files'],['dfp','🚀','نقل إلى دفترة','Transfer to Daftra'],
+    ['qyd','⬆','إرسال إلى قيود','Send to Qoyod'],['hr','👥','الموظفون والموارد البشرية HR','Employees & HR'],
+    ['payroll','💼','الرواتب والتأمينات GOSI وWPS','Payroll, GOSI & WPS'],
+    ['settings','⚙','الإعدادات والربط','Settings & connections']];
+  const ACCT = REP.filter(x => !ANA.some(a => a[0] === x[0]) && !['explainall','standards'].includes(x[0]))
+    .concat([['acct:bs','🏦','الميزانية','Balance sheet'],['acct:is','🧾','قائمة الدخل','Income statement'],
+    ['acct:tax','🧾','الضريبة والزكاة','Tax & zakat'],['recon','🏦','مطابقة الحسابات','Account reconciliation'],
+    ['integ','🧪','اختبارات السلامة','Integrity tests'],['dep','📉','جدول الإهلاك','Depreciation schedule'],
+    ['div','🏢','فصل الأنشطة','Division split'],['act','🧊','ميزانية نشاط','Activity balance sheet']]);
+  E.views.reports = () => '<div class="card"><h3>' + T('📑 التقارير المحاسبية', '📑 Accounting reports') + '</h3><p class="muted">' + T('التقارير متجمعة هنا تحت التقارير المحاسبية، والتحليل في صفحة التحليل، والمعايير والضرائب والمذاكرة في صفحتها. اختر اللي تحتاجه.', 'Reports are grouped here, analysis in its page, standards/taxes/study in theirs. Pick what you need.') + '</p>' +
+    '<h4>' + T('📑 التقارير المحاسبية', '📑 Accounting reports') + '</h4>' + grid(ACCT) +
+    '<h4>' + T('📊 التحليل المالي وأدواته', '📊 Financial analysis & tools') + '</h4>' + grid(ANA) +
+    '<h4>' + T('📚 المعايير والضرائب والمذاكرة والتدريب', '📚 Standards, taxes, study & training') + '</h4>' + grid(REF) +
+    '<h4>' + T('🛠 أدوات أخرى', '🛠 Other tools') + '</h4>' + grid(TOOL) + '</div>';
   E.binds.reports = bindGo;
   // magnifier next to the menu button: opens a search panel under it in the sidebar area (results stay there)
   const css = document.createElement('style'); css.textContent = '#srchbtn{position:absolute;top:12px;left:232px;background:rgba(255,255,255,.15);color:#fff;border:0;border-radius:99px;padding:6px 12px;font:inherit;cursor:pointer}[dir=ltr] #srchbtn{left:auto;right:246px}#gspanel{position:fixed;top:64px;inset-inline-start:0;width:250px;max-height:calc(100vh - 64px);overflow-y:auto;background:#16306b;padding:10px 8px;z-index:6;display:none;box-shadow:-2px 0 12px rgba(0,0,0,.25);color:#fff}#gspanel.open{display:block}#gspanel #gsbar{padding:0!important}#gspanel #gs{width:100%!important;max-width:none!important;box-sizing:border-box}#gspanel #gsr{position:static!important;max-width:100%!important;width:auto!important;display:none;margin-top:8px;background:#fff;color:#111;border-radius:8px;max-height:none}@media(max-width:899px){#srchbtn{left:auto;inset-inline-end:120px;top:auto;bottom:8px}}@media print{#srchbtn,#gspanel{display:none!important}}';
@@ -145,71 +172,20 @@
       setTimeout(() => { try { window.print(); } catch (e) { back(); } setTimeout(back, 60000); }, 150); }; };
 
   E.tabs.push(['cmp2', '⚖️ تقارير المقارنات']);
-  E.tabs.push(['reports', '📑 كل التقارير']);
+  E.tabs.push(['reports', '📑 التقارير المحاسبية']);
   const sv = E.views.settings, sb = E.binds.settings;
   E.views.settings = () => '<div class="card"><h3>' + T('⚙ الإعدادات والربط', '⚙ Settings & connections') + '</h3><p class="muted">' + T('الربط مع دفترة، مفاتيح المساعد الذكي، Power BI وباقي الأدوات.', 'Daftra connection, AI assistant keys, Power BI and other tools.') + '</p>' + grid(SET) + '</div>' + (sv ? sv() : '');
   E.binds.settings = () => { bindGo(); if (sb) sb(); };
   E.menu = [['#', 'نظرة عامة', 'Overview'],
     ['home', '🏠 الرئيسية', '🏠 Home'],
     ['pindb', '📊 لوحة التحكم', '📊 Dashboard'],
-    ['full:owner', '👑 تقرير صاحب رأس المال', '👑 Owner report'],
-    ['full:acct', '🧮 التقرير الشامل للمحاسب', '🧮 Accountant report'],
-    ['reports', '📑 كل التقارير', '📑 All reports'],
+    ['reports', '📑 التقارير المحاسبية', '📑 Accounting reports'],
+    ['guide2', '📊 التحليل المالي', '📊 Financial analysis'],
     ['standards', '📚 المعايير والضرائب السعودية', '📚 Standards & Saudi Taxes'],
-    ['#', 'التقارير المالية', 'Financial reports'],
-    ['acct:cls', '📊 الميزانية وقائمة الدخل', '📊 Balance sheet & income'],
-    ['acct:bs', '🏦 الميزانية', '🏦 Balance sheet'],
-    ['acct:is', '🧾 قائمة الدخل', '🧾 Income statement'],
-    ['acct:tb', '⚖️ ميزان المراجعة', '⚖️ Trial balance'],
-    ['cmp2', '⚖️ تقارير المقارنات', '⚖️ Comparison reports'],
-    ['cfs', '💵 التدفقات النقدية', '💵 Cash flow'],
-    ['expr', '🧾 تقرير المصروفات', '🧾 Expenses report'],
-    ['full', '📘 التقرير الشامل', '📘 Comprehensive report'],
-    ['acct', '📒 كل تقارير المحاسبة', '📒 All accounting reports'],
-    ['#', 'الضريبة والزكاة', 'Tax & zakat'],
-    ['acct:tax', '🧾 الضريبة والزكاة', '🧾 Tax & zakat'],
-    ['#', 'المراجعة والتدقيق', 'Review & audit'],
-    ['notes', '🔎 تقرير المراجعة والشركةحظات', '🔎 Audit & review notes'],
-    ['fu', '📌 المتابعة والمشاكل', '📌 Follow-up & issues'],
-    ['integ', '🧪 اختبارات السلامة', '🧪 Integrity tests'],
-    ['tbc', '⚖️ مقارنة ميزان دفترة بالقيود', '⚖️ Daftra TB vs journals'],
-    ['recon', '🏦 مطابقة الحسابات', '🏦 Account reconciliation'],
-    ['#', 'التحليل المالي', 'Financial analysis'],
-    ['guide2', '📊 التحليل والتقييم — صفحة واحدة', '📊 Analysis & valuation — one page'],
-    ['auto', '⚡ أتمتة الفواتير والتحليل', '⚡ Invoice automation & analysis'],
-    ['recur', '🔁 المصروفات المتكررة والاشتراكات', '🔁 Recurring expenses & subscriptions'],
-    ['duckchart', '🦆📈 SQL ورسوم متقدمة DuckDB + ECharts', '🦆📈 Fast SQL & charts DuckDB + ECharts'],
-    ['invaudit', '🕵️ مراجعة الفواتير والعهد', '🕵️ Invoice, custody & fuel watch'],
-    ['verify', '✅ مدقق الأرقام والشذوذ والملخص', '✅ Figure verifier, anomalies & brief'],
-    ['sales', '📈 تحليل المبيعات', '📈 Sales analysis'],
-    ['inv', '📦 تقرير المخزون', '📦 Inventory report'],
-    ['isup', '🏭 الموردون والأسعار', '🏭 Suppliers & prices'],
-    ['lossb', '📉 جسر الخسارة', '📉 Loss bridge'],
-    ['assum', '📋 ورقة الافتراضات', '📋 Assumptions'],
-    ['#', 'المشاريع والعقود', 'Projects & contracts'],
-    ['projd', '📈 ربحية المشروع والعميل', '📈 Project & customer profit'],
-    ['pinct', '📑 العقود', '📑 Contracts'],
-    ['coll', '💰 التحصيل والمستخلصات', '💰 Billing & collections'],
-    ['acs', '🏦 كشف حساب', '🏦 Account statement'],
-    ['#', 'الموظفون والموارد البشرية HR', 'Employees & HR'],
+    ['explainall', '📖 شرح كل الأدوات', '📖 All tools explained'],
+    ['#', 'الشغل اليومي', 'Daily work'],
+    ['pinct', '📑 المشاريع والعقود', '📑 Projects & contracts'],
     ['hr', '👥 الموظفون والموارد البشرية HR', '👥 Employees & HR'],
-    ['payroll', '💼 الرواتب والتأمينات GOSI وWPS', '💼 Payroll, GOSI & WPS'],
-    ['staff', '👥 نشاط الموظفين', '👥 Employee activity'],
-    ['#', 'الأدوات', 'Tools'],
-    ['ai', '🤖 المساعد الذكي', '🤖 AI assistant'],
     ['imp', '📥 استيراد إكسيل', '📥 Excel import'],
-    ['invread', '🧾 قراءة الفواتير', '🧾 Invoice reader'],
-    ['feas', '📐 دراسة جدوى مبسطة (قوالب جاهزة)', '📐 Simplified feasibility (templates)'],
-    ['fs', '📐 دراسة جدوى تفصيلية', '📐 Detailed feasibility study'],
-    ['loans', '🏦 القروض', '🏦 Loans'],
-    ['merge', '🔗 ربط بين الملفات', '🔗 Link files'],
-    ['mig', '🔁 ترحيل بين البرامج', '🔁 Migration'],
-    ['dfp', '🚀 نقل إلى دفترة', '🚀 Transfer to Daftra'],
-    ['qyd', '⬆ إرسال إلى قيود', '⬆ Send to Qoyod'],
-    ['#', 'الإعدادات', 'Settings'],
-    ['div', '🏢 فصل الأنشطة', '🏢 Division split'],
-    ['dep', '📉 جدول الإهلاك', '📉 Depreciation'],
-    ['act', '🧊 ميزانية نشاط', '🧊 Activity balance sheet'],
-    ['guide', '📖 دليل المستخدم', '📖 User guide'],
     ['settings', '⚙ الإعدادات والربط', '⚙ Settings & connections']];
 })();
