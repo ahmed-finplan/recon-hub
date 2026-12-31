@@ -204,15 +204,86 @@
     b('z129-pdf', exportPdf); b('z129-ppt', exportPptx); b('z132-copy', () => { const e=document.getElementById('z132-m'); if(e&&navigator.clipboard) navigator.clipboard.writeText(e.textContent).then(()=>H().toast('اتنسخ كود M — الصقه في Advanced Editor')); });
     document.querySelectorAll('[data-z129go]').forEach(x => x.onclick = () => go(x.dataset.z129go)); };
 
-  // ---------- 5) suggestions only ----------
-  E.views.suggest129 = () => { const d = lines(), sg = suggestions(d.lines);
-    let h = '<div class="card"><h3>🧾 ' + T('اقتراحات: إهلاك ومقدم ومستحق وتسويات', 'Suggestions: depreciation, prepaid, accrued, settlements') + '</h3>' + demoNote(d.demo) +
-      '<p class="muted" style="line-height:1.9">⚠ ' + T('اقتراح فقط للتوضيح: لا يُرحَّل أي قيد من هنا، ولا يتغير أي رقم. راجع المستند والعمر/المدة ثم سجّل بنفسك في برنامجك.', 'Suggestion only: nothing is posted here and no figure changes. Check the document, then record it yourself.') + '</p>';
-    if (!sg.length) return h + '<div class="hint">' + T('لا أرصدة إهلاك/مقدم/مستحق/عهد مفتوحة في القيود المحمّلة.', 'No open depreciation/prepaid/accrued/custody balances in loaded journals.') + '</div></div>';
-    h += '<div style="overflow:auto"><table class="t"><thead><tr><th>' + T('الاقتراح', 'Suggestion') + '</th><th>' + T('الأساس', 'Basis') + '</th><th>' + T('الشرح', 'Explanation') + '</th><th>' + T('القيد المقترح', 'Suggested entry') + '</th></tr></thead><tbody>' +
-      sg.map(x => '<tr><td>' + esc(x.title) + '</td><td class="n">' + fmt(x.basis) + '</td><td>' + esc(x.note) + '</td><td>' + esc(x.entry) + '</td></tr>').join('') +
-      '</tbody></table></div></div>'; return h; };
-  E.binds.suggest129 = () => {};
+  // ---------- 5) suggestions only: item-by-item + monthly schedule (z133) ----------
+  const lifeOf = a => /سيار|vehicle/i.test(a) ? 5 : /مباني|building/i.test(a) ? 25 : /أثاث|furniture/i.test(a) ? 10 : 10;
+  function suggestDetail(lines) {
+    const bal = {}; (lines || []).forEach(l => { const c = String(l.code || ''); if (!c) return;
+      const k = c + '|' + (l.acct || ''); bal[k] = bal[k] || { code: c, acct: l.acct || '', net: 0 };
+      bal[k].net += ((l.drc || 0) - (l.crc || 0)) / 100; });
+    const B = Object.values(bal).map(x => ({ ...x, net: R2(x.net) }));
+    const find = re => B.filter(x => re.test(x.acct) || re.test(x.code));
+    const assets = find(/أصول ثابتة|معدات|سيارات|أثاث|مباني|fixed asset|equipment|vehicle/i).filter(x => x.net > 0);
+    const accumTot = find(/مجمع إهلاك|مجمع اهلاك|accumulated depreciation/i).reduce((s, x) => s + Math.abs(x.net), 0);
+    const costTot = assets.reduce((s, a) => s + a.net, 0) || 1;
+    const dep = assets.map(a => { const life = lifeOf(a.acct), acc = R2(accumTot * a.net / costTot);
+      const monthly = R2(a.net / (life * 12)), remain = R2(Math.max(0, a.net - acc));
+      return { acct: a.acct, code: a.code, cost: a.net, accum: acc, book: remain, life, monthly,
+        monthsLeft: monthly ? Math.ceil(remain / monthly) : 0, unrecorded: remain }; });
+    const pre = find(/مقدم|مدفوعة مقدما|prepaid/i).filter(x => x.net > 0)
+      .map(x => ({ acct: x.acct, code: x.code, balance: x.net, months: 12, monthly: R2(x.net / 12) }));
+    const accr = find(/مستحق|accrued/i).filter(x => x.net < 0)
+      .map(x => ({ acct: x.acct, code: x.code, balance: Math.abs(x.net) }));
+    const cust = find(/عهد|سلف|custody|advance/i).filter(x => Math.abs(x.net) > 0.005)
+      .map(x => ({ acct: x.acct, code: x.code, balance: x.net }));
+    return { dep, pre, accr, cust, accumTot: R2(accumTot) }; }
+  function suggestMonthly(d, startMonth) {
+    const rows = []; const base = startMonth ? new Date(startMonth + '-01T00:00:00') : new Date();
+    for (let i = 0; i < 12; i++) { const dt = new Date(base.getFullYear(), base.getMonth() + i, 1);
+      const ym = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
+      const dep = R2(d.dep.reduce((s, a) => s + Math.min(a.monthly, Math.max(0, a.unrecorded - a.monthly * i)), 0));
+      const pre = R2(d.pre.reduce((s, a) => s + (i < a.months ? a.monthly : 0), 0));
+      const accr = i === 0 ? R2(d.accr.reduce((s, a) => s + a.balance, 0)) : 0;
+      const cust = i === 0 ? R2(d.cust.reduce((s, a) => s + Math.abs(a.balance), 0)) : 0;
+      const entries = [];
+      if (dep) entries.push('من ح/ مصروف إهلاك ' + dep + ' إلى ح/ مجمع إهلاك ' + dep);
+      if (pre) entries.push('من ح/ المصروف ' + pre + ' إلى ح/ مصروفات مقدمة ' + pre);
+      if (accr) entries.push('من ح/ مصروفات مستحقة ' + accr + ' إلى ح/ البنك ' + accr + ' (بعد التحقق من الفاتورة)');
+      if (cust) entries.push('من ح/ المصروف/النقدية ' + cust + ' إلى ح/ العهدة ' + cust + ' (بفواتير التسوية)');
+      rows.push({ month: ym, dep, pre, accr, cust, entries }); }
+    return rows; }
+  E.views.suggest129 = () => { const d0 = lines(), d = suggestDetail(d0.lines);
+    const start = (() => { try { return localStorage.getItem('rh_suggest_start') || ''; } catch (e) { return ''; } })();
+    const mon = suggestMonthly(d, start);
+    const tbl = (head, rows) => '<div style="overflow:auto;max-width:100%"><table class="t"><thead><tr>' + head.map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>' + (Array.isArray(rows)?rows.join(''):rows) + '</tbody></table></div>';
+    let h = '<div class="card"><h3>🧾 اقتراحات بند بند + جدول شهري بالقيود</h3>' + demoNote(d0.demo) +
+      '<p class="muted" style="line-height:1.9">⚠ اقتراح فقط للتوضيح: لا يُرحَّل أي قيد من هنا ولا يتغير أي رقم. الأعمار افتراضية (سيارات 5 سنين، معدات وأثاث 10، مباني 25) والمقدم على 12 شهر — راجع العمر والمدة والمستند قبل التسجيل في برنامجك. مجمع الإهلاك الحالي ' + fmt(d.accumTot) + ' موزع على الأصول بنسبة التكلفة لأن القيود لا تربطه بكل أصل.</p>' +
+      '<div class="row noprint"><label>شهر البداية <input type="month" id="sg-start" value="' + esc(start) + '"></label>' +
+      '<button class="btn big" id="sg-csv">⬇ تصدير الجداول CSV</button></div></div>';
+    h += '<div class="card"><h4>① جدول الإهلاك بند بند — اللي لسه ما اتسجلش</h4>' + (d.dep.length ?
+      tbl(['الأصل','الكود','التكلفة','مجمع حالي','القيمة الدفترية','العمر (سنة)','قسط شهري','شهور متبقية','غير المسجل (متبقي للإهلاك)'],
+        d.dep.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n">' + fmt(a.cost) + '</td><td class="n">' + fmt(a.accum) + '</td><td class="n">' + fmt(a.book) + '</td><td class="n">' + a.life + '</td><td class="n"><b>' + fmt(a.monthly) + '</b></td><td class="n">' + a.monthsLeft + '</td><td class="n"><b>' + fmt(a.unrecorded) + '</b></td></tr>').join('') +
+        '<tr class="tot"><td>الإجمالي</td><td></td><td class="n">' + fmt(d.dep.reduce((s,a)=>s+a.cost,0)) + '</td><td class="n">' + fmt(d.accumTot) + '</td><td class="n">' + fmt(d.dep.reduce((s,a)=>s+a.book,0)) + '</td><td></td><td class="n">' + fmt(d.dep.reduce((s,a)=>s+a.monthly,0)) + '</td><td></td><td class="n">' + fmt(d.dep.reduce((s,a)=>s+a.unrecorded,0)) + '</td></tr>')
+      : '<div class="hint">لا أصول ثابتة في القيود المحملة.</div>') + '</div>';
+    h += '<div class="card"><h4>② مصروفات مقدمة بند بند</h4>' + (d.pre.length ?
+      tbl(['البند','الكود','الرصيد','مدة الإطفاء (شهر)','قسط شهري','القيد المقترح'],
+        d.pre.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n">' + fmt(a.balance) + '</td><td class="n">' + a.months + '</td><td class="n"><b>' + fmt(a.monthly) + '</b></td><td>من ح/ المصروف إلى ح/ مصروفات مقدمة</td></tr>').join(''))
+      : '<div class="hint">لا مصروفات مقدمة.</div>') + '</div>';
+    h += '<div class="card"><h4>③ مصروفات مستحقة بند بند</h4>' + (d.accr.length ?
+      tbl(['البند','الكود','الرصيد المستحق','القيد المقترح','قبل التسجيل'],
+        d.accr.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n"><b>' + fmt(a.balance) + '</b></td><td>من ح/ مصروفات مستحقة إلى ح/ البنك</td><td>تحقق من الفاتورة وتاريخ الاستحقاق</td></tr>').join(''))
+      : '<div class="hint">لا مصروفات مستحقة.</div>') + '</div>';
+    h += '<div class="card"><h4>④ تسويات عهد وسلف بند بند</h4>' + (d.cust.length ?
+      tbl(['البند','الكود','الرصيد المفتوح','القيد المقترح','قبل التسجيل'],
+        d.cust.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n"><b>' + fmt(a.balance) + '</b></td><td>من ح/ المصروف/النقدية إلى ح/ العهدة</td><td>فواتير تسوية أو رد الباقي</td></tr>').join(''))
+      : '<div class="hint">لا عهد مفتوحة.</div>') + '</div>';
+    h += '<div class="card"><h4>⑤ الجدول الشهري — الأرقام والقيود اللي تتسجل شهر شهر (12 شهر)</h4>' +
+      tbl(['الشهر','إهلاك','إطفاء مقدم','سداد مستحق','تسوية عهدة','القيود المقترحة في الشهر'],
+        mon.map(r => '<tr><td>' + r.month + '</td><td class="n">' + fmt(r.dep) + '</td><td class="n">' + fmt(r.pre) + '</td><td class="n">' + fmt(r.accr) + '</td><td class="n">' + fmt(r.cust) + '</td><td style="white-space:normal">' + (r.entries.map(esc).join('<br>') || '—') + '</td></tr>').join('')) + '</div>';
+    window.__SGCSV = () => {
+      const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+      const L = [['جدول الإهلاك بند بند'],['الأصل','الكود','التكلفة','مجمع حالي','قيمة دفترية','العمر','قسط شهري','شهور متبقية','غير المسجل'],
+        ...d.dep.map(a=>[a.acct,a.code,a.cost,a.accum,a.book,a.life,a.monthly,a.monthsLeft,a.unrecorded]),
+        [],['مقدم'],['البند','الكود','الرصيد','شهور','قسط شهري'],...d.pre.map(a=>[a.acct,a.code,a.balance,a.months,a.monthly]),
+        [],['مستحق'],['البند','الكود','الرصيد'],...d.accr.map(a=>[a.acct,a.code,a.balance]),
+        [],['عهد'],['البند','الكود','الرصيد'],...d.cust.map(a=>[a.acct,a.code,a.balance]),
+        [],['الجدول الشهري'],['الشهر','إهلاك','مقدم','مستحق','عهدة','القيود'],
+        ...mon.map(r=>[r.month,r.dep,r.pre,r.accr,r.cust,r.entries.join(' | ')])];
+      return '\ufeff' + L.map(r => r.map(q).join(',')).join('\n'); };
+    return h; };
+  E.binds.suggest129 = () => { const s = document.getElementById('sg-start');
+    if (s) s.onchange = () => { try { localStorage.setItem('rh_suggest_start', s.value); } catch (e) {} if (window.__render) window.__render(); };
+    const c = document.getElementById('sg-csv');
+    if (c) c.onclick = () => downloadBlob(new Blob([window.__SGCSV()], { type: 'text/csv;charset=utf-8' }), 'recon-hub-suggestions.csv'); };
 
   // ---------- 6) custody link + invoice upload ----------
   const CKEY = 'rh_custody129_v1';
