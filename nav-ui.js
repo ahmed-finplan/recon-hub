@@ -4,7 +4,13 @@
   const E = window.EXT, en = () => !!(window.I18N && I18N.en && I18N.en()), T = (a, e) => en() ? e : a;
   const go = d => { const S = window.__S; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d; window.__render(); window.scrollTo(0, 0); }; window.__RHGO = go;
   const REP = [
-    ['guide2', '📊', 'التحليل والتقييم — صفحة واحدة (تحليل + شرح بالأمثلة + Valuation + CCC)', 'Analysis & valuation — one page'],
+    ['guide2', '📊', 'التحليل المالي', 'Financial analysis'],
+    ['explainall', '📖', 'شرح كل الأدوات — صفحة واحدة', 'All tools explained — one page'],
+    ['valuation', '💎', 'التقييم Valuation + تقرير DuckDB الشهري', 'Valuation + DuckDB monthly report'],
+    ['ccc', '🔄', 'دورة تحويل النقدية CCC', 'Cash conversion cycle CCC'],
+    ['export129', '⬇', 'التصدير Excel بالمعادلات/PDF/PowerPoint/Power BI', 'Export Excel formulas/PDF/PowerPoint/Power BI'],
+    ['suggest129', '🧾', 'اقتراحات إهلاك/مقدم/مستحق/تسويات (اقتراح فقط)', 'Depreciation/prepaid/accrued suggestions (only)'],
+    ['custody129', '🔗', 'رابط العهدة ورفع الفاتورة والتحقق الضريبي', 'Custody link, invoice upload & VAT check'],
     ['auto', '⚡', 'أتمتة الفواتير والتحليل (متأخرات، تذكيرات، توقّع)', 'Invoice automation & analysis (overdue, reminders, forecast)'],
     ['recur', '🔁', 'المصروفات المتكررة والاشتراكات (كشف من القيود + الاستحقاق الجاي + آخر أدوات GitHub)', 'Recurring expenses & subscriptions (detected from journals + next due + latest GitHub tools)'],
     ['duckchart', '🦆', 'SQL سريع ورسوم متقدمة DuckDB + ECharts (تحميل عند الحاجة بس)', 'Fast SQL & advanced charts DuckDB + ECharts (load on demand only)'],
