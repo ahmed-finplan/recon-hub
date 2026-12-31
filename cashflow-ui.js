@@ -324,6 +324,50 @@
     const tot = r2(L.reduce((t, l) => /^4/.test(String(l.code || '')) ? t + ((+l.cr || 0) - (+l.dr || 0)) : /^[5-9]/.test(String(l.code || '')) ? t - ((+l.dr || 0) - (+l.cr || 0)) : t, 0));
     return { R, rev, grp, cost, oinc, gross, opProfit, preNC, net, tot, tie: Math.abs(net - tot) < 0.005, unsure, nl: L.length, nonCash: r2(cost.dep + cost.prov), excludedClose, excludedOpen };
   }
+
+  function analysisHtml(C) {
+    const L0 = lines() || [];
+    const inP = l => (!LB.from || (l.date && l.date >= LB.from)) && (!LB.to || (l.date && l.date <= LB.to));
+    const netOf = ls => r2(ls.reduce((t,l)=>{const c=String(l.code||'');return /^4/.test(c)?t+((+l.cr||0)-(+l.dr||0)):/^[5-9]/.test(c)?t-((+l.dr||0)-(+l.cr||0)):t;},0));
+    const cur = L0.filter(inP);
+    // previous period: equal length before LB.from, else prior 12 months before max date
+    let prev=[], prevLab='';
+    const dates=cur.map(l=>l.date).filter(Boolean).sort();
+    if (dates.length){ const end=new Date((LB.to||dates[dates.length-1])+'T00:00:00'), start=new Date((LB.from||dates[0])+'T00:00:00');
+      const len=Math.max(1,Math.round((end-start)/864e5)+1); const pEnd=new Date(start-864e5), pStart=new Date(pEnd-(len-1)*864e5);
+      const iso=d=>d.toISOString().slice(0,10); prev=L0.filter(l=>l.date&&l.date>=iso(pStart)&&l.date<=iso(pEnd)); prevLab=iso(pStart)+' → '+iso(pEnd); }
+    const prevNet=netOf(prev), delta=r2(C.net-prevNet);
+    const byAcc=ls=>{const m={};ls.forEach(l=>{const c=String(l.code||'');if(!/^[4-9]/.test(c))return;const k=c+' - '+(l.acct||'');m[k]=(m[k]||0)+(/^4/.test(c)?(+l.cr||0)-(+l.dr||0):-((+l.dr||0)-(+l.cr||0)));});return m;};
+    const ca=byAcc(cur), pa=byAcc(prev);
+    const drivers=Object.keys({...ca,...pa}).map(k=>({k,cur:r2(ca[k]||0),prev:r2(pa[k]||0),d:r2((ca[k]||0)-(pa[k]||0))})).sort((a,b)=>Math.abs(b.d)-Math.abs(a.d)).slice(0,7);
+    const byCc={}; cur.forEach(l=>{const c=String(l.code||'');if(!/^[4-9]/.test(c))return;const k=(l.cc||'بدون مركز/مشروع').trim()||'بدون مركز/مشروع';byCc[k]=byCc[k]||{rev:0,cost:0};if(/^4/.test(c))byCc[k].rev+=(+l.cr||0)-(+l.dr||0);else byCc[k].cost+=(+l.dr||0)-(+l.cr||0);});
+    const ccs=Object.keys(byCc).map(k=>({k,rev:r2(byCc[k].rev),cost:r2(byCc[k].cost),net:r2(byCc[k].rev-byCc[k].cost)})).sort((a,b)=>a.net-b.net);
+    const byM={}; cur.forEach(l=>{const c=String(l.code||'');if(!/^[4-9]/.test(c)||!l.date)return;const k=l.date.slice(0,7);byM[k]=(byM[k]||0)+(/^4/.test(c)?(+l.cr||0)-(+l.dr||0):-((+l.dr||0)-(+l.cr||0)));});
+    const months=Object.keys(byM).sort().map(k=>({k,net:r2(byM[k])}));
+    const worstM=months.slice().sort((a,b)=>a.net-b.net)[0], bestM=months.slice().sort((a,b)=>b.net-a.net)[0];
+    const gm=C.R?r2(C.gross/C.R*100):0, ox=C.R?r2(C.cost.opex/C.R*100):0;
+    const tbl=(head,rows)=>'<div style="overflow:auto;max-width:100%"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>'+head.map(x=>'<th style="background:#14285a;color:#fff;padding:6px;text-align:start">'+x+'</th>').join('')+'</tr></thead><tbody>'+(Array.isArray(rows)?rows.join(''):rows)+'</tbody></table></div>';
+    let h='<h2 style="color:#14285a;margin:16px 0 6px">التحليل اللي يوصل لنتيجة — مش قائمة دخل مصغرة</h2>';
+    h+='<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:10px;line-height:2"><b>خلاصة القرار:</b> '+
+      (C.net<0?'النتيجة خسارة '+fmt(-C.net)+'. ':'النتيجة ربح '+fmt(C.net)+'. ')+
+      'مجمل الربح '+sg(C.gross)+' ('+gm+'% من الإيرادات)، والمصروفات التشغيلية '+fmt(C.cost.opex)+' ('+ox+'% من الإيرادات). '+
+      (C.gross<0?'المشكلة من التكلفة المباشرة نفسها: البيع بيخسر قبل المصروفات، راجع التسعير وتكلفة المشاريع أولًا. ':C.opProfit<0?'المجمل موجب لكن المصروفات التشغيلية بتاكله: راجع أكبر بنود التشغيل تحت. ':'التشغيل موجب، والفرق بييجي من البنود غير النقدية/الأخرى. ')+
+      (prev.length?'مقارنة بالفترة السابقة ('+esc(prevLab)+'): النتيجة اتغيرت '+sg(delta)+' (من '+sg(prevNet)+' إلى '+sg(C.net)+'). أكبر أسباب التغير في الجدول تحت. ':'مفيش فترة سابقة في البيانات المحملة للمقارنة — حمّل فترة أطول عشان المقارنة تظهر. ')+
+      (worstM?'أضعف شهر '+worstM.k+' ('+sg(worstM.net)+') وأفضل شهر '+bestM.k+' ('+sg(bestM.net)+'). ':'')+
+      (ccs.length&&ccs[0].net<0?'أكتر مشروع/مركز خسران: '+esc(ccs[0].k)+' ('+sg(ccs[0].net)+'). ':'')+
+      '</div>';
+    h+='<h3>أكبر أسباب تغير النتيجة عن الفترة السابقة — حساب حساب</h3>'+(prev.length?tbl(['الحساب','الفترة الحالية','الفترة السابقة','التغير (أثره على النتيجة)'],
+      drivers.map(d=>'<tr><td style="padding:5px">'+esc(d.k)+'</td><td dir="ltr" style="padding:5px">'+sg(d.cur)+'</td><td dir="ltr" style="padding:5px">'+sg(d.prev)+'</td><td dir="ltr" style="padding:5px;color:'+(d.d<0?'#b91c1c':'#15803d')+'"><b>'+sg(d.d)+'</b></td></tr>').join(''))
+      :'<p>لا فترة سابقة محملة.</p>');
+    h+='<h3>كل بند بيتفكك: مشاريع/مراكز تكلفة</h3>'+tbl(['المشروع/المركز','إيرادات','تكاليف ومصروفات','الصافي'],
+      ccs.slice(0,15).map(x=>'<tr><td style="padding:5px">'+esc(x.k)+'</td><td dir="ltr" style="padding:5px">'+fmt(x.rev)+'</td><td dir="ltr" style="padding:5px">'+fmt(x.cost)+'</td><td dir="ltr" style="padding:5px;color:'+(x.net<0?'#b91c1c':'#15803d')+'"><b>'+sg(x.net)+'</b></td></tr>').join(''));
+    h+='<h3>النتيجة شهر شهر</h3>'+tbl(['الشهر','صافي النتيجة'],months.map(m=>'<tr><td style="padding:5px">'+m.k+'</td><td dir="ltr" style="padding:5px;color:'+(m.net<0?'#b91c1c':'#15803d')+'"><b>'+sg(m.net)+'</b></td></tr>').join(''));
+    h+='<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px;line-height:2;margin-top:10px"><b>اللي ناقص/محتاج تأكيد صراحة:</b> '+
+      'الإهلاك المسجل في الفترة '+fmt(C.cost.dep)+' بس — لو عندك أصول ثابتة أكبر من كده فالإهلاك ناقص تسجيل ومحتاج سجل أصول بأعمارها، والأداة ما تخترعش إهلاك. '+
+      'حسابات بلا دليل تصنيف: '+C.unsure.length+' حساب اتصنفت تشغيلي افتراضيًا (قائمتها تحت، غيّر أي حساب مرة والأداة تفتكره). '+
+      (C.tie?'الجسر بيطابق مجموع الحسابات، فالفرق عن أي تقرير خارجي سببه فترة أو ملف أو تصنيف، مش حساب الجسر.':'فيه فرق داخل الجسر نفسه عن مجموع الحسابات — راجع التصنيف.')+
+      '</div>';
+    return h; }
   const sg = v => v < -0.005 ? '-' + fmt(-v) : fmt(v);
   function rowsOf(C) {
     const row = (lab, v, key, bold) => ({ lab, v, key, bold });
@@ -345,7 +389,7 @@
     h += '<div style="margin-top:6px;padding:8px;border-radius:8px;background:' + (C.tie ? '#e6f4ea' : '#fee2e2') + ';font-size:13px">' + (C.tie ? '✅ ' + T('المجموع بيطابق مجموع حسابات الإيراد والمصروف مباشرة من القيود (', 'Matches revenue minus expense accounts directly from the entries (') + sg(C.tot) + ')' : '❌ ' + T('فرق بين الجسر (' + sg(C.net) + ') ومجموع الحسابات (' + sg(C.tot) + ')', 'Bridge differs from account totals')) + '</div>';
     if (LB.ref !== '') { const rf = parseFloat(String(LB.ref).replace(/,/g, '')); if (!isNaN(rf)) { const d = r2(C.net - rf); h += '<div style="margin-top:6px;padding:8px;border-radius:8px;background:' + (Math.abs(d) < 0.5 ? '#e6f4ea' : '#fff3e0') + ';font-size:13px">' + T('الرقم المرجعي اللي كتبته: ', 'Reference you entered: ') + '<b dir="ltr">' + sg(rf) + '</b> | ' + T('الفرق عن صافي الجسر: ', 'Difference from bridge: ') + '<b dir="ltr">' + sg(d) + '</b>' + (Math.abs(d) < 0.5 ? ' ✅' : ' ⚠️ ' + T('يعني الفترة أو الملف أو التصنيف مختلف عن تقريرك.', 'the period, file or classification differs from your report.')) + '</div>'; } }
     if (!forPrint && C.unsure.length) h += '<details style="margin-top:10px" ' + (LB.open.uns ? 'open' : '') + '><summary data-lbu="1" style="cursor:pointer;font-weight:700">' + T('حسابات صنّفتها تلقائيًا كمصروف تشغيلي بدون دليل (' + C.unsure.length + '): غيّر تصنيف أي حساب مرة واحدة والأداة تفتكره', 'Accounts defaulted to operating expense (' + C.unsure.length + '): change once, remembered') + '</summary><div style="max-height:240px;overflow:auto;font-size:12px">' + C.unsure.sort((a, b) => Math.abs(b.net) - Math.abs(a.net)).slice(0, 80).map(a => '<div style="display:flex;justify-content:space-between;gap:8px;margin:2px 0"><span>' + esc(a.k) + ' | ' + sg(a.net) + '</span><select data-lbs="' + esc(a.code) + '">' + GR.map(g => '<option value="' + g[0] + '"' + (g[0] === 'opex' ? ' selected' : '') + '>' + T(g[1], g[2]) + '</option>').join('') + '</select></div>').join('') + '</div></details>';
-    return h + '<div style="font-size:11px;color:#555;margin-top:10px">' + esc(PREP) + (CO() ? '<br>' + esc('الشركة: ' + CO()) : '') + '</div></div>';
+    h += analysisHtml(C); return h + '<div style="font-size:11px;color:#555;margin-top:10px">' + esc(PREP) + (CO() ? '<br>' + esc('الشركة: ' + CO()) : '') + '</div></div>';
   }
   const printNow = h => { const r = document.getElementById('printroot'); r.innerHTML = h; const t0 = document.title; document.title = T('تقرير', 'Report'); document.body.classList.add('printing'); const back = () => { document.title = t0; window.removeEventListener('afterprint', back); }; window.addEventListener('afterprint', back); setTimeout(() => window.print(), 150); };
   function save(aoa, sheet2, aoa2) { const wb = XLSX.utils.book_new(); aoa.push([], [PREP]); if (CO()) aoa.push(['الشركة: ' + CO()]); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'LossBridge'); if (aoa2) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa2), sheet2); wb.Workbook = { Views: [{ RTL: true }] }; wb.Props = { Title: ' ', Subject: ' ', Author: 'أحمد المغازي ومحمد اللواتي', LastAuthor: 'أحمد المغازي ومحمد اللواتي', Company: ' ', Comments: ' ' }; XLSX.writeFile(wb, 'loss-bridge.xlsx'); }
