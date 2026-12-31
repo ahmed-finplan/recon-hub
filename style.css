@@ -284,3 +284,24 @@ td.n{white-space:nowrap;text-align:end}
 /* z108 perf: skip off-screen card/table layout+paint */
 .card,.tbl{content-visibility:auto;contain-intrinsic-size:auto 320px}
 @media print{.card,.tbl{content-visibility:visible}}
+
+/* z130: explanation text never clipped on mobile + ratio table as stacked cards */
+.fa-sec,.fa-item,#view details{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;word-break:break-word}
+.fa-sec summary,#view summary{white-space:normal;overflow-wrap:anywhere}
+.fa-sec table{min-width:0!important;width:100%;table-layout:auto}
+.fa-sec td,.fa-sec th{white-space:normal!important;max-width:none!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere;vertical-align:top}
+#fa-q{min-width:0!important;box-sizing:border-box}
+.fa-rtbl{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.8}
+.fa-rtbl th{background:#14285a;color:#fff;padding:7px;text-align:start}
+.fa-rtbl td{padding:7px;border-bottom:1px solid #e3e7f0}
+.fa-rtbl tr.grp td{background:#fff7ed;font-weight:900;color:#92400e}
+@media(max-width:700px){
+ .fa-sec{font-size:14px}
+ .fa-rtbl thead{display:none}
+ .fa-rtbl,.fa-rtbl tbody,.fa-rtbl tr,.fa-rtbl td{display:block;width:100%;box-sizing:border-box}
+ .fa-rtbl tr{border:1px solid #e3e7f0;border-radius:10px;margin:8px 0;padding:4px 8px;background:#fff}
+ .fa-rtbl tr.grp{border:0;background:#fff7ed;text-align:center}
+ .fa-rtbl td{border-bottom:1px dashed #eef0f6;padding:5px 2px}
+ .fa-rtbl td::before{content:attr(data-l);display:block;font-weight:900;color:#b45309;font-size:12px}
+ .fa-rtbl tr.grp td::before{content:none}
+}
