@@ -143,7 +143,7 @@
   }
   E.views.explainall = () => '<div class="card"><h3>📖 ' + T('شرح كل الأدوات — صفحة واحدة', 'All tools explained — one page') + '</h3>' +
     '<p class="muted" style="line-height:1.9">' + T('الشرح كله هنا: التحليل المالي كاملًا بالحالات والأمثلة تحت، وروابط شرح باقي الأدوات في صفحاتها (التقييم، CCC، DuckDB، التصدير، العهدة، الاقتراحات). كل أداة نفسها في صفحة لوحدها.', 'All explanation here: full financial-analysis explanation below, plus links to each tool explanation. Each tool itself has its own page.') + '</p>' +
-    '<div class="row noprint">' + [['valuation', '💎 Valuation'], ['ccc', '🔄 CCC'], ['duckchart', '🦆 DuckDB + ECharts'], ['export129', '⬇ التصدير Excel/PDF/PowerPoint/Power BI'], ['custody129', '🔗 رابط العهدة والفاتورة'], ['suggest129', '🧾 اقتراحات الإهلاك والمقدم والمستحق']].map(x =>
+    '<div class="row noprint">' + [['learn', '🎓 التدريب والشرح'], ['training', '📝 صفحات التدريب'], ['ifrs16', '🏢 IFRS 16 الإيجار'], ['tvm', '⏳ PV/FV/NPV'], ['valuation', '💎 Valuation'], ['ccc', '🔄 CCC'], ['duckchart', '🦆 DuckDB + ECharts'], ['export129', '⬇ التصدير Excel/PDF/PowerPoint/Power BI'], ['custody129', '🔗 رابط العهدة والفاتورة'], ['suggest129', '🧾 اقتراحات الإهلاك والمقدم والمستحق']].map(x =>
       '<button class="btn" data-z129go="' + x[0] + '">' + x[1] + '</button>').join(' ') + '</div></div>' +
     '<div id="explainall-fa">' + (E.views.faguide ? E.views.faguide() : '') + '</div>';
   E.binds.explainall = () => { document.querySelectorAll('[data-z129go]').forEach(b => b.onclick = () => go(b.dataset.z129go));
@@ -152,6 +152,10 @@
     const i = E.menu.findIndex(m => m[0] === 'guide2');
     const items = [['guide2', '📊 التحليل المالي', '📊 Financial analysis'],
       ['explainall', '📖 شرح كل الأدوات — صفحة واحدة', '📖 All tools explained — one page'],
+      ['learn', '🎓 التدريب والشرح', '🎓 Training & explanation'],
+      ['training', '📝 صفحات التدريب', '📝 Training pages'],
+      ['ifrs16', '🏢 معيار الإيجار IFRS 16', '🏢 IFRS 16 leases'],
+      ['tvm', '⏳ PV وFV وNPV', '⏳ PV, FV & NPV'],
       ['valuation', '💎 التقييم Valuation', '💎 Valuation'],
       ['ccc', '🔄 دورة تحويل النقدية CCC', '🔄 Cash conversion cycle CCC'],
       ['export129', '⬇ التصدير Excel/PDF/PowerPoint/Power BI', '⬇ Export Excel/PDF/PowerPoint/Power BI'],

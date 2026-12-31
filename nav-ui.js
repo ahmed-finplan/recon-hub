@@ -6,6 +6,10 @@
   const REP = [
     ['guide2', '📊', 'التحليل المالي', 'Financial analysis'],
     ['explainall', '📖', 'شرح كل الأدوات — صفحة واحدة', 'All tools explained — one page'],
+    ['learn', '🎓', 'التدريب والشرح', 'Training & explanation'],
+    ['training', '📝', 'صفحات التدريب والأسئلة', 'Training pages & questions'],
+    ['ifrs16', '🏢', 'معيار الإيجار IFRS 16 — حالات كاملة', 'IFRS 16 leases — complete cases'],
+    ['tvm', '⏳', 'PV وFV وNPV والخصم الضمني', 'PV, FV, NPV & implicit rate'],
     ['valuation', '💎', 'التقييم Valuation + تقرير DuckDB الشهري', 'Valuation + DuckDB monthly report'],
     ['ccc', '🔄', 'دورة تحويل النقدية CCC', 'Cash conversion cycle CCC'],
     ['export129', '⬇', 'التصدير Excel بالمعادلات/PDF/PowerPoint/Power BI', 'Export Excel formulas/PDF/PowerPoint/Power BI'],
