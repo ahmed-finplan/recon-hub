@@ -198,7 +198,9 @@
     '<button class="btn big" id="z129-pbi">🔌 Excel ' + T('جاهز Power BI', 'Power BI-ready') + '</button>' +
     '<button class="btn big" id="z129-pdf">📄 PDF</button>' +
     '<button class="btn big" id="z129-ppt">📊 PowerPoint</button>' +
-    '<button class="btn" data-z129go="pbi3">🔌 Power BI مباشر (M)</button></div></div>' + pbiCardHtml() + monthlyReportHtml();
+    '<button class="btn" data-z129go="pbi3">🔌 Power BI مباشر (M)</button>' +
+    '<button class="btn" data-z129go="invaudit">🕵️ مراقبة الفواتير والعهدة والوقود</button>' +
+    '<button class="btn" data-z129go="suggest129">🧾 الاقتراحات الشهرية</button></div></div>' + pbiCardHtml() + monthlyReportHtml();
   E.binds.export129 = () => { const b = (id, fn) => { const e = document.getElementById(id); if (e) e.onclick = fn; };
     b('z129-xls', () => exportExcel(false)); b('z129-pbi', () => exportExcel(true));
     b('z129-pdf', exportPdf); b('z129-ppt', exportPptx); b('z132-copy', () => { const e=document.getElementById('z132-m'); if(e&&navigator.clipboard) navigator.clipboard.writeText(e.textContent).then(()=>H().toast('اتنسخ كود M — الصقه في Advanced Editor')); });
@@ -248,7 +250,10 @@
     let h = '<div class="card"><h3>🧾 اقتراحات بند بند + جدول شهري بالقيود</h3>' + demoNote(d0.demo) +
       '<p class="muted" style="line-height:1.9">⚠ اقتراح فقط للتوضيح: لا يُرحَّل أي قيد من هنا ولا يتغير أي رقم. الأعمار افتراضية (سيارات 5 سنين، معدات وأثاث 10، مباني 25) والمقدم على 12 شهر — راجع العمر والمدة والمستند قبل التسجيل في برنامجك. مجمع الإهلاك الحالي ' + fmt(d.accumTot) + ' موزع على الأصول بنسبة التكلفة لأن القيود لا تربطه بكل أصل.</p>' +
       '<div class="row noprint"><label>شهر البداية <input type="month" id="sg-start" value="' + esc(start) + '"></label>' +
-      '<button class="btn big" id="sg-csv">⬇ تصدير الجداول CSV</button></div></div>';
+      '<button class="btn big" id="sg-csv">⬇ تصدير الجداول CSV</button>' +
+      '<button class="btn" data-z129go="invaudit">🕵️ مراقبة الفواتير والعهدة والوقود</button>' +
+      '<button class="btn" data-z129go="export129">⬇ التقارير والتصدير</button>' +
+      '<button class="btn" data-z129go="custody129">🔗 رابط العهدة</button></div></div>';
     h += '<div class="card"><h4>① جدول الإهلاك بند بند — اللي لسه ما اتسجلش</h4>' + (d.dep.length ?
       tbl(['الأصل','الكود','التكلفة','مجمع حالي','القيمة الدفترية','العمر (سنة)','قسط شهري','شهور متبقية','غير المسجل (متبقي للإهلاك)'],
         d.dep.map(a => '<tr><td>' + esc(a.acct) + '</td><td>' + esc(a.code) + '</td><td class="n">' + fmt(a.cost) + '</td><td class="n">' + fmt(a.accum) + '</td><td class="n">' + fmt(a.book) + '</td><td class="n">' + a.life + '</td><td class="n"><b>' + fmt(a.monthly) + '</b></td><td class="n">' + a.monthsLeft + '</td><td class="n"><b>' + fmt(a.unrecorded) + '</b></td></tr>').join('') +
@@ -282,7 +287,7 @@
     return h; };
   E.binds.suggest129 = () => { const s = document.getElementById('sg-start');
     if (s) s.onchange = () => { try { localStorage.setItem('rh_suggest_start', s.value); } catch (e) {} if (window.__render) window.__render(); };
-    const c = document.getElementById('sg-csv');
+    document.querySelectorAll('[data-z129go]').forEach(x => x.onclick = () => go(x.dataset.z129go)); const c = document.getElementById('sg-csv');
     if (c) c.onclick = () => downloadBlob(new Blob([window.__SGCSV()], { type: 'text/csv;charset=utf-8' }), 'recon-hub-suggestions.csv'); };
 
   // ---------- 6) custody link + invoice upload ----------
