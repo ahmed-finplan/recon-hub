@@ -305,3 +305,24 @@ td.n{white-space:nowrap;text-align:end}
  .fa-rtbl td::before{content:attr(data-l);display:block;font-weight:900;color:#b45309;font-size:12px}
  .fa-rtbl tr.grp td::before{content:none}
 }
+
+/* z140 TVM page: readable cards, examples, calm colours */
+.tvm-page{max-width:1180px;margin:0 auto;font-size:17px;line-height:2.05;color:#1f2937}
+.tvm-page .card{background:#fff;border:1px solid #dbe3f0;border-radius:20px;padding:28px 30px;margin:0 0 22px;box-shadow:0 8px 28px rgba(20,40,90,.08);line-height:2.05!important}
+.tvm-page .card>h3{font-size:25px;line-height:1.55;color:#14285a;margin:0 0 18px;padding-bottom:14px;border-bottom:3px solid #f3c969}
+.tvm-page .tvm-hero{background:linear-gradient(135deg,#f8fbff,#fff8e8);border-color:#cbd8f2}
+.tvm-page p{margin:10px 0}.tvm-page bdi{overflow-wrap:anywhere}
+.tvm-page button.btn,.tvm-page .btn{font-size:16px;padding:13px 18px!important;border-radius:12px}
+.tvm-page input,.tvm-page select{font-size:17px;padding:12px!important;border-radius:10px!important}
+.tvm-examples{margin-top:26px;padding-top:20px;border-top:2px dashed #cbd8f2}
+.tvm-examples>h4{font-size:22px;color:#14285a;margin:0 0 16px}
+.tvm-ex-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.tvm-ex{background:#f8fafc;border:1px solid #dbe3f0;border-top:5px solid #2563eb;border-radius:16px;padding:18px 20px;line-height:1.95}
+.tvm-ex:nth-child(2){border-top-color:#0f766e}.tvm-ex:nth-child(3){border-top-color:#b45309}.tvm-ex:nth-child(4){border-top-color:#7c3aed}.tvm-ex:nth-child(5){border-top-color:#15803d}
+.tvm-ex-num{display:inline-block;background:#e8eefc;color:#14285a;font-weight:900;border-radius:999px;padding:2px 12px;font-size:14px}
+.tvm-ex h5{font-size:20px;color:#14285a;margin:10px 0 8px;line-height:1.5}
+.tvm-ex p{margin:8px 0}
+.tvm-result{background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:10px 14px;font-weight:700}
+.tvm-notuse{margin-top:18px;background:#fff7ed;border:1px solid #fdba74;border-inline-start:7px solid #ea580c;border-radius:16px;padding:18px 22px;line-height:2}
+.tvm-notuse h4{font-size:21px;color:#9a3412;margin:0 0 8px}
+@media(max-width:700px){.tvm-page{font-size:16px}.tvm-page .card{padding:20px 16px;border-radius:16px}.tvm-page .card>h3{font-size:21px}.tvm-ex-grid{grid-template-columns:1fr}.tvm-ex{padding:16px}}
