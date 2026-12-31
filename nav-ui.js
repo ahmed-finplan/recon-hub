@@ -155,6 +155,7 @@
     ['full:owner', '👑 تقرير صاحب رأس المال', '👑 Owner report'],
     ['full:acct', '🧮 التقرير الشامل للمحاسب', '🧮 Accountant report'],
     ['reports', '📑 كل التقارير', '📑 All reports'],
+    ['standards', '📚 المعايير والضرائب السعودية', '📚 Standards & Saudi Taxes'],
     ['#', 'التقارير المالية', 'Financial reports'],
     ['acct:cls', '📊 الميزانية وقائمة الدخل', '📊 Balance sheet & income'],
     ['acct:bs', '🏦 الميزانية', '🏦 Balance sheet'],

@@ -1,4 +1,4 @@
-/* learn-ui.js z145 - Ahmed: click any ratio for full detail; training pages;
+/* learn-ui.js z146 - Ahmed: click any ratio for full detail; training pages;
    IFRS 16 own page with 24 complete cases; PV/FV/NPV + implicit discount rate,
    Excel cell-by-cell. Teaching only: no posting, no company data changed. */
 (function () {
@@ -762,5 +762,5 @@
   E.views.training = trainingView; E.binds.training = trainingBind;
   E.views.ifrs16 = ifrsView; E.binds.ifrs16 = ifrsBind;
   E.views.tvm = tvmView; E.binds.tvm = tvmBind;
-  window.__LEARN = { cases: CASES, quiz: QUIZ, pvAnnuity, fvAnnuity, npv, irr, implicitRate, standards: STD, version: 'z145' };
+  window.__LEARN = { cases: CASES, quiz: QUIZ, pvAnnuity, fvAnnuity, npv, irr, implicitRate, standards: STD, version: 'z146' };
 })();
