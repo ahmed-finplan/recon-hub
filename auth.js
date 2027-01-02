@@ -7,7 +7,7 @@
 (function () {
   'use strict';
   var CRED_KEY = 'rh_auth_v1', SESS_KEY = 'rh_auth_session_v1', ITER = 150000;
-  var CACHE = '20270102z150';
+  var CACHE = '20270102z151';
   /* Only XLSX is needed to restore data; pdf/pptx load lazily on first use
      (or idle preload) instead of blocking every refresh. */
   var CDN = [
@@ -29,7 +29,7 @@
     });
     return lazyP[name];
   }
-  var APP = ['i18n.js','core.js','demo.js','acct.js','chart-map.js','pq.js','acct-ui.js','merge-ui.js','autolink-ui.js','loan-ui.js','feas-ui.js','guides.js','api-providers.js','connect-ui.js','pbi-ui.js','stmt-ui.js','home-ui.js','contracts-ui.js','settings-ui.js','sales-ui.js','coll-ui.js','exp-ui.js','audit-ui.js','gsearch-ui.js','ai-ui.js','ir-ui.js','fs-module.js','inventory-ui.js','cashflow-ui.js','migrate-ent.js','migrate-ui.js','daftra-currency.js','dfpush-ui.js','empl-ui.js','import-ui.js','guide-ui.js','fa-guide-ui.js','learn-ui.js','valuation-ui.js','ccc-ui.js','recurring-ui.js','duckchart-ui.js','invaudit-ui.js','automation-ui.js','verify-ui.js','nav-ui.js','z129-ui.js','payroll-ui.js','hr-ui.js','z149-ui.js','z150-a.js','z150-b.js','z150-c.js','z150-d.js','z150-e.js','z150-f.js','z150-ui.js','app.js','menu.js','shared-ui.js','demo-guard.js'];
+  var APP = ['i18n.js','core.js','demo.js','acct.js','chart-map.js','pq.js','acct-ui.js','merge-ui.js','autolink-ui.js','loan-ui.js','feas-ui.js','guides.js','api-providers.js','connect-ui.js','pbi-ui.js','stmt-ui.js','home-ui.js','contracts-ui.js','settings-ui.js','sales-ui.js','coll-ui.js','exp-ui.js','audit-ui.js','gsearch-ui.js','ai-ui.js','ir-ui.js','fs-module.js','inventory-ui.js','cashflow-ui.js','migrate-ent.js','migrate-ui.js','daftra-currency.js','dfpush-ui.js','empl-ui.js','import-ui.js','guide-ui.js','fa-guide-ui.js','learn-ui.js','valuation-ui.js','ccc-ui.js','recurring-ui.js','duckchart-ui.js','invaudit-ui.js','automation-ui.js','verify-ui.js','nav-ui.js','z129-ui.js','payroll-ui.js','hr-ui.js','z149-ui.js','z150-a.js','z150-b.js','z150-c.js','z150-d.js','z150-e.js','z150-f.js','z150-ui.js','z151-ui.js','app.js','menu.js','shared-ui.js','demo-guard.js'];
 
   function subtle() { var c = (typeof crypto !== 'undefined') ? crypto : null; return c && c.subtle ? c.subtle : null; }
   function b64(buf) { var s = '', b = new Uint8Array(buf); for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return (typeof btoa !== 'undefined' ? btoa(s) : Buffer.from(s, 'binary').toString('base64')); }
