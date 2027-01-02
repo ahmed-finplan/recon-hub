@@ -326,3 +326,10 @@ td.n{white-space:nowrap;text-align:end}
 .tvm-notuse{margin-top:18px;background:#fff7ed;border:1px solid #fdba74;border-inline-start:7px solid #ea580c;border-radius:16px;padding:18px 22px;line-height:2}
 .tvm-notuse h4{font-size:21px;color:#9a3412;margin:0 0 8px}
 @media(max-width:700px){.tvm-page{font-size:16px}.tvm-page .card{padding:20px 16px;border-radius:16px}.tvm-page .card>h3{font-size:21px}.tvm-ex-grid{grid-template-columns:1fr}.tvm-ex{padding:16px}}
+
+/* z149 collapsible organised menu */
+#tabs button.mgrp{width:100%;margin-inline-start:0;text-align:start;cursor:pointer;font:inherit}
+#tabs button.grp-closed{display:none!important}
+#tabs.searching button[data-t]{display:block!important}
+#tabs.searching button[data-t][style*="display: none"]{display:none!important}
+#tabs .mgrp-arrow{display:inline-block;min-width:1em}

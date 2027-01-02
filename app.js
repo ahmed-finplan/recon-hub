@@ -633,7 +633,7 @@
     // Many pages are reached from the reports/settings grids and are not menu
     // items themselves (statements, connection, payroll...), so nothing lit
     // up and he had to hunt. Map every such page to its parent menu item.
-    const RH_ALIAS = { files:'imp', cmp:'cmp2', sup:'isup', dash:'pindb', api:'settings', bi:'settings', pbi2:'settings', pbi3:'settings', conn:'settings', guides:'settings', alink:'merge', flat:'imp', fsa:'ai', settle:'full', shr:'notes', pinc:'acs', pins:'acs', jst:'acs', cclink:'projd', pincc:'projd', learn:'standards', training:'standards', ifrs16:'standards', tvm:'standards', socpa:'standards', ifrsall:'standards', saudtax:'standards' };
+    const RH_ALIAS = { files:'imp', cmp:'cmp2', sup:'isup', dash:'pindb', api:'settings', bi:'settings', pbi2:'settings', pbi3:'settings', conn:'settings', guides:'settings', alink:'merge', flat:'imp', fsa:'ai', settle:'full', shr:'notes', pinc:'acs', pins:'acs', jst:'acs', cclink:'projd', pincc:'projd', faguide:'explainall' };
     const visKeys = VIS.map(t => t[0]);
     const activeKey = visKeys.includes(cur) ? cur : visKeys.includes(S.tab) ? S.tab
       : (cur.indexOf('acct:') === 0 && visKeys.includes('acct')) ? 'acct'
@@ -647,9 +647,21 @@
     // a group is "on" when the active item sits under it (scan backwards)
     const grpIsOn = VIS.map((t, i) => { if (t[0] !== '#') return false; for (let j = i + 1; j < VIS.length && VIS[j][0] !== '#'; j++) if (VIS[j][0] === activeKey) return true; return false; });
     const here = I18N.en() ? 'You are here' : 'أنت هنا';
-    $('tabs').innerHTML = VIS.map((t, i) => t[0] === '#' ? '<span class="mgrp' + (grpIsOn[i] ? ' on' : '') + '">' + (grpIsOn[i] ? '▶ ' : '') + t[1] + '</span>'
-      : '<button data-t="' + t[0] + '" class="' + (activeKey === t[0] ? 'on' : '') + '"' + (activeKey === t[0] ? ' aria-current="page"' : '') + '>' + (activeKey === t[0] ? '<span class="rh-here">📍 ' + here + '</span>' : '') + t[1] + '</button>').join('');
-    document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d;
+    // z149: organised collapsible menu — only the group holding the current
+    // page starts open; every other group opens on click, not all at once.
+    const grpOf = []; let _g = -1; VIS.forEach((t, i) => { if (t[0] === '#') _g = i; grpOf[i] = _g; });
+    const openSet = window.__RH_GRP_OPEN || (window.__RH_GRP_OPEN = new Set());
+    VIS.forEach((t, i) => { if (t[0] === '#' && grpIsOn[i]) openSet.add(i); });
+    window.__RH_MENU_GROUPS = VIS.filter(t => t[0] === '#').length;
+    $('tabs').innerHTML = VIS.map((t, i) => t[0] === '#'
+      ? '<button type="button" data-grp="' + i + '" aria-expanded="' + (openSet.has(i) ? 'true' : 'false') + '" class="mgrp' + (grpIsOn[i] ? ' on' : '') + (openSet.has(i) ? ' open' : '') + '"><span class="mgrp-arrow">' + (openSet.has(i) ? '▾' : '◂') + '</span> ' + t[1] + '</button>'
+      : '<button data-t="' + t[0] + '" data-grp="' + grpOf[i] + '" class="' + (activeKey === t[0] ? 'on' : '') + (grpOf[i] >= 0 && !openSet.has(grpOf[i]) ? ' grp-closed' : '') + '"' + (activeKey === t[0] ? ' aria-current="page"' : '') + '>' + (activeKey === t[0] ? '<span class="rh-here">📍 ' + here + '</span>' : '') + t[1] + '</button>').join('');
+    document.querySelectorAll('#tabs button.mgrp').forEach(b => b.onclick = () => { const gi = +b.dataset.grp, nowOpen = !openSet.has(gi);
+      if (nowOpen) openSet.add(gi); else openSet.delete(gi);
+      b.classList.toggle('open', nowOpen); b.setAttribute('aria-expanded', nowOpen ? 'true' : 'false');
+      const ar = b.querySelector('.mgrp-arrow'); if (ar) ar.textContent = nowOpen ? '▾' : '◂';
+      document.querySelectorAll('#tabs button[data-t][data-grp="' + gi + '"]').forEach(x => x.classList.toggle('grp-closed', !nowOpen)); });
+    document.querySelectorAll('#tabs button[data-t]').forEach(b => b.onclick = () => { const d = b.dataset.t; if (d.indexOf('full:') === 0) { S.tab = 'full'; if (window.__FULLV) window.__FULLV.v = d.split(':')[1]; } else if (d.indexOf(':') > 0) { S.tab = d.split(':')[0]; if (window.__ACCT) window.__ACCT.sub = d.split(':')[1]; } else S.tab = d;
       // Paint a loading note first and yield to the browser before the heavy
       // synchronous report compute, so the click never looks frozen.
       const vw = $('view'); if (vw) vw.innerHTML = '<div class="card" style="text-align:center;padding:28px;font-size:15px">⏳ ' + (I18N.en() ? 'Loading…' : 'جارٍ التحميل…') + '</div>';

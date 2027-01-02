@@ -8,7 +8,7 @@
   const fit = () => { const n = document.querySelector('nav'); if (n && !mobile()) n.style.top = h.offsetHeight + 'px'; else if (n) n.style.top = ''; };
   set(!mobile()); fit(); window.addEventListener('resize', fit);
   b.onclick = () => set(!document.body.classList.contains('menu-open'));
-  document.getElementById('tabs').addEventListener('click', e => { if (e.target.closest('button') && mobile()) setTimeout(() => set(false), 0); });
+  document.getElementById('tabs').addEventListener('click', e => { if (e.target.closest('button[data-t]') && mobile()) setTimeout(() => set(false), 0); });
   document.addEventListener('change', e => { if (e.target && (e.target.id === 'lang' || e.target.id === 'set-lang')) setTimeout(() => set(document.body.classList.contains('menu-open')), 0); });
   window.addEventListener('resize', () => { if (mobile()) set(false); });
 
@@ -20,7 +20,7 @@
     si.style.cssText = 'width:calc(100% - 16px);margin:4px 8px 8px;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font:inherit;box-sizing:border-box';
     nav.prepend(si);
     const nz = s => String(s || '').toLowerCase().replace(/[\u064B-\u0652ـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
-    const apply = () => { const q = nz(si.value).trim(); let grp = null, any = false;
+    const apply = () => { const q = nz(si.value).trim(); nav.classList.toggle('searching', !!q); let grp = null, any = false;
       [...nav.children].forEach(el => { if (el === si) return; if (el.classList.contains('mgrp')) { if (grp) grp.style.display = any ? '' : 'none'; grp = el; any = false; }
         else { const hit = !q || nz(el.textContent).includes(q) || el.classList.contains('on'); el.style.display = hit ? '' : 'none'; if (hit) any = true; } });
       if (grp) grp.style.display = any ? '' : 'none'; };
